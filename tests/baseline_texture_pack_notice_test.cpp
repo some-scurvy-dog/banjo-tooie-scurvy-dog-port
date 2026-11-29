@@ -1,7 +1,7 @@
 // Texture-pack start refusal and mod-load recovery text (texture_pack_notice.hpp): names the mod, its file and the
 // folder to move it out of, says the game did not start, mentions dependents only for a required mod, and extends
 // only Runtime's own load-failure report. Synthetic strings only; no runtime, renderer, packs or profile.
-#include "../tools/baseline/texture_pack_notice.hpp"
+#include "../src/main/texture_pack_notice.hpp"
 #include <cassert>
 #include <cstdio>
 #include <string>
@@ -27,7 +27,7 @@ int main() {
     assert(recovered.starts_with(report));
     assert(recovered.ends_with("\nThe game did not start. Move the mods named above out of this folder, then start "
         "the game again:\n" + folder));
-    // Any other retained report, a near miss, or none is unchanged.
+    // Any other report, a near miss, or none is unchanged.
     assert(with_mod_load_recovery("Terminal guest fence timed out", folder) == "Terminal guest fence timed out");
     assert(with_mod_load_recovery("Error loading", folder) == "Error loading");
     assert(with_mod_load_recovery("", folder).empty());

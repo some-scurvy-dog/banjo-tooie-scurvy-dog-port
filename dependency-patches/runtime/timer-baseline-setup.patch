@@ -1,0 +1,35 @@
+--- a/ultramodern/src/timer.cpp
++++ b/ultramodern/src/timer.cpp
+@@ -1,3 +1,5 @@
++#include "runtime_lifecycle.hpp"
++#include <type_traits>
+ #include <thread>
+ #include <variant>
+ #include <vector>
+@@ -20,6 +22,7 @@
+ #include "Windows.h"
+ #endif
+ 
++static_assert(std::is_same_v<std::chrono::high_resolution_clock, std::chrono::steady_clock>, "Baseline timer requires the pinned MSVC clock alias");
+ // Start time for the program
+ static std::chrono::high_resolution_clock::time_point start_time = std::chrono::high_resolution_clock::now();
+ // Offset of the duration since program start used to calculate the value for osGetTime. 
+@@ -51,7 +54,8 @@
+     PTR(OSTimer) timer;
+ };
+ 
+-using Action = std::variant<AddTimerAction, RemoveTimerAction>;
++struct ContinuousTimerStop {};
++using Action = std::variant<AddTimerAction, RemoveTimerAction, ContinuousTimerStop>;
+ 
+ struct {
+     std::thread thread;
+@@ -180,7 +184,7 @@
+ 
+ void ultramodern::init_timers(RDRAM_ARG1) {
+     timer_context.thread = std::thread{ timer_thread, PASS_RDRAM1 };
+-    timer_context.thread.detach();
++
+ }
+ 
+ uint32_t ultramodern::get_speed_multiplier() {

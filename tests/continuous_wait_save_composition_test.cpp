@@ -2,18 +2,31 @@
 #ifndef TOOIE_SAVE_RUNTIME_SOURCE
 #error Define TOOIE_SAVE_RUNTIME_SOURCE to the pinned ordinary PI source
 #endif
-#ifdef TOOIE_PERSISTENT_RUNTIME_EXPERIMENT
-#error This fixture must use the ordinary runtime
-#endif
 #include TOOIE_SAVE_RUNTIME_SOURCE
 #include "librecomp/overlays.hpp"
 #include <chrono>
 #include <cstdlib>
+#include <filesystem>
 #include <iostream>
 #include <iterator>
+#include <random>
 #include <semaphore>
 #include <stdexcept>
+#include <string>
 #include <thread>
+
+// Each invocation owns a fresh child of RUN_PARENT, so a repeat run never meets an earlier
+// run's output; earlier evidence is neither reused, cleared nor overwritten.
+static std::filesystem::path fresh_run_directory(const std::filesystem::path& parent) {
+    std::filesystem::create_directories(parent);
+    std::random_device entropy;
+    for (int attempt = 0; attempt < 64; ++attempt) {
+        const auto ticks = std::chrono::steady_clock::now().time_since_epoch().count();
+        const auto child = parent / ("run-" + std::to_string(ticks) + "-" + std::to_string(entropy()));
+        if (std::filesystem::create_directory(child)) return child;
+    }
+    throw std::runtime_error("no fresh run directory under the run parent");
+}
 
 namespace {
 constexpr int worker_count = 40;
@@ -65,7 +78,7 @@ extern "C" void tooie_wait_save_fixture_quiescence(bool stop, std::size_t produc
 
 int main(int argc, char** argv) {
     if (argc != 2) {
-        std::cerr << "usage: continuous_wait_save_composition_test NEW_RUN_DIRECTORY\n";
+        std::cerr << "usage: continuous_wait_save_composition_test RUN_PARENT_DIRECTORY\n";
         return 2;
     }
     // This storage must outlive every native context, including failure cleanup.
@@ -78,10 +91,10 @@ int main(int argc, char** argv) {
     uint64_t before_generation = 0, written_generation = 0;
     std::exception_ptr failure;
     try {
-        const auto run_root = std::filesystem::absolute(argv[1]);
-        require(!std::filesystem::exists(run_root), "Fixture run directory must be new");
-        std::filesystem::create_directories(run_root);
+        const auto run_root = fresh_run_directory(std::filesystem::absolute(argv[1]));
+        std::cout << "RUN " << run_root.string() << '\n';
         output = run_root / "save.bin";
+        require(!std::filesystem::exists(output), "Fixture run directory must be new");
         recomp::register_config_path(run_root / "config");
         require(recomp::register_game({.rom_hash=0, .internal_name="TEST",
             .display_name="Ordinary wait and late save", .game_id=fixture_game}),

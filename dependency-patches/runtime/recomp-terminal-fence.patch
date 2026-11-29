@@ -1,0 +1,129 @@
+--- a/librecomp/src/recomp.cpp
++++ b/librecomp/src/recomp.cpp
+@@ -1,4 +1,6 @@
+ #include <cstdio>
++#include <stdexcept>
++#include "runtime_lifecycle.hpp"
+ #include <cstdlib>
+ #include <cstring>
+ #include <memory>
+@@ -551,13 +553,21 @@
+ std::atomic_bool exited = false;
+ moodycamel::LightweightSemaphore graphics_shutdown_ready;
+ 
++static std::chrono::steady_clock::time_point quit_origin{};
++static bool closure_established = false; // Fence caller thread: set before start returns.
++bool tooie::lifecycle::terminal_closed() noexcept { return closure_established; }
++static long long quit_elapsed_ms() {
++    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - quit_origin).count();
++}
+ void ultramodern::quit() {
++    // Terminal budgets count from the first quit, before stop admission and every join.
++    if (!exited.load()) quit_origin = std::chrono::steady_clock::now();
++    tooie::lifecycle::request_stop();
++    fprintf(stderr, "baseline terminal-fence stop-before-exited=%d\n", !exited.load());
+     exited.store(true);
+     GameStatus desired = GameStatus::None;
+     game_status.compare_exchange_strong(desired, GameStatus::Quit);
+     game_status.notify_all();
+-    std::lock_guard<std::mutex> lock(current_game_mutex);
+-    current_game.reset();
+ }
+ 
+ void recomp::mods::enable_mod(const std::string& mod_id, bool enabled) {
+@@ -707,6 +717,7 @@
+             {
+                 if (!recomp::load_stored_rom(current_game.value())) {
+                     ultramodern::error_handling::message_box("Error opening stored ROM! Please restart this program.");
++                    throw std::runtime_error("Stored ROM could not be opened");
+                 }
+ 
+                 auto find_it = game_roms.find(current_game.value());
+@@ -868,6 +879,8 @@
+         return;
+     }
+ 
++    tooie::lifecycle::enable(false);
++    tooie::lifecycle::own_final_drain();
+     recomp::register_heap_exports();
+     recomp::mods::register_config_exports();
+     recomp::mods::register_hook_exports();
+@@ -877,12 +890,19 @@
+ 
+         ultramodern::set_native_thread_name("Game Start Thread");
+ 
+-        ultramodern::preinit(rdram, window_handle);
+-
+-        recomp_context context{};
+-
+-        // Loop until the game starts.
+-        while (!wait_for_game_started(rdram, &context)) {}
++        try {
++            ultramodern::preinit(rdram, window_handle);
++            recomp_context context{};
++            // Loop until the game starts.
++            // quit's None->Quit CAS can miss a Running->None mod-load reset
++            // (recomp.cpp:745-747); exited then ends this loop instead of waiting.
++            while (!exited.load() && !wait_for_game_started(rdram, &context)) {}
++        } catch (const ultramodern::thread_terminated&) {
++        } catch (...) {
++            // Startup-thread failures (renderer setup, boot prefix) become one recorded
++            // terminal stop for the SDL owner instead of std::terminate.
++            tooie::lifecycle::fail(std::current_exception());
++        }
+     }, window_handle, rdram};
+ 
+     while (!exited) {
+@@ -895,20 +915,46 @@
+     graphics_shutdown_ready.signal();
+ 
+     game_thread.join();
++    fprintf(stderr, "baseline terminal-fence startup-joined=1 elapsed_ms=%lld\n", quit_elapsed_ms());
++    // Producer phase: its single budget counts from quit, never from this join.
++    const auto quiescence_left = std::chrono::duration_cast<std::chrono::milliseconds>(
++        quit_origin + std::chrono::seconds{3} - std::chrono::steady_clock::now());
++    if (!tooie::lifecycle::wait_for_shutdown_quiescence(quiescence_left.count() > 0 ? quiescence_left : std::chrono::milliseconds{0})) {
++        tooie::lifecycle::admit_final_drain(false);
++        const auto counts = tooie::lifecycle::counts();
++        tooie::lifecycle::fail(std::make_exception_ptr(std::runtime_error("Terminal guest fence timed out")));
++        fprintf(stderr, "baseline terminal-fence timeout retained=1 created=%zu producers=%zu enqueued=%zu deleted=%zu failure=1 elapsed_ms=%lld\n",
++            counts.created, counts.producers, counts.enqueued, counts.deleted, quit_elapsed_ms());
++        return;
++    }
++    fprintf(stderr, "baseline terminal-fence guest-quiescent=1 elapsed_ms=%lld\n", quit_elapsed_ms());
++    // Startup is joined and producers are quiescent: admit the saver's final drain. It holds
++    // no guest or renderer state, so it finishes before the renderer and cleaner joins.
++    tooie::lifecycle::admit_final_drain(true);
++    ultramodern::join_saving_thread();
+     ultramodern::join_event_threads();
+     ultramodern::join_thread_cleaner_thread();
+-    ultramodern::join_saving_thread();
+-    
+-    // Free rdram.
++    const auto counts = tooie::lifecycle::counts();
++    // A recorded runtime failure with exact worker ownership still completes closure.
++    if (counts.producers || counts.created != counts.enqueued || counts.created != counts.deleted) {
++        tooie::lifecycle::fail(std::make_exception_ptr(std::runtime_error("Terminal guest fence final ownership failed")));
++        fprintf(stderr, "baseline terminal-fence failed retained=1 created=%zu producers=%zu enqueued=%zu deleted=%zu failure=1 elapsed_ms=%lld\n",
++            counts.created, counts.producers, counts.enqueued, counts.deleted, quit_elapsed_ms());
++        return;
++    }
++    tooie::lifecycle::stop_and_join_timer();
++    std::lock_guard<std::mutex> lock(current_game_mutex);
++    current_game.reset();
++    closure_established = true;
++    fprintf(stderr, "baseline terminal-fence success events=1 cleaner=1 saver=1 reset=1 retained=0 created=%zu producers=%zu enqueued=%zu deleted=%zu failure=%d elapsed_ms=%lld\n",
++        counts.created, counts.producers, counts.enqueued, counts.deleted, tooie::lifecycle::failure() ? 1 : 0, quit_elapsed_ms());
++    // Every RDRAM user is joined (counts and named joins above): release it as stock does.
+     bool free_failed;
+ #ifdef _WIN32
+-    // VirtualFree returns zero on failure.
+     free_failed = (VirtualFree(rdram, 0, MEM_RELEASE) == 0);
+ #else
+-    // munmap returns -1 on failure.
+     free_failed = (munmap(rdram, allocation_size) == -1);
+ #endif
+-
+     if (free_failed) {
+         printf("Failed to free rdram\n");
+     }

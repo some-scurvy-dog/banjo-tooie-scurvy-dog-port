@@ -1,19 +1,25 @@
-"""BK pipeline graph hooks: B3 producer capture, bit40 root join, billboard groups, type-12 selectors.
+"""BK pipeline graph hooks: retired history only.
 
-Selected with the BK pipeline. The P04b ckpack copy storage (and its DE8C8 segment redirect)
-is never selected together with BK, so every PC here is new; none composes with another hook.
+The guest model operation owns DE498, and the guest model_geometry.c unit (nested in prepare_bk_model.py, automatic
+with the BK pipeline) owns the sibling dispatcher DE2A4, the three billboards and the type-12 selector. Those owners
+call their BK helpers lexically, so no graph row is installed: the four former DE498 rows and the thirteen
+billboard/selector rows are recorded verbatim in RETIRED_HOOKS so their absence stays exact on every route. The
+former bbox/sphere predicate and graph-LOD seams are retired bk_pipeline_hooks history (RETIRED_CULL_HOOKS): the guest
+model_cull_lod.c owners call their BK helpers lexically.
 """
 import re
 
-HOOKS = [
-    # DE498 after DE8C4 stores the segment-1 word (sp+0xB8 holds the command): root begin re-reads
-    # that word and publishes floats only for the original header+24 stream.
+HOOKS = []
+assert not any(f == 'func_800DE498' for f, _, _ in HOOKS)
+# Retired DE498 rows (never installed): segment publication, executed dbanim capture and bit40 root join.
+RETIRED_HOOKS = [
     ('func_800DE498', 0x800DE8C8, 'baseline_bk_skin_segment'),
-    # DE498 executed dbanim calls (BT_DISPATCH DEE8C-DEEF8); bypass paths reach neither PC.
     ('func_800DE498', 0x800DEEE4, 'baseline_bk_skin_capture_a'),
     ('func_800DE498', 0x800DEEF8, 'baseline_bk_skin_capture_b'),
-    # DE498 DF238: join of the normal path (after DF234) and the header-bit40 path (skips DF234).
     ('func_800DE498', 0x800DF238, 'baseline_bk_root_join'),
+]
+# Retired graph rows (model geometry), verbatim from the former active list.
+RETIRED_HOOKS += [
     # Billboard table0/1/2: entry (BK func_803384A8 offset++), after push+Mtx advance, after pop.
     ('func_800DC634', 0x800DC634, 'baseline_bk_billboard_entry'),
     ('func_800DC634', 0x800DC6F8, 'baseline_bk_billboard_begin'),
@@ -43,8 +49,10 @@ def add_hooks(hooks, selected):
 
 
 def strip_and_verify(after, selected):
-    """Exact inverse: each call once in its function, directly at its PC, then removed."""
+    """Every retired row stays absent on both routes; any active row (none now) is the exact inverse at its PC."""
     assert type(selected) is bool
+    for func, pc, name in RETIRED_HOOKS:
+        assert ('    ' + name + '(rdram, ctx);\n') not in after.get(func, ''), ('retired graph row revived', func, hex(pc))
     for func, pc, name in HOOKS:
         call = '    ' + name + '(rdram, ctx);\n'
         assert after[func].count(call) == int(selected), (func, name)

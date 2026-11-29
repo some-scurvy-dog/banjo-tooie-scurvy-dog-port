@@ -1,0 +1,278 @@
+--- a/ultramodern/src/timer.cpp
++++ b/ultramodern/src/timer.cpp
+@@ -1,7 +1,16 @@
+ #include <thread>
+ #include <variant>
+-#include <set>
++#include <vector>
++#include <mutex>
++#include <optional>
++#include <algorithm>
++#include <stdexcept>
++#include <cstdio>
++#include <cstdlib>
+ #include "blockingconcurrentqueue.h"
++#ifndef TOOIE_TIMER_QUEUE_TRAITS
++#define TOOIE_TIMER_QUEUE_TRAITS moodycamel::ConcurrentQueueDefaultTraits
++#endif
+ 
+ #include "ultramodern/ultra64.h"
+ #include "ultramodern/ultramodern.hpp"
+@@ -29,9 +38,14 @@
+     OSMesg msg;
+ };
+ 
+-struct AddTimerAction {
+-    PTR(OSTimer) timer;
++struct OwnedTimer {
++    PTR(OSTimer) address;
++    OSTime deadline;
++    OSTime interval;
++    PTR(OSMesgQueue) queue;
++    OSMesg message;
+ };
++struct AddTimerAction { OwnedTimer value; };
+ 
+ struct RemoveTimerAction {
+     PTR(OSTimer) timer;
+@@ -41,8 +55,21 @@
+ 
+ struct {
+     std::thread thread;
+-    moodycamel::BlockingConcurrentQueue<Action> action_queue{};
++    // Fixture builds may supply an allocator trait; production uses pinned defaults.
++    moodycamel::BlockingConcurrentQueue<Action, TOOIE_TIMER_QUEUE_TRAITS> action_queue{};
++    // One mutation stream across host threads, inside the queue lifetime.
++    moodycamel::ProducerToken mutation_producer{action_queue};
++    std::mutex request_mutex;
++    std::vector<OwnedTimer> active;
++    uint8_t* rdram = nullptr;
+ } timer_context;
++
++static bool timer_device_checkpoint() { return true; }
++static bool timer_device_enabled() { return false; }
++static void publish_timer_action(const Action& action) {
++    if (!timer_context.action_queue.enqueue(timer_context.mutation_producer, action))
++        throw std::runtime_error("Timer mutation publication failed");
++}
+ 
+ uint64_t duration_to_ticks(std::chrono::high_resolution_clock::duration duration) {
+     uint64_t delta_micros = std::chrono::duration_cast<std::chrono::microseconds>(duration).count();
+@@ -69,74 +96,85 @@
+ void timer_thread(RDRAM_ARG1) {
+     ultramodern::set_native_thread_name("Timer Thread");
+     ultramodern::set_native_thread_priority(ultramodern::ThreadPriority::VeryHigh);
+-
+-    // Lambda comparator function to keep the set ordered
+-    auto timer_sort = [PASS_RDRAM1](PTR(OSTimer) a_, PTR(OSTimer) b_) {
+-        OSTimer* a = TO_PTR(OSTimer, a_);
+-        OSTimer* b = TO_PTR(OSTimer, b_);
+-
+-        // Order by timestamp if the timers have different timestamps
+-        if (a->timestamp != b->timestamp) {
+-            return a->timestamp < b->timestamp;
+-        }
+-
+-        // If they have the exact same timestamp then order by address instead
+-        return a < b;
++    timer_context.rdram = rdram;
++    bool stop_requested = false;
++    std::optional<Action> returned_action;
++    auto process = [&](const Action& action) {
++        if (std::holds_alternative<ContinuousTimerStop>(action)) {
++            stop_requested = true;
++        } else if (const auto* add = std::get_if<AddTimerAction>(&action)) {
++            auto it = std::find_if(timer_context.active.begin(), timer_context.active.end(),
++                [&](const OwnedTimer& value) { return value.address == add->value.address; });
++            if (it == timer_context.active.end()) timer_context.active.push_back(add->value);
++            else *it = add->value;
++        } else if (const auto* remove = std::get_if<RemoveTimerAction>(&action)) {
++            std::erase_if(timer_context.active,
++                [&](const OwnedTimer& value) { return value.address == remove->timer; });
++        }
++        // ClockRateChanged only wakes; selection reads the current clock.
+     };
+-
+-    // Ordered set of timers that are currently active
+-    std::set<PTR(OSTimer), decltype(timer_sort)> active_timers{timer_sort};
+-    
+-    // Lambda to process a timer action to handle adding and removing timers
+-    auto process_timer_action = [&](const Action& action) {
+-        // Determine the action type and act on it
+-        if (const auto* add_action = std::get_if<AddTimerAction>(&action)) {
+-            active_timers.insert(add_action->timer);
+-        } else if (const auto* remove_action = std::get_if<RemoveTimerAction>(&action)) {
+-            active_timers.erase(remove_action->timer);
+-        }
++    auto drain = [&]() {
++        if (returned_action) {
++            process(*returned_action);
++            returned_action.reset();
++        }
++        Action action;
++        while (timer_context.action_queue.try_dequeue(action)) process(action);
+     };
+-
+-    while (true) {
+-        // Empty the action queue
+-        Action cur_action;
+-        while (timer_context.action_queue.try_dequeue(cur_action)) {
+-            process_timer_action(cur_action);
+-        }
+-
+-        // If there's no timer to act on, wait for one to come in from the action queue
+-        while (active_timers.empty()) {
+-            timer_context.action_queue.wait_dequeue(cur_action);
+-            process_timer_action(cur_action);
+-        }
+-
+-        // Get the timer that's closest to running out
+-        PTR(OSTimer) cur_timer_ = *active_timers.begin();
+-        OSTimer* cur_timer = TO_PTR(OSTimer, cur_timer_);
+-
+-        // Remove the timer from the queue (it may get readded if waiting is interrupted)
+-        active_timers.erase(cur_timer_);
+-
+-        // Determine how long to wait to reach the timer's timestamp
+-        auto wait_duration = ticks_to_timepoint(cur_timer->timestamp) - std::chrono::high_resolution_clock::now();
+-
+-        // Wait for either the duration to complete or a new action to come through
+-        if (wait_duration.count() >= 0 && timer_context.action_queue.wait_dequeue_timed(cur_action, wait_duration)) {
+-            // Timer was interrupted by a new action 
+-            // Add the current timer back to the queue (done first in case the action is to remove this timer)
+-            active_timers.insert(cur_timer_);
+-            // Process the new action
+-            process_timer_action(cur_action);
+-        }
+-        else {
+-            // Waiting for the timer completed, so send the timer's message to its message queue
+-            ultramodern::enqueue_external_message(cur_timer->mq, cur_timer->msg, false, true);
+-            // If the timer has a specified interval then reload it with that value
+-            if (cur_timer->interval != 0) {
+-                cur_timer->timestamp = cur_timer->interval + time_now();
+-                active_timers.insert(cur_timer_);
++    try {
++        while (true) {
++            {
++                std::lock_guard lock{timer_context.request_mutex};
++                drain();
++                if (stop_requested) return;
+             }
+-        }
++            // No lock, timeout, selected pointer or unprocessed action crosses a park.
++            if (!timer_device_checkpoint()) return;
++            std::optional<std::chrono::steady_clock::duration> wait_duration;
++            {
++                std::lock_guard lock{timer_context.request_mutex};
++                drain();
++                if (stop_requested) return;
++                if (!timer_context.active.empty()) {
++                    auto selected = std::min_element(timer_context.active.begin(), timer_context.active.end(),
++                        [](const OwnedTimer& a, const OwnedTimer& b) {
++                            return a.deadline == b.deadline ? a.address < b.address : a.deadline < b.deadline;
++                        });
++                    // Sequence the two samples: an expired virtual deadline maps
++                    // to now, so sampling the subtraction operand first can make
++                    // an already due timer appear to have a positive wait.
++                    const auto wait_deadline = ticks_to_timepoint(selected->deadline);
++                    wait_duration = wait_deadline - std::chrono::steady_clock::now();
++                    if (*wait_duration <= std::chrono::steady_clock::duration::zero()) {
++                        // Native admission follows enqueue_external_message's policy.
++                        // Thrown allocation remains visible to the failure owner below.
++                        ultramodern::enqueue_external_message(selected->queue, selected->message, false, true);
++                        if (selected->interval != 0) {
++                            selected->deadline = selected->interval + time_now();
++                            TO_PTR(OSTimer, selected->address)->timestamp = selected->deadline;
++                        } else timer_context.active.erase(selected);
++                        continue;
++                    }
++                }
++            }
++            Action action;
++            bool received;
++            if (timer_device_enabled()) {
++                const auto slice = std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::milliseconds{2});
++                const auto duration = wait_duration ? std::min(*wait_duration, slice) : slice;
++                received = timer_context.action_queue.wait_dequeue_timed(action, duration);
++            } else if (wait_duration) {
++                received = timer_context.action_queue.wait_dequeue_timed(action, *wait_duration);
++            } else {
++                timer_context.action_queue.wait_dequeue(action);
++                received = true;
++            }
++            if (received) returned_action = std::move(action);
++        }
++    } catch (...) {
++        // Request locks have unwound before reporting or stop signals.
++        if (!tooie::lifecycle::enabled()) throw;
++        tooie::lifecycle::fail(std::current_exception());
+     }
+ }
+ 
+@@ -169,38 +207,34 @@
+ }
+ 
+ extern "C" OSTime osGetTime() {
++    std::lock_guard lock{timer_context.request_mutex};
+     uint64_t total_count = time_now() - ostime_offset;
+ 
+     return total_count;
+ }
+ 
+ extern "C" void osSetTime(OSTime t) {
++    std::lock_guard lock{timer_context.request_mutex};
+     ostime_offset = time_now() - t;
+ }
+ 
+ extern "C" int osSetTimer(RDRAM_ARG PTR(OSTimer) t_, OSTime countdown, OSTime interval, PTR(OSMesgQueue) mq, OSMesg msg) {
++    std::lock_guard lock{timer_context.request_mutex};
++    const OwnedTimer value{t_, (countdown == 0 ? interval : countdown) + time_now(), interval, mq, msg};
++    // Publication precedes guest mirror stores; the worker shares this mutex.
++    publish_timer_action(AddTimerAction{value});
+     OSTimer* t = TO_PTR(OSTimer, t_);
+-
+-    // Determine the time when this timer will trigger off
+-    if (countdown == 0) {
+-        // Set the timestamp based on the interval
+-        t->timestamp = interval + time_now();
+-    } else {
+-        t->timestamp = countdown + time_now();
+-    }
++    t->timestamp = value.deadline;
+     t->interval = interval;
+     t->mq = mq;
+     t->msg = msg;
+-
+-    timer_context.action_queue.enqueue(AddTimerAction{ t_ });
+-
+     return 0;
+ }
+ 
+ extern "C" int osStopTimer(RDRAM_ARG PTR(OSTimer) t_) {
+-    timer_context.action_queue.enqueue(RemoveTimerAction{ t_ });
+-
+-    // TODO don't blindly return 0 here; requires some response from the timer thread to know what the returned value was
++    std::lock_guard lock{timer_context.request_mutex};
++    publish_timer_action(RemoveTimerAction{t_});
++    // Asynchronous Stop cannot retract a message already in the external FIFO.
+     return 0;
+ }
+ 
+@@ -232,3 +266,17 @@
+ }
+ 
+ #endif
++
++void tooie::lifecycle::stop_and_join_timer() {
++    if (timer_context.thread.joinable()) {
++        try {
++            std::lock_guard lock{timer_context.request_mutex};
++            publish_timer_action(ContinuousTimerStop{});
++        } catch (...) {
++            // New fatal-retention branch: no join, unwind or resource cleanup.
++            std::fputs("Terminal timer publication failed; retaining runtime resources\n", stderr);
++            std::_Exit(70);
++        }
++        timer_context.thread.join();
++    }
++}

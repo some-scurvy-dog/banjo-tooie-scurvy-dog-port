@@ -27,6 +27,28 @@ CAMERA_SYNC_EDGES = {
     "baseline_camera_construction_end": "tooie_camera_construction_end",
     "baseline_camera_de498_ignore": "tooie_camera_de498_ignore",
 }
+# Ordinary non-yielding native publication/sample transports, each admitted only inside its declared whole guest
+# owner (emitted by the strict patch image into heap_patch.c). They are plain native dependencies under that owner's
+# entry guard like every other native token: never continuation adapters, never staged as return points and never
+# reentering guest code. A listed transport in any other function, or a present owner that has lost one, fails.
+ORDINARY_NATIVE_CONTRACT_OWNERS = {
+    "tooie_cutscene_mirror_enter": "func_80800018_glcutDll",
+    "tooie_cutscene_mirror_exit": "func_80800018_glcutDll",
+    "tooie_cutscene_request_skip": "func_80800018_glcutDll",
+    "tooie_cutscene_get_pillarbox_available": "func_80800018_glcutDll",
+    "tooie_cutscene_get_active": "func_80800018_glcutDll",
+    "tooie_cutscene_get_latched_aspect": "func_80800018_glcutDll",
+}
+ORDINARY_NATIVE_CONTRACT_UNIT = "heap_patch.c"
+# Shared plain native dependencies a present declared owner must also still require. The glcut owner's first
+# statement is the lifecycle entry poll at the logical original entry (instrument_continuous.py
+# apply_ordinary_cutscene_entry_poll): the same ordinary entry-guarded native call every lifted function entry has.
+ORDINARY_OWNER_REQUIRED_NATIVES = {"func_80800018_glcutDll": frozenset({"tooie_continuous_poll"})}
+if (set(ORDINARY_NATIVE_CONTRACT_OWNERS) & RUNTIME_ADAPTERS
+        or any(not NATIVE_TOKEN.fullmatch(symbol + "(") for symbol in ORDINARY_NATIVE_CONTRACT_OWNERS)
+        or any(symbols & RUNTIME_ADAPTERS or any(not NATIVE_TOKEN.fullmatch(symbol + "(") for symbol in symbols)
+               for symbols in ORDINARY_OWNER_REQUIRED_NATIVES.values())):
+    raise RuntimeError("ordinary native contract admission must name plain native tokens, never adapters")
 
 
 def camera_sync_adapters(bodies):
@@ -122,6 +144,11 @@ def lift_body(body, function_id, generated_names, adapters=frozenset(), checkpoi
     semantic = re.sub(r"//[^\n]*", "", content)
     native = sorted(symbol for symbol in set(NATIVE_TOKEN.findall(semantic))
                     if symbol not in generated_names and symbol not in adapters)
+    # An admitted ordinary transport is a native dependency of its declared owner only.
+    for symbol in native:
+        owner = ORDINARY_NATIVE_CONTRACT_OWNERS.get(symbol)
+        if owner is not None and owner != name:
+            raise ValueError(f"{name}: ordinary native contract {symbol} is admitted only in {owner}")
     locals_schema = [("uint64_t", "hi"), ("uint64_t", "lo"), ("uint64_t", "result"), ("int", "c1cs")]
     extra = []
 
@@ -257,6 +284,24 @@ def lift_body(body, function_id, generated_names, adapters=frozenset(), checkpoi
     return signature + declarations + entry + "".join(lines), metadata
 
 
+def check_ordinary_native_contracts(metadata):
+    """Each present declared owner of an admitted ordinary transport lives in the strict patch translation unit and
+    requires every transport admitted to it, plus its declared shared native dependencies (the glcut owner's entry
+    poll); an absent owner (an image without that role) requires nothing."""
+    owners = collections.defaultdict(set)
+    for symbol, owner in ORDINARY_NATIVE_CONTRACT_OWNERS.items():
+        owners[owner].add(symbol)
+    for owner, symbols in ORDINARY_OWNER_REQUIRED_NATIVES.items():
+        owners[owner] |= symbols
+    for owner, symbols in owners.items():
+        records = [record for record in metadata if record["name"] == owner]
+        if not records:
+            continue
+        if (len(records) != 1 or records[0]["translation_unit"] != ORDINARY_NATIVE_CONTRACT_UNIT
+                or not symbols <= set(records[0]["native_contracts_required"])):
+            raise ValueError(f"{owner}: ordinary native contract owner/admission drift")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-dir", type=Path, required=True)
@@ -285,6 +330,7 @@ def main():
         destination = args.output_dir / ("persistent_" + path.name)
         write_if_changed(destination, out)
         output_files.append({"name": destination.name, "sha256": digest(out.encode())})
+    check_ordinary_native_contracts(metadata)
     native = collections.Counter(symbol for item in metadata for symbol in item["native_contracts_required"])
     manifest = {
         "schema": 1, "kind": "generated-continuation-coverage-NOT-gameplay-savestate",

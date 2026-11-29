@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""L12 focused test: generate_local.py --player routes only CPU generation to --player-inputs.
+"""L12 focused test: generate_local.py --player's two stages and the unchanged full route.
+
+`--stage decomp` (Linux/WSL) builds only the decomp ROM/ELF inputs; `--stage inputs` runs the selected-symbol,
+data-name and audio preparation from supplied references using native RSPRecomp. The optional ELF path also uses
+native N64Recomp.
 
 Loads tools/generate_local.py and replaces each subprocess, hash and toolchain step with a
 recorder. It needs no ROM, dependency, network or WSL, and writes only below a temporary folder.
@@ -9,6 +13,7 @@ It proves command construction and refusal order, not that either mode generates
 """
 import argparse
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -17,6 +22,7 @@ import sys
 import tempfile
 import types
 from pathlib import Path
+from unittest.mock import patch
 
 
 def need(ok, why):
@@ -49,12 +55,44 @@ def refused(module, argv):
     raise SystemExit('FAIL: main() did not refuse ' + ' '.join(argv))
 
 
-def occupied(module, root):
-    try:
-        module.player_cpu_evidence(root)
-    except RuntimeError:
-        return True
-    return False
+def native_rom_cases(module, tmp):
+    decomp = tmp / 'decomp with spaces'
+    decomp.mkdir()
+    rom = tmp / 'original input.z64'
+    rom.write_bytes(b'test input')
+    output = decomp / 'decompressed.us.z64'
+    expected = b'verified output'
+    result = b'wrong output'
+
+    def tool(command, *, cwd=None):
+        if Path(command[0]).name != 'rom_decompressor.exe':
+            return
+        need(Path(command[1]).name == command[1] and Path(command[2]).name == command[2],
+             'pinned narrow-argv tool receives relative names')
+        need((cwd / command[1]).read_bytes() == rom.read_bytes(), 'tool receives the original input')
+        (cwd / command[2]).write_bytes(result)
+
+    with patched(module, run=tool, DECOMP_SHA256=hashlib.sha256(expected).hexdigest()):
+        try:
+            module.prepare_player_rom(rom, decomp, tmp)
+        except RuntimeError:
+            pass
+        else:
+            need(False, 'wrong native decompression was accepted')
+        need(not output.exists(), 'wrong decompressed output was left in place')
+        result = expected
+        need(module.prepare_player_rom(rom, decomp, tmp) == output and output.read_bytes() == expected,
+             'verified decompression was published')
+        with patched(module, run=forbidden):
+            need(module.prepare_player_rom(rom, decomp, tmp) == output, 'matching output reused')
+            output.write_bytes(b'unrelated contents')
+            try:
+                module.prepare_player_rom(rom, decomp, tmp)
+            except RuntimeError:
+                pass
+            else:
+                need(False, 'existing incorrect input was accepted')
+            need(output.read_bytes() == b'unrelated contents', 'unrelated output was changed')
 
 
 class Pipeline:
@@ -71,8 +109,11 @@ class Pipeline:
         self.rom = tmp / 'rom.z64'
         self.rom.write_bytes(b'stub')
 
-    def __call__(self, *extra):
+    def __call__(self, *extra, stage=None):
         m, commands = self.module, []
+        self.commands = commands
+        is_file = Path.is_file
+        venv_python = m.ROOT / '.venv-codegen/bin/python'
 
         def record(command, *, cwd=None):
             command = [str(value) for value in command]
@@ -85,10 +126,13 @@ class Pipeline:
                      materialize_codegen_tools=lambda deps, decomp: None,
                      executable=lambda build, name: build / name,
                      os=types.SimpleNamespace(name='posix', cpu_count=lambda: 1)), \
+                patch.object(Path, 'is_file', lambda path: True if path == venv_python else is_file(path)), \
                 contextlib.redirect_stdout(io.StringIO()):
             code = m.main(['--rom', str(self.rom), '--deps-dir', str(self.deps), '--jobs', '1', *extra])
         need(code == 0, 'recorded pipeline completes')
-        cpu = [c for c in commands if c[1].endswith('prepare_codegen.py')]
+        if stage == 'decomp':
+            return commands
+        cpu = [c for c in commands if c[1].endswith(('prepare_codegen.py', 'select_player_symbols.py'))]
         audio = [c for c in commands if c[1].endswith('prepare_audio_rsp.py')]
         need(len(cpu) == 1 and len(audio) == 1, 'one CPU and one audio command')
         need(commands.index(cpu[0]) < commands.index(audio[0]), 'audio runs after CPU')
@@ -120,10 +164,10 @@ def main():
     spec = importlib.util.spec_from_file_location('generate_local_under_test', repo / 'tools/generate_local.py')
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
-    notes = []
 
     with tempfile.TemporaryDirectory() as name:
         tmp = Path(name).resolve()
+        native_rom_cases(m, tmp)
         ref = tmp / 'reference-generated'
         absent_rom = str(tmp / 'absent.z64')
 
@@ -133,46 +177,24 @@ def main():
             need(isinstance(error, SystemExit) and error.code == 2 and '--reference-generated' in text,
                  '--player with --reference-generated refused: ' + text)
         need(not (tmp / 'conflict').exists(), 'conflict refusal wrote nothing')
+        for argv in (['--player'], ['--stage', 'inputs'], ['--stage', 'decomp']):
+            error, text = refused(m, ['--rom', absent_rom, '--evidence', str(tmp / 'pairing'), *argv])
+            need(isinstance(error, SystemExit) and error.code == 2 and '--stage' in text,
+                 'stage pairing refused: ' + text)
+        need(not (tmp / 'pairing').exists(), 'pairing refusal wrote nothing')
 
-        # 2. CPU evidence: absent or empty is fresh; contents, a file or a symlink are refused untouched.
-        root = tmp / 'evidence-check'
-        target = root / m.PLAYER_CPU_EVIDENCE
-        need(m.player_cpu_evidence(root) == target and not root.exists(), 'absent evidence accepted without writes')
-        target.mkdir(parents=True)
-        need(m.player_cpu_evidence(root) == target, 'empty CPU evidence accepted')
-        (target / 'startup-coverage.json').write_text('kept\n')
-        error, _ = refused(m, ['--rom', absent_rom, '--evidence', str(root), '--player'])
-        need(isinstance(error, RuntimeError) and 'occupied' in str(error), 'occupied CPU evidence refused by main')
-        need((target / 'startup-coverage.json').read_text() == 'kept\n', 'occupied evidence untouched')
-        file_root = tmp / 'evidence-file'
-        file_root.mkdir()
-        (file_root / m.PLAYER_CPU_EVIDENCE).write_text('')
-        need(occupied(m, file_root), 'a file in place of CPU evidence refused')
-        link_root = tmp / 'evidence-link'
-        link_root.mkdir()
-        (tmp / 'elsewhere').mkdir()
-        try:
-            os.symlink(tmp / 'elsewhere', link_root / m.PLAYER_CPU_EVIDENCE, target_is_directory=True)
-        except OSError:
-            notes.append('symlink case skipped: no symlink privilege')
-        else:
-            need(occupied(m, link_root), 'symlinked CPU evidence refused even when empty')
-
-        # 3. The platform and ROM checks keep their order in both modes; no command runs.
-        for extra in ([], ['--player']):
+        # 3. The ROM is checked before any command on every route.
+        for extra in ([], ['--player', '--stage', 'decomp'], ['--player', '--stage', 'inputs']):
             caught = None
             with patched(m, run=forbidden):
                 try:
                     m.main(['--rom', absent_rom, '--evidence', str(tmp / 'platform'), *extra])
                 except (RuntimeError, FileNotFoundError) as error:
                     caught = error
-            if os.name == 'nt':
-                need(isinstance(caught, RuntimeError) and 'Linux/WSL' in str(caught), 'Windows refusal ' + str(extra))
-            else:
-                need(isinstance(caught, FileNotFoundError), 'ROM checked before any command ' + str(extra))
+            need(isinstance(caught, FileNotFoundError), 'ROM checked before any command ' + str(extra))
         need(not (tmp / 'platform').exists(), 'platform/ROM refusals wrote nothing')
 
-        # 4. Recorded pipeline: legacy commands unchanged; --player changes only the CPU command.
+        # 4. Recorded pipeline: the player also needs the pinned patch-header view.
         pipe = Pipeline(m, tmp)
         evidence = tmp / 'evidence'
         legacy_cpu, legacy_audio, legacy_rest = pipe('--evidence', str(evidence))
@@ -187,19 +209,66 @@ def main():
         need(ref_audio == pipe.expected_audio(ref_evidence, '--reference-generated', ref / 'audio_mission01'),
              'legacy audio reference comparison unchanged')
 
-        player_cpu, player_audio, player_rest = pipe('--evidence', str(evidence), '--player')
-        need(player_cpu == pipe.expected_cpu(evidence / m.PLAYER_CPU_EVIDENCE, '--player-inputs'),
-             'player CPU command adds only --player-inputs and its own evidence folder')
-        need(player_audio == legacy_audio, 'player audio command identical to legacy')
-        need(player_rest == legacy_rest, 'bootstrap, venv, pip and tool-build commands identical')
-        need((evidence / 'generate-local.json').read_bytes() == legacy_receipt, 'legacy receipt not overwritten')
-        receipt = json.loads((evidence / m.PLAYER_CPU_EVIDENCE / 'generate-local.json').read_text())
-        need(receipt.get('cpu_mode') == 'player-inputs', 'player run receipt in its CPU evidence')
-        error, _ = refused(m, ['--rom', str(pipe.rom), '--deps-dir', str(pipe.deps), '--evidence', str(evidence), '--player'])
-        need(isinstance(error, RuntimeError) and 'occupied' in str(error), 'rerun into the same evidence root refused')
+        # 4a. The decomp stage: only the decomp/Linux-toolchain bootstrap and the decomp build; no generator.
+        decomp_commands = pipe('--evidence', str(tmp / 'evidence-decomp'), '--player', '--stage', 'decomp',
+                               stage='decomp')
+        need(not any(c[1].endswith(('prepare_codegen.py', 'prepare_audio_rsp.py', 'export_guest_data_syms.py'))
+                     for c in decomp_commands), 'decomp stage runs no generator step')
+        boot = legacy_rest[0]
+        need(boot[1].endswith('bootstrap_dependencies.py'), 'bootstrap runs first')
+        at = boot.index('n64recomp_codegen')
+        expected_boot = boot[:at - 1] + boot[at + 1:]
+        need(decomp_commands[0] == expected_boot, 'decomp stage bootstraps the decomp and its Linux tools only')
+        legacy_build = [c for c in legacy_rest[1:] if c[0] != 'cmake']
+        need(len(legacy_build) == len(legacy_rest) - 3, 'the full route builds its Linux N64Recomp with two cmake steps')
+        need(decomp_commands[1:] == legacy_build, 'decomp stage keeps the venv and decomp build steps')
+        need(not any('N64Recomp' in part for c in decomp_commands for part in c), 'decomp stage uses no N64Recomp')
+
+        # The native player route uses supplied references and a separate log directory on every run.
+        python = sys.executable
+        native = m.ROOT / 'build/native-codegen'
+        refs = tmp / 'original-symbols'
+        refs.mkdir()
+        ref_elf = pipe.decomp / 'build/us/banjotooie_decompressed.elf'
+        # Only the supplied symbol files and the user's ROM should be needed on this route.
+        ref_elf.unlink()
+        (pipe.decomp / 'baserom.us.z64').unlink()
+        (pipe.decomp / 'build/us/banjotooie_decompressed.z64').unlink()
+        real_is_file = Path.is_file
+        args = ('--evidence', str(evidence), '--player', '--stage', 'inputs', '--reference-dir', str(refs))
+        previous = None
+        rsp = native / 'RSPRecomp.exe'
+        with patch.object(Path, 'is_file', lambda path: path == rsp or real_is_file(path)):
+            for _ in range(2):
+                cpu, audio, other = pipe(*args)
+                run_dir = Path(cpu[cpu.index('--evidence') + 1])
+                need(run_dir.parent == evidence and run_dir.name.startswith('player-'), 'per-run log directory')
+                need(cpu == [str(v) for v in (python, m.ROOT / 'tools/select_player_symbols.py',
+                     '--overlays', pipe.decomp / 'overlays.us.toml', '--reference-dir', refs,
+                     '--reference-elf', ref_elf, '--n64recomp', native / 'N64Recomp.exe', '--evidence', run_dir)],
+                     'one standalone selector handles functions, overlay IDs and data names')
+                need(audio == [str(v) for v in (python, m.ROOT / 'tools/prepare_audio_rsp.py',
+                     '--rom', pipe.rom, '--decompressed-rom', pipe.decomp / 'decompressed.us.z64',
+                     '--rsp-recomp', rsp, '--n64recomp-source', pipe.deps / 'N64Recomp-codegen',
+                     '--evidence', run_dir / 'audio')], 'audio uses the same run directory')
+                need(other == [[str(v) for v in (python, m.ROOT / 'tools/bootstrap_dependencies.py', '--deps-dir',
+                     pipe.deps, '--only', 'banjo_tooie_decomp', '--only', 'n64recomp_codegen',
+                     '--only', 'banjo_tooie_patch_headers')]], 'only required dependency setup runs')
+                receipt = (run_dir / 'generate-local.json').read_bytes()
+                details = json.loads(receipt)
+                need(details['cpu_mode'] == 'player-inputs' and details['n64recomp_sha256'] is None,
+                     'the supplied references need no dump executable')
+                if previous is None:
+                    previous = run_dir, receipt
+                    (run_dir / 'audio' / 'test-log').write_bytes(b'first run')
+                else:
+                    first, first_receipt = previous
+                    need(first != run_dir and (first / 'generate-local.json').read_bytes() == first_receipt and
+                         (first / 'audio' / 'test-log').read_bytes() == b'first run', 'first run retained')
+        need((evidence / 'generate-local.json').read_bytes() == legacy_receipt, 'prior full receipt retained')
 
     print('generate_local_player_mode: ok (recorded commands and refusals; no generation executed)'
-          + ''.join('; ' + note for note in notes))
+          )
 
 
 if __name__ == '__main__':

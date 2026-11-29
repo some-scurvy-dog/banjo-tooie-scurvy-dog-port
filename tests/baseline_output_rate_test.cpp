@@ -1,5 +1,6 @@
-#include "minimum_render.hpp"
-#include "minimum_presentation_abi.h"
+#include "game/presentation_config.hpp"
+#include "minimum_host.hpp"
+#include "../include/minimum_presentation_abi.h"
 #include "widescreen.hpp"
 #include "common/rt64_user_configuration.h"
 #include "hle/rt64_application.h"
@@ -169,9 +170,16 @@ int main() {
     for(const auto requested:{OutputRate{2,60},OutputRate{3,120},OutputRate{3,75},OutputRate{1,60}}) {
         auto next=config;
         preference_rate(next,requested.option,requested.manual_hz);
-        auto expected_shared=shared.userConfig,expected_app=app;
-        const auto rate=requested.option==2?Rate::Display:requested.option==3?Rate::Manual:Rate::Original;
-        expected_shared.refreshRate=expected_app.refreshRate=rate;
+        auto expected_shared = shared.userConfig;
+        auto expected_app = app;
+        Rate expected_rate = Rate::Original;
+        if (requested.option == 2) {
+            expected_rate = Rate::Display;
+        } else if (requested.option == 3) {
+            expected_rate = Rate::Manual;
+        }
+        expected_app.refreshRate = expected_rate;
+        expected_shared.refreshRate = expected_app.refreshRate;
         expected_shared.refreshRateTarget=expected_app.refreshRateTarget=requested.manual_hz;
         const bool pending=shared.fbConfigChanged;
         const bool rt_changed=shared.rtConfigChanged,swap_changed=shared.swapChainSizeChanged;
@@ -211,12 +219,16 @@ int main() {
         auto expected_shared=shared.userConfig,expected_app=app;
         expected_shared.resolutionMultiplier=expected_app.resolutionMultiplier=scale;
         const bool rt_changed=shared.rtConfigChanged,swap_changed=shared.swapChainSizeChanged;
-        shared.userConfigChanged=false;shared.fbConfigChanged=false;shared.newConfigValidated=true;
+        shared.userConfigChanged = false;
+        shared.fbConfigChanged = false;
+        shared.newConfigValidated = true;
         assert(update_resolution(app,shared,scale));
         assert(json(shared.userConfig)==json(expected_shared) && json(app)==json(expected_app));
         assert(shared.userConfigChanged && shared.fbConfigChanged && !shared.newConfigValidated);
         assert(shared.rtConfigChanged==rt_changed && shared.swapChainSizeChanged==swap_changed);
-        shared.userConfigChanged=false;shared.fbConfigChanged=false;shared.newConfigValidated=true;
+        shared.userConfigChanged = false;
+        shared.fbConfigChanged = false;
+        shared.newConfigValidated = true;
         assert(!update_resolution(app,shared,scale));
         assert(!shared.userConfigChanged && !shared.fbConfigChanged && shared.newConfigValidated);
     }
@@ -237,7 +249,9 @@ int main() {
         expected.extAspectRatio=RT64::UserConfiguration::AspectRatio::Original;
         expected.aspectTarget=4.0/3.0;
         const bool rt_changed=shared.rtConfigChanged,swap_changed=shared.swapChainSizeChanged;
-        shared.userConfigChanged=false;shared.fbConfigChanged=false;shared.newConfigValidated=true;
+        shared.userConfigChanged = false;
+        shared.fbConfigChanged = false;
+        shared.newConfigValidated = true;
         assert(reconcile_aspect(shared,settings_word(),bars)==Status::Applied);
         assert(json(shared.userConfig)==json(expected) && json(app)==before_app);
         assert(shared.userConfigChanged && shared.fbConfigChanged && !shared.newConfigValidated);

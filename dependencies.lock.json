@@ -1,11 +1,39 @@
 {
   "schema": 1,
+  "player_original_references": {
+    "functions.toml": "8da920081eb07272fe55909dd6e01de9bf708ac279666f302196c9aadad8b1fd",
+    "addresses.json": "cf827c004f69eaa351c3113c2f80aa2e140ccc8c4925481dc9b1387a0ff1b3d2"
+  },
   "dependencies": {
     "banjo_tooie_decomp": {
       "kind": "git",
       "directory": "banjo-tooie",
       "url": "https://github.com/Mr-Wiseguy/banjo-tooie.git",
       "commit": "25033be6ec9e35975483f064d086391d2381ca4c",
+      "recursive_submodules": true,
+      "submodules": {
+        "lib/ultralib": "97c8b26282730fcec7109035e79e60a5158a8e2c",
+        "tools/asm-processor": "8db39e1638bad6e532e664ffb8daa1e1abf96817",
+        "tools/elfio": "8ae6cec5d60495822ecd57d736f66149da9b1830",
+        "tools/fmt": "40626af88bd7df9a5fb80be7b25ac85b122d6c21",
+        "tools/rarezip": "e22df74bc9497db23e67062b98711362de023f7e",
+        "tools/splat": "78cf5dd483533eb22a6fc776d2e9b5d6c738fb61",
+        "tools/toml11": "be08ba2be2a964edcdb3d3e3ea8d100abc26f286",
+        "tools/toml11/docs/themes/hugo-book": "2f64607bc9a4caa6ffc4ed7f614c8ad9a5b6611c",
+        "tools/toml11/tests/extlib/doctest": "ae7a13539fb71f270b87eb2e874fbac80bc8dda2",
+        "tools/toml11/tests/extlib/json": "8c391e04fe4195d8be862c97f38cfe10e2a3472e"
+      }
+    },
+    "banjo_tooie_patch_headers": {
+      "kind": "git",
+      "directory": "banjo-tooie-patch-headers",
+      "url": "https://github.com/Allomgie/banjo-tooie.git",
+      "commit": "7f7beddac98802b2a9002eeb2fdaf06b0f219890",
+      "header_view": {
+        "materialization": "content-verified-header-view",
+        "manifest": "tools/baseline/guest_patch_headers.json",
+        "sha256": "40ff1c75bf854b3f61976acb547d5e0e78861c2b9d5125f86da7b8a39e164b9a"
+      },
       "recursive_submodules": true,
       "submodules": {
         "lib/ultralib": "97c8b26282730fcec7109035e79e60a5158a8e2c",
@@ -36,6 +64,32 @@
         "thirdparty/miniz": "8573fd7cd6f49b262a0ccc447f3c6acfc415e556",
         "thirdparty/o1heap": "a124b850791db2a33f7354d2b0aa7da821cef6f5",
         "thirdparty/xxHash": "ac3a25da3d957d9ef3e4114d9f8332d34ce83a46"
+      },
+      "patches": {
+        "series": [
+          "dependency-patches/runtime/events-q-vi-lock.patch",
+          "dependency-patches/runtime/events-next-framebuffer.patch",
+          "dependency-patches/runtime/events-dp-freeze.patch",
+          "dependency-patches/runtime/events-sp-exception.patch",
+          "dependency-patches/runtime/events-guest-clock.patch",
+          "dependency-patches/runtime/events-startup-join.patch",
+          "dependency-patches/runtime/events-vi-half-lines.patch",
+          "dependency-patches/runtime/timer-owned-common.patch",
+          "dependency-patches/runtime/timer-baseline-setup.patch",
+          "dependency-patches/runtime/timer-guest-clock.patch",
+          "dependency-patches/runtime/timer-guest-elapsed.patch",
+          "dependency-patches/runtime/overlays-unload-exclusive-end.patch",
+          "dependency-patches/runtime/threads-suspended-stop.patch",
+          "dependency-patches/runtime/producer-quiescent-cleanup.patch",
+          "dependency-patches/runtime/threads-lifecycle.patch",
+          "dependency-patches/runtime/threadqueue-removal.patch",
+          "dependency-patches/runtime/mesgqueue-lifecycle-wait.patch",
+          "dependency-patches/runtime/dp-freeze.patch",
+          "dependency-patches/runtime/recomp-terminal-fence.patch",
+          "dependency-patches/runtime/ultra-translation-yield.patch",
+          "dependency-patches/runtime/pi-save-persistence.patch"
+        ],
+        "commit": "a16680cd867b276f62c6274a3656a75cb5b473ba"
       }
     },
     "recomp_frontend": {
@@ -78,6 +132,26 @@
         "src/contrib/stb": "ae721c50eaf761660b4f90cc590453cdb0c2acd0",
         "src/contrib/xxHash": "1864a50c9b5cf8500d8e9e61ed92aa0dd3772750",
         "src/contrib/zstd": "0ff651dd876823b99fa5c5f53292be28381aee9b"
+      },
+      "patches": {
+        "series": [
+          "dependency-patches/rt64/owner_index_guard.patch",
+          "dependency-patches/rt64/transform_upload_guard.patch",
+          "dependency-patches/rt64/rotation_interpolation.patch",
+          "dependency-patches/rt64/pop_matrix_group_projection.patch",
+          "dependency-patches/rt64/projection_residual.patch",
+          "dependency-patches/rt64/matrix_trace.patch",
+          "dependency-patches/rt64/present_trace.patch",
+          "dependency-patches/rt64/minimum_host_imgui_impl_sdl2_custom_cpp.patch",
+          "dependency-patches/rt64/minimum_host_imgui_impl_sdl2_custom_h.patch",
+          "dependency-patches/rt64/minimum_host_rt64_inspector_cpp.patch",
+          "dependency-patches/rt64/minimum_host_rt64_inspector_h.patch",
+          {
+            "file": "dependency-patches/rt64/vulkan_present_id.patch",
+            "directory": "src/contrib/plume"
+          }
+        ],
+        "commit": "10bc7a6d6713bf6dd05b3d999e6eaec764dfc8a6"
       }
     },
     "n64recomp_codegen": {
@@ -92,6 +166,12 @@
         "lib/rabbitizer": "e0d8003047938e2ec3697eaf8d61a84d11d17b43",
         "lib/sljit": "f6326087b3404efb07c6d3deed97b3c3b8098c0c",
         "lib/tomlplusplus": "1f7884e59165e517462f922e7b6de131bd9844f3"
+      },
+      "patches": {
+        "series": [
+          "patches/codegen/fp-condition-bit.patch"
+        ],
+        "commit": "33f54c2a9b7fde05ca337a71671cabd261346266"
       }
     },
     "ido_53_linux": {

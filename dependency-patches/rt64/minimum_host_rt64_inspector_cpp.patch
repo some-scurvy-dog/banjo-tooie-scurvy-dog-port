@@ -1,0 +1,23 @@
+--- a/src/gui/rt64_inspector.cpp
++++ b/src/gui/rt64_inspector.cpp
+@@ -61,7 +61,10 @@
+ 
+     // Inspector
+ 
+-    Inspector::Inspector(RenderDevice *device, const RenderSwapChain *swapChain, UserConfiguration::GraphicsAPI graphicsAPI, SDL_Window *sdlWindow) {
++    Inspector::Inspector(RenderDevice *device, const RenderSwapChain *swapChain, UserConfiguration::GraphicsAPI graphicsAPI, SDL_Window *sdlWindow)
++        : Inspector(device, swapChain, graphicsAPI, sdlWindow, false) {}
++
++    Inspector::Inspector(RenderDevice *device, const RenderSwapChain *swapChain, UserConfiguration::GraphicsAPI graphicsAPI, SDL_Window *sdlWindow, bool externalMouseDisplay) {
+         assert(device != nullptr);
+         assert(swapChain != nullptr);
+ 
+@@ -77,7 +80,7 @@
+         ImGui::StyleColorsDark();
+ 
+         if (sdlWindow != nullptr) {
+-            ImGui_ImplSDL2_InitForOther(sdlWindow);
++            ImGui_ImplSDL2_InitForOther(sdlWindow, externalMouseDisplay);
+         }
+         else {
+ #       ifdef _WIN32

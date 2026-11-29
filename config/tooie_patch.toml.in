@@ -1,0 +1,12 @@
+# Guest patch translation (N64Recomp, strict patch mode), BK patches.toml equivalent. CMake substitutes local paths.
+[input]
+elf_path = "@TOOIE_GUEST_PATCH_ELF@"
+output_func_path = "@TOOIE_GUEST_PATCH_OUT@"
+single_file_output = true
+func_reference_syms_file = "@TOOIE_GUEST_SYMS@"
+data_reference_syms_files = [ "@TOOIE_GUEST_DATA_SYMS@",]
+output_binary_path = "@TOOIE_GUEST_PATCH_BIN@"
+strict_patch_mode = true
+unpaired_lo16_warnings = false
+recomp_include = "#include \"recomp.h\"\n#include \"minimum_host_imports.h\""
+use_absolute_symbols = true

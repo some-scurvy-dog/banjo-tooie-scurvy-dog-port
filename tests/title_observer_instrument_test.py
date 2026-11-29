@@ -10,7 +10,7 @@ def originals():
         for match in re.finditer(r'RECOMP_FUNC void (\w+)\([^\n]*\n.*?^;}\n',p.read_text(),re.S|re.M):
             if match[1] in NAMES:
                 if match[1] in found:raise AssertionError('duplicate actual function')
-                body = re.sub(r'^    tooie_(?:continuous_poll|overlay_callsite_push|overlay_callsite_pop|observe_title|scene_world_call_started|scene_world_call_finished)\([^\n]*\n','',match[0],flags=re.M)
+                body = re.sub(r'^    tooie_(?:continuous_poll|overlay_callsite_push|overlay_callsite_pop|observe_title)\([^\n]*\n','',match[0],flags=re.M)
                 body = re.sub(r'^    ctx->r2 = tooie_cutscene_skip_input\(\(int\)ctx->r2\);\n', '', body, flags=re.M)
                 found[match[1]] = body
     assert set(found)==set(NAMES)

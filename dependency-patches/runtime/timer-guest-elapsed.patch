@@ -1,0 +1,15 @@
+--- a/ultramodern/src/timer.cpp
++++ b/ultramodern/src/timer.cpp
+@@ -312,6 +312,12 @@
+     return (guest_elapsed_locked(std::chrono::steady_clock::now()) * 60 / 1000ms) + 1;
+ }
+ 
++// Guest time on the applied map wait_vi uses (steady epoch, full width, across rate changes).
++std::chrono::steady_clock::duration tooie::guest_clock::elapsed() noexcept {
++    std::lock_guard lock{guest_map.mutex};
++    return guest_elapsed_locked(std::chrono::steady_clock::now());
++}
++
+ void ultramodern::init_timers(RDRAM_ARG1) {
+     tooie::timing::set_rate_change_notifier(guest_rate_changed);
+     guest_rate_changed();

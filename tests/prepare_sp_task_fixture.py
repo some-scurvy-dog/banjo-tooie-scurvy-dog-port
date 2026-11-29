@@ -1,19 +1,15 @@
 #!/usr/bin/env python3
-"""Extract the pinned native SP worker, or check its parent negative control."""
+"""Extract the native SP worker from a runtime source, or check its parent negative control.
+
+'player' is the prepared N64ModernRuntime events.cpp the player compiles; 'parent' is that source with the
+events-sp-exception patch reversed (tests/prepare_runtime_parent.py)."""
 import hashlib
 import json
 from pathlib import Path
 import subprocess
 import sys
 
-# Each mode is the exact events child its configuration compiles: 'selected' the
-# terminal-fence lifecycle child, 'player' the F6 guest-clock child the player
-# links instead, 'parent' the pre-exception DP-freeze child.
-PINS = {
-    'selected': 'c680d7ba54a66010eabaad23dfa26d1c7dea35030ed0ae75cec4e5306470e9b0',
-    'player': 'b706c8ba3c63f89879e6d9839fe5b833da2b09b7987a42d0d85ff26ba63a7059',
-    'parent': '96f362c7a774c4629a2e9523ecea748a1865bc9cb54de177207c486a6e7ccf4c',
-}
+MODES = ("player", "parent")
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
@@ -25,9 +21,9 @@ def main():
             raise RuntimeError('Parent negative oracle differs: ' + repr((result.returncode, result.stdout, result.stderr)))
         return
     mode, source, output = sys.argv[1:]
+    if mode not in MODES:
+        raise RuntimeError('Unknown SP fixture mode: ' + mode)
     data = Path(source).read_bytes()
-    if sha(data) != PINS[mode]:
-        raise RuntimeError('SP source SHA differs')
     text = data.decode('utf-8')
     start = 'void task_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_ready) {'
     end = '\nstd::atomic_uint32_t display_refresh_rate = 60;'

@@ -250,23 +250,30 @@ void call_owner(Domain domain, bool currentForeign, bool previousForeign) {
         unsigned(TOOIE_V10_ARM),unsigned(domain),unsigned(currentForeign),unsigned(previousForeign),unsigned(mapped),unsigned(used));
 }
 void run_owner_cases() {
-    cross_parent(false); cross_parent(true);
-    if (!outerRemoved) cross_parent(false,true);
-    projection_owner(true);
-    if (!outerRemoved) projection_owner(false);
-    if (!outerRemoved) {
-        previous_projection_owner(false); previous_projection_owner(true);
-        for (Domain domain : {Domain::World,Domain::Tile,Domain::LookAt}) {
-            call_owner(domain,true,false); call_owner(domain,false,true);
-            call_owner(domain,true,true); call_owner(domain,false,false);
+    cross_parent(false);
+    cross_parent(true);
+    if (outerRemoved) {
+        projection_owner(true);
+        previous_projection_owner(true);
+        for (Domain domain : {Domain::World, Domain::Tile, Domain::LookAt}) {
+            call_owner(domain, false, false);
+        }
+    } else {
+        cross_parent(false, true);
+        projection_owner(true);
+        projection_owner(false);
+        previous_projection_owner(false);
+        previous_projection_owner(true);
+        for (Domain domain : {Domain::World, Domain::Tile, Domain::LookAt}) {
+            call_owner(domain, true, false);
+            call_owner(domain, false, true);
+            call_owner(domain, true, true);
+            call_owner(domain, false, false);
         }
     }
-    if (outerRemoved) {
-        previous_projection_owner(true);
-        for (Domain domain : {Domain::World,Domain::Tile,Domain::LookAt})
-            call_owner(domain,false,false);
+    if (!innerRemoved) {
+        unmatched_parent();
     }
-    if (!innerRemoved) unmatched_parent();
 }
 }
 #endif
@@ -304,14 +311,24 @@ int main() {
         [](const auto& a, const auto& b) { return a.score < b.score; });
     constexpr uint32_t pairs[]{1, 3}, slots[]{1, 2}, transforms[]{1, 4};
     const auto select = [&](bool stable) {
+        // 0 means "current pass not mapped yet"; transforms[] holds only non-zero values.
         std::array<uint32_t, 2> mapped{0, 0};
         std::array<bool, 2> used{};
-        for (const auto& c : candidates) {
-            if (mapped[c.current] || used[c.previous] ||
-                !allow_scene_pass_pair(stable, pairs[c.current], slots[c.current],
-                    pairs[c.previous], slots[c.previous])) continue;
-            mapped[c.current] = transforms[c.previous];
-            used[c.previous] = true;
+        for (const auto& candidate : candidates) {
+            if (mapped[candidate.current] != 0) {
+                continue;
+            }
+            if (used[candidate.previous]) {
+                continue;
+            }
+            const bool passPairAllowed = allow_scene_pass_pair(stable,
+                pairs[candidate.current], slots[candidate.current],
+                pairs[candidate.previous], slots[candidate.previous]);
+            if (!passPairAllowed) {
+                continue;
+            }
+            mapped[candidate.current] = transforms[candidate.previous];
+            used[candidate.previous] = true;
         }
         return mapped;
     };

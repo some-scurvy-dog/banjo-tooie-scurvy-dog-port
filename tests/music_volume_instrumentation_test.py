@@ -1,4 +1,5 @@
 import importlib.util
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -9,35 +10,59 @@ INSTRUMENT = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(INSTRUMENT)
 
 
-def body(name):
-    result = (f'RECOMP_FUNC void {name}(uint8_t* rdram, recomp_context* ctx) {{\n'
-            '    uint64_t hi = 0, lo = 0, result = 0;\n'
-            '    int c1cs = 0;\n')
-    if name == 'func_80017404':
-        result += ('    // 0x8001744C: sh          $a1, 0x26($sp)\n'
-                   '    MEM_H(0X26, ctx->r29) = ctx->r5;\n'
-                   '    // 0x80017450: addiu       $a0, $v0, 0x1E0\n'
-                   '    ctx->r4 = ADD32(ctx->r2, 0X1E0);\n'
-                   '    // 0x80017454: jal         0x80025ED0\n')
-    return result + '    return;\n;}\n'
+def body(name, extra=''):
+    return (f'RECOMP_FUNC void {name}(uint8_t* rdram, recomp_context* ctx) {{\n'
+            '    uint64_t hi = 0, lo = 0, result = 0;\n' + extra +
+            '    return;\n;}\n')
 
 
-class MusicVolumeInstrumentationTest(unittest.TestCase):
-    def test_pins_manager_refresh_and_private_setter(self):
-        source = '#include "funcs.h"\n' + body('func_800FB968') + body('func_80017404')
-        transformed, count = INSTRUMENT.apply_music_volume_hooks(source, 'fixture')
-        self.assertEqual(count, 2)
-        self.assertEqual(transformed.count('tooie_music_volume_tick(rdram, ctx);'), 1)
-        self.assertEqual(transformed.count('tooie_music_volume_apply(rdram, ctx);'), 1)
-        apply_at = transformed.index('tooie_music_volume_apply(rdram, ctx);')
-        self.assertLess(transformed.index('0x8001744C'), apply_at)
-        self.assertLess(apply_at, transformed.index('0x80017450'))
+OWNERS = body('func_80017404') + body('func_800FB968')
 
-    def test_rejects_reapplication(self):
-        source = '#include "funcs.h"\n' + body('func_80017404')
-        transformed, _ = INSTRUMENT.apply_music_volume_hooks(source, 'fixture')
-        with self.assertRaisesRegex(ValueError, 'already present'):
-            INSTRUMENT.apply_music_volume_hooks(transformed, 'fixture')
+
+class MusicVolumeCompositionTest(unittest.TestCase):
+    """Synthetic source-admission coverage only. Guest music behaviour is proven by the separate actual
+    compiled-owner fixture, never by these strings."""
+
+    def compose(self, files):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        for name, text in files.items():
+            (Path(directory.name) / name).write_text('#include "funcs.h"\n' + text)
+        return directory.name
+
+    def test_admits_both_whole_owners_in_heap_patch(self):
+        directory = self.compose({'heap_patch.c': OWNERS, 'funcs_0.c': body('func_80017330')})
+        self.assertEqual(INSTRUMENT.verify_ordinary_music_composition(directory), 2)
+
+    def test_refuses_duplicate_owner(self):
+        directory = self.compose({'heap_patch.c': OWNERS + body('func_80017404')})
+        with self.assertRaisesRegex(ValueError, 'owner closure changed'):
+            INSTRUMENT.verify_ordinary_music_composition(directory)
+
+    def test_refuses_missing_owner(self):
+        directory = self.compose({'heap_patch.c': body('func_80017404')})
+        with self.assertRaisesRegex(ValueError, 'owner closure changed'):
+            INSTRUMENT.verify_ordinary_music_composition(directory)
+
+    def test_refuses_owner_in_wrong_source(self):
+        moved = self.compose({'heap_patch.c': body('func_80017404'), 'funcs_3.c': body('func_800FB968')})
+        with self.assertRaisesRegex(ValueError, 'owner closure changed'):
+            INSTRUMENT.verify_ordinary_music_composition(moved)
+        surviving = self.compose({'heap_patch.c': OWNERS, 'funcs_3.c': body('func_800FB968')})
+        with self.assertRaisesRegex(ValueError, 'owner closure changed'):
+            INSTRUMENT.verify_ordinary_music_composition(surviving)
+
+    def test_refuses_stale_native_hook(self):
+        for token in ('    tooie_music_volume_tick(rdram, ctx);\n', '    tooie_music_volume_apply(rdram, ctx);\n'):
+            directory = self.compose({'heap_patch.c': OWNERS, 'funcs_1.c': body('func_80017330', token)})
+            with self.assertRaisesRegex(ValueError, 'retired native music-volume hook'):
+                INSTRUMENT.verify_ordinary_music_composition(directory)
+        self.assertIsNone(INSTRUMENT.RETIRED_MUSIC_VOLUME_HOOKS.search('tooie_music_volume_applied'))
+
+    def test_retired_writer_refuses(self):
+        for source in ('#include "funcs.h"\n' + OWNERS, '#include "funcs.h"\n' + body('func_80017330')):
+            with self.assertRaisesRegex(ValueError, 'retired'):
+                INSTRUMENT.apply_music_volume_hooks(source, 'fixture')
 
 
 if __name__ == '__main__':

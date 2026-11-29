@@ -1,0 +1,46 @@
+{
+  "status": "ROOT_EXTRACTED_ACTUAL_FIVE_ORIGINAL_PROVIDER_ROWS_NOT_RUNTIME_PASS",
+  "registry_sha256": "d2c6e3254b81b3c62c0ab4831a8ceb6b2d0868a8aa46465adcc73ee911f98199",
+  "core2": {
+    "index": 2,
+    "rom": 31829680,
+    "ram": 2148013504,
+    "size": 676208
+  },
+  "rows": [
+    {
+      "name": "func_800DE2A4",
+      "offset": 380132,
+      "rom_size": 116,
+      "original_vram": 2148393636
+    },
+    {
+      "name": "func_800DC634",
+      "offset": 372852,
+      "rom_size": 268,
+      "original_vram": 2148386356
+    },
+    {
+      "name": "func_800DC740",
+      "offset": 373120,
+      "rom_size": 268,
+      "original_vram": 2148386624
+    },
+    {
+      "name": "func_800DC84C",
+      "offset": 373388,
+      "rom_size": 268,
+      "original_vram": 2148386892
+    },
+    {
+      "name": "func_800DD56C",
+      "offset": 376748,
+      "rom_size": 240,
+      "original_vram": 2148390252
+    }
+  ],
+  "table_routes_sha256": "8589e126b4b8693019f5ccb1c536bd742ed7039c4d33a5f2c41cca8a8f15963b",
+  "include_name": "graph_original_rows.inc",
+  "include_sha256": "217e5f8352033559ad07a90e519443b97faf61ae484aa6eb16360e2b8515f2ea",
+  "limits": "Five exact ordinary FuncEntry rows from actual generated selected registry. Root provides private inc; function declarations/provider closure come from actual graph fixture. Full table/startup and final native interposition remain separate."
+}

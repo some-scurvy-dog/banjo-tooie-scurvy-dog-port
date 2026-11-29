@@ -1,17 +1,33 @@
 #include "frontend_input_preference.hpp"
-#include "imgui_menu.hpp"
-#include "free_camera.hpp"
+#include "frontend_config.hpp"
+#include "json/json.hpp"
+#include "frontend_input_host.hpp"
 #include "virtual_clock.hpp"
 #include <SDL.h>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
+
+// Test-target-only focus admission, selected by baseline_input_focus.h (as in baseline_input_host_test).
+// SDL's dummy driver never grants keyboard focus. Synthetic key events never update SDL's internal keyboard
+// state, so the all-zero fixture state equals the dummy driver's real state. Real native focus acquisition,
+// focus event ordering and SDL keyboard state remain untested here; input policy stays production code.
+SDL_Window* fixture_focus = nullptr;
+SDL_Window* baseline_fixture_keyboard_focus() noexcept { return fixture_focus; }
+std::array<Uint8, SDL_NUM_SCANCODES> fixture_keys{};
+const Uint8* baseline_fixture_keyboard_state(int* count) noexcept {
+    if (count) *count = SDL_NUM_SCANCODES;
+    return fixture_keys.data();
+}
 
 namespace {
 bool opened = true;
@@ -19,6 +35,8 @@ bool started = true;
 std::unordered_map<std::string, int> saved_ints;
 std::unordered_map<std::string, bool> saved_bools;
 std::unordered_map<std::string, std::string> saved_strings;
+// Keys whose stored value is present but not a string (get_string falls back for them).
+std::unordered_set<std::string> non_string_keys;
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
@@ -45,6 +63,8 @@ struct LegacyFixture {
 namespace tooie::menu {
 bool is_open() noexcept { return opened; }
 void set_open(bool value) noexcept { opened = value; }
+}
+namespace tooie::frontend::settings {
 bool get_bool(std::string_view id, bool fallback) {
     const auto it = saved_bools.find(std::string(id));
     return it == saved_bools.end() ? fallback : it->second;
@@ -61,21 +81,223 @@ std::string get_string(std::string_view id, std::string_view fallback) {
 void set_int(std::string_view id, int value) { saved_ints[std::string(id)] = value; }
 void set_bool(std::string_view id, bool value) { saved_bools[std::string(id)] = value; }
 void set_string(std::string_view id, std::string value) { saved_strings[std::string(id)] = std::move(value); }
+StoredKind stored_kind(std::string_view id) {
+    if (non_string_keys.contains(std::string(id))) return StoredKind::Other;
+    return saved_strings.contains(std::string(id)) ? StoredKind::String : StoredKind::Missing;
+}
+}
+
+namespace {
+// Stored controller-profile preservation (R16): each readable case loads, makes an edit that
+// does not touch the preserved data, saves, reloads and edits again; the preserved values
+// must survive both saves. Each fail-closed case must leave both stored strings unchanged.
+using Json = nlohmann::json;
+const char* const profiles_key = "tooie_input_profiles_v1";
+const char* const extras_key = "tooie_input_profile_extras_v1";
+std::filesystem::path no_legacy_root() { return std::filesystem::temp_directory_path() / "tooie-input-no-legacy"; }
+void require_case(bool condition, const std::string& label, const char* what) {
+    if (!condition) throw std::runtime_error(label + ": " + what);
+}
+std::optional<std::string> stored(const char* key) {
+    const auto it = saved_strings.find(key);
+    return it == saved_strings.end() ? std::nullopt : std::optional<std::string>(it->second);
+}
+Json rows_with_a(int a_button) {
+    Json rows = Json::array();
+    for (size_t action = 0; action < size_t(tooie::input::Action::Count); ++action)
+        rows.push_back(Json::array({action == 0 ? a_button : -1, -1, -1, -1, -1, -1}));
+    return rows;
+}
+Json readable_device(const Json& members = Json::object()) {
+    Json device = {{"friendly_name", "Pad"}, {"type", 5}, {"active", "Default"},
+        {"profiles", {{"Default", rows_with_a(SDL_CONTROLLER_BUTTON_Y)}}}};
+    device.update(members);
+    return device;
+}
+void reset_store() {
+    saved_strings.clear(); saved_ints.clear(); saved_bools.clear(); non_string_keys.clear();
+}
+template <typename Check>
+void preserved_case(const std::string& label, SDL_JoystickID pad, const Json& profiles, const Json& extras, Check check) {
+    reset_store();
+    saved_strings[profiles_key] = profiles.dump();
+    saved_strings[extras_key] = extras.dump();
+    for (int pass = 0; pass < 2; ++pass) {
+        tooie::input::initialize_settings(no_legacy_root());
+        require_case(tooie::input::select_controller(pad), label, "controller selection failed");
+        require_case(!tooie::input::saved_profiles_unreadable(), label, "readable store reported as unreadable");
+        if (pass == 0) {
+            require_case(tooie::input::set_trigger_thresholds(70, 30), label, "unrelated trigger edit rejected");
+        } else {
+            require_case(tooie::input::get_trigger_thresholds() == std::pair<int, int>{70, 30}, label,
+                "unrelated edit did not survive reload");
+            tooie::input::set_binding(tooie::input::Action::B,
+                {tooie::input::Device::Button, SDL_CONTROLLER_BUTTON_X});
+        }
+        require_case(stored(profiles_key) && stored(extras_key), label, "edit was not saved");
+        check(Json::parse(*stored(profiles_key)), Json::parse(*stored(extras_key)));
+        tooie::input::shutdown();
+    }
+}
+void fail_closed_case(const std::string& label, SDL_JoystickID pad, const std::optional<std::string>& profiles,
+        const std::optional<std::string>& extras, const char* non_string_key, bool base_usable) {
+    reset_store();
+    if (profiles) saved_strings[profiles_key] = *profiles;
+    if (extras) saved_strings[extras_key] = *extras;
+    if (non_string_key) non_string_keys.insert(non_string_key);
+    for (int pass = 0; pass < 2; ++pass) {
+        tooie::input::initialize_settings(no_legacy_root());
+        require_case(tooie::input::select_controller(pad), label, "controller selection failed");
+        require_case(tooie::input::saved_profiles_unreadable(), label, "unreadable store not reported");
+        if (base_usable)
+            require_case(tooie::input::get_binding(tooie::input::Action::A, tooie::input::Device::Button).code ==
+                SDL_CONTROLLER_BUTTON_Y, label, "readable base mapping was not kept for the session");
+        tooie::input::set_trigger_thresholds(70, 30);
+        tooie::input::set_binding(tooie::input::Action::B, {tooie::input::Device::Button, SDL_CONTROLLER_BUTTON_X});
+        tooie::input::create_controller_profile("Session only");
+        require_case(stored(profiles_key) == profiles && stored(extras_key) == extras, label,
+            "a refused save changed a stored profile string");
+        tooie::input::shutdown();
+    }
+}
+void run_profile_preservation_checks(SDL_JoystickID pad) {
+    std::string id;
+    for (const auto& info : tooie::input::controllers())
+        if (info.instance == pad) id = info.stable_id;
+    require(!id.empty(), "preservation fixture controller has no stable identity");
+    tooie::input::shutdown();
+    const auto base = [&](const Json& device, const Json& root = Json::object()) {
+        Json doc = root;
+        doc["devices"] = {{id, device}};
+        return doc;
+    };
+
+    preserved_case("unknown root key", pad,
+        base(readable_device(), {{"future_root", {{"k", 1}}}}),
+        Json{{"devices", Json::object()}, {"future_extras_root", Json::array({1, 2})}},
+        [&](const Json& p, const Json& e) {
+            require_case(p.at("future_root") == Json{{"k", 1}}, "unknown root key", "profile root member lost");
+            require_case(e.at("future_extras_root") == Json::array({1, 2}), "unknown root key", "extras root member lost");
+        });
+
+    const Json other = {{"friendly_name", "Other"}, {"type", 2}, {"active", "P"},
+        {"profiles", {{"P", rows_with_a(-1)}}}, {"zzz", true}};
+    const Json ghost = {{"P", {{"solo", 1}}}};
+    Json devices_doc = {{"devices", {{id, readable_device({{"future_device_key", {{"a", 1}}}})}, {"other-device", other}}}};
+    preserved_case("unknown device", pad, devices_doc, Json{{"devices", {{"ghost", ghost}}}},
+        [&](const Json& p, const Json& e) {
+            const auto& d = p.at("devices");
+            require_case(d.at(id).at("future_device_key") == Json{{"a", 1}}, "unknown device", "device member lost");
+            require_case(d.at("other-device").at("zzz") == true &&
+                d.at("other-device").at("profiles").at("P") == rows_with_a(-1), "unknown device", "other device changed");
+            require_case(e.at("devices").at("ghost") == ghost && !d.contains("ghost"), "unknown device",
+                "extras-only device not kept whole");
+        });
+
+    const Json orphan = {{"solo", 1}, {"x", 2}};
+    preserved_case("extras-only profile", pad, base(readable_device()), Json{{"devices", {{id, {{"Orphan", orphan}}}}}},
+        [&](const Json& p, const Json& e) {
+            require_case(e.at("devices").at(id).at("Orphan") == orphan, "extras-only profile", "entry lost");
+            require_case(!p.at("devices").at(id).at("profiles").contains("Orphan"), "extras-only profile",
+                "entry gained a base profile");
+            require_case(!tooie::input::create_controller_profile("Orphan"), "extras-only profile", "name not reserved");
+        });
+
+    preserved_case("wrong-type field", pad, base(readable_device({{"friendly_name", 42}, {"active", 7}})),
+        Json{{"devices", {{id, {{"Default", {{"solo", "loud"}, {"modifier", "bad"}}}}}}}},
+        [&](const Json& p, const Json& e) {
+            const auto& d = p.at("devices").at(id);
+            require_case(d.at("friendly_name") == 42 && d.at("active") == 7, "wrong-type field", "device field rewritten");
+            const auto& x = e.at("devices").at(id).at("Default");
+            require_case(x.at("solo") == "loud" && x.at("modifier") == "bad", "wrong-type field", "extras field rewritten");
+            require_case(x.at("trigger_press") == 70, "wrong-type field", "edited field not saved");
+        });
+
+    preserved_case("out-of-range type", pad, base(readable_device({{"type", 99}})), Json{{"devices", Json::object()}},
+        [&](const Json& p, const Json&) {
+            require_case(p.at("devices").at(id).at("type") == 99, "out-of-range type", "type rewritten");
+            require_case(tooie::input::selected_controller_type() == tooie::input::ControllerType::Other,
+                "out-of-range type", "session type not defaulted");
+        });
+
+    const Json layered = {{"layers", {{"a", Json::array({1})}}}};
+    preserved_case("newer format", pad,
+        base(readable_device({{"profiles", {{"Default", rows_with_a(SDL_CONTROLLER_BUTTON_Y)}, {"Layered", layered}}}}),
+            {{"format", 2}}),
+        Json{{"devices", {{id, {{"Layered", {{"k", 1}}}}}}}},
+        [&](const Json& p, const Json& e) {
+            require_case(p.at("format") == 2, "newer format", "format member lost");
+            require_case(p.at("devices").at(id).at("profiles").at("Layered") == layered, "newer format", "profile changed");
+            require_case(e.at("devices").at(id).at("Layered") == Json{{"k", 1}}, "newer format", "extras changed");
+            const auto names = tooie::input::controller_profiles();
+            require_case(std::find(names.begin(), names.end(), "Layered") == names.end() &&
+                !tooie::input::rename_controller_profile("Layered"), "newer format", "unreadable profile exposed");
+        });
+
+    fail_closed_case("unreadable profile file", pad, std::string("{not json"), std::nullopt, nullptr, false);
+    fail_closed_case("malformed extras file", pad, base(readable_device()).dump(), std::string("{bad"), nullptr, true);
+    fail_closed_case("non-string stored profiles", pad, std::nullopt, std::nullopt, profiles_key, false);
+
+    // Known base profile with an opaque (non-object) extras entry: the device is kept whole.
+    // Modifier, trigger and modified-layer edits apply for the session only; both stored
+    // strings and the opaque value survive byte-for-byte across two sessions.
+    {
+        const std::string label = "opaque profile extras";
+        const Json opaque = Json::array({"future-profile", 1});
+        const auto profiles_text = base(readable_device()).dump();
+        const auto extras_text = Json{{"devices", {{id, {{"Default", opaque}}}}}}.dump();
+        reset_store();
+        saved_strings[profiles_key] = profiles_text;
+        saved_strings[extras_key] = extras_text;
+        for (int pass = 0; pass < 2; ++pass) {
+            tooie::input::initialize_settings(no_legacy_root());
+            require_case(tooie::input::select_controller(pad), label, "controller selection failed");
+            require_case(tooie::input::saved_profiles_unreadable(), label, "session-only device not reported");
+            require_case(tooie::input::get_binding(tooie::input::Action::A, tooie::input::Device::Button).code ==
+                SDL_CONTROLLER_BUTTON_Y, label, "readable base mapping was not kept for the session");
+            tooie::input::set_modifier_binding({tooie::input::Device::Button, SDL_CONTROLLER_BUTTON_LEFTSHOULDER});
+            require_case(tooie::input::set_trigger_thresholds(70, 30), label, "trigger edit rejected");
+            tooie::input::set_binding(tooie::input::Action::CLeft,
+                {tooie::input::Device::Button, SDL_CONTROLLER_BUTTON_X}, tooie::input::BindingLayer::Modified);
+            require_case(tooie::input::get_trigger_thresholds() == std::pair<int, int>{70, 30} &&
+                tooie::input::get_modifier_binding().code == SDL_CONTROLLER_BUTTON_LEFTSHOULDER, label,
+                "session edit did not apply");
+            require_case(stored(profiles_key) == profiles_text && stored(extras_key) == extras_text, label,
+                "a session-only edit changed a stored profile string");
+            require_case(Json::parse(*stored(extras_key)).at("devices").at(id).at("Default") == opaque, label,
+                "opaque extras value changed");
+            tooie::input::shutdown();
+        }
+    }
+    reset_store();
+}
 }
 namespace ultramodern { bool is_game_started() { return started; } }
 namespace tooie::timing {
 void set_fast_forward_rate(std::uint32_t) noexcept {}
 void set_fast_forward_held(bool) noexcept {}
 }
-namespace tooie::camera {
-bool free_camera_enabled() noexcept { return false; }
-void set_free_camera_input_active(bool) noexcept {}
-void set_free_camera_motion(float, float, float) noexcept {}
-void request_free_camera_reset() noexcept {}
-}
 namespace tooie::save_progress { void request() noexcept {} }
 namespace tooie::cutscene_tools { void request_skip() noexcept {} }
 namespace tooie::frontend::cheats { void trigger_graphics_issue_marker() noexcept {} }
+
+namespace tooie::input {
+const Host& host() noexcept {
+    static constexpr ProductActions product{
+        nullptr,                                   // dispatch
+        &tooie::timing::set_fast_forward_rate,
+        &tooie::timing::set_fast_forward_held,
+    };
+    static constexpr Host value{
+        false,                                     // baseline
+        &tooie::menu::is_open,
+        &tooie::menu::set_open,
+        &ultramodern::is_game_started,
+        &product,
+    };
+    return value;
+}
+}
 
 int main() {
     try {
@@ -83,6 +305,7 @@ int main() {
         require(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER) == 0,
             "SDL dummy initialization failed");
         auto* window = SDL_CreateWindow("input test", 0, 0, 64, 64, SDL_WINDOW_SHOWN);
+        fixture_focus = window;  // fixture-owned focus admission (baseline_input_focus.h)
         require(window != nullptr && SDL_GetKeyboardFocus() == window, "dummy window lacks keyboard focus");
         const int device = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER,
             SDL_CONTROLLER_AXIS_MAX, SDL_CONTROLLER_BUTTON_MAX, 0);
@@ -202,6 +425,135 @@ int main() {
             "profile reset did not restore controller default");
         require(tooie::input::get_binding(Action::A, Device::Keyboard).code == SDL_SCANCODE_J,
             "controller profile changed keyboard bindings");
+        require(tooie::input::create_controller_profile("Disposable"), "disposable profile creation failed");
+        require(tooie::input::delete_controller_profile("Disposable") &&
+                tooie::input::active_controller_profile() == "Default",
+            "deleting the active profile did not select the Default fallback");
+        require(tooie::input::delete_controller_profile("Default") &&
+                tooie::input::active_controller_profile() == "Custom",
+            "deleting Default did not select a remaining profile");
+        require(!tooie::input::delete_controller_profile("Custom") &&
+                tooie::input::active_controller_profile() == "Custom",
+            "deleting the last profile was allowed");
+        require(tooie::input::create_controller_profile("Default"),
+            "Default could not be recreated after deletion");
+        require(tooie::input::select_controller_profile("Custom"),
+            "existing profile could not be selected after deletion checks");
+        tooie::input::set_binding(Action::B, {Device::Button, SDL_CONTROLLER_BUTTON_X});
+        tooie::input::set_binding(Action::CLeft, {Device::Button, SDL_CONTROLLER_BUTTON_X},
+            tooie::input::BindingLayer::Modified);
+        tooie::input::set_binding(Action::MoveRight, {Device::Button, SDL_CONTROLLER_BUTTON_X},
+            tooie::input::BindingLayer::Modified);
+        tooie::input::set_modifier_binding({Device::Button, SDL_CONTROLLER_BUTTON_LEFTSHOULDER});
+        tooie::input::set_modifier_solo_behavior(tooie::input::ModifierSoloBehavior::ModifierOnly);
+        opened = false;
+        tooie::input::tick(window, true, false);
+        require(SDL_JoystickSetVirtualButton(virtual_pad, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, 1) == 0 &&
+                SDL_JoystickSetVirtualButton(virtual_pad, SDL_CONTROLLER_BUTTON_X, 1) == 0,
+            "virtual chord press failed");
+        tooie::input::tick(window, true, false);
+        require((tooie::input::snapshot().buttons & 0x0002) != 0 &&
+                (tooie::input::snapshot().buttons & 0x4000) == 0 && tooie::input::snapshot().x > 0.5f,
+            "modifier chord did not select modified button/movement actions and consume the base action");
+        SDL_Event chord_tap{};
+        chord_tap.type = SDL_CONTROLLERBUTTONDOWN;
+        chord_tap.cbutton.which = SDL_JoystickInstanceID(virtual_pad);
+        chord_tap.cbutton.button = SDL_CONTROLLER_BUTTON_X;
+        tooie::input::handle_event(chord_tap);
+        const auto chord_edges = tooie::input::consume_transient_buttons();
+        require((chord_edges & 0x0002) != 0 && (chord_edges & 0x4000) == 0,
+            "short modifier chord queued the base face-button action instead of the modified action");
+        SDL_Event stale{};
+        while (SDL_PollEvent(&stale)) {}
+        SDL_Event modifier_down{}; modifier_down.type = SDL_CONTROLLERBUTTONDOWN;
+        modifier_down.cbutton.which = SDL_JoystickInstanceID(virtual_pad);
+        modifier_down.cbutton.button = SDL_CONTROLLER_BUTTON_LEFTSHOULDER;
+        SDL_Event face_down{}; face_down.type = SDL_CONTROLLERBUTTONDOWN;
+        face_down.cbutton.which = SDL_JoystickInstanceID(virtual_pad);
+        face_down.cbutton.button = SDL_CONTROLLER_BUTTON_X;
+        SDL_Event face_up = face_down; face_up.type = SDL_CONTROLLERBUTTONUP;
+        SDL_Event modifier_up = modifier_down; modifier_up.type = SDL_CONTROLLERBUTTONUP;
+        require(SDL_PushEvent(&modifier_down) == 1 && SDL_PushEvent(&face_down) == 1 &&
+                SDL_PushEvent(&face_up) == 1 && SDL_PushEvent(&modifier_up) == 1,
+            "queued chord tap events were rejected");
+        while (SDL_PollEvent(&stale)) tooie::input::handle_event(stale);
+        const auto queued_chord_edges = tooie::input::consume_transient_buttons();
+        require((queued_chord_edges & 0x0002) != 0 && (queued_chord_edges & 0x4000) == 0,
+            "queued chord tap lost the modifier or leaked its base face action after the physical pad returned neutral");
+        tooie::input::tick(window, true, false);
+        require((tooie::input::snapshot().buttons & 0x4000) == 0,
+            "queued chord tap leaked the base action into the first gameplay tick after release");
+        SDL_JoystickSetVirtualButton(virtual_pad, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, 0);
+        tooie::input::tick(window, true, false);
+        require((tooie::input::snapshot().buttons & 0x4000) == 0 && tooie::input::snapshot().x == 0.0f,
+            "releasing the modifier while the face button stayed held triggered its base action");
+        SDL_JoystickSetVirtualButton(virtual_pad, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, 0);
+        SDL_GameControllerUpdate();
+        SDL_Event rapid_face_up = face_up;
+        SDL_Event rapid_face_down = face_down;
+        tooie::input::handle_event(rapid_face_up);
+        tooie::input::handle_event(rapid_face_down);
+        require((tooie::input::consume_transient_buttons() & 0x4000) != 0,
+            "a face-button release and immediate repress stayed suppressed after the modifier was released");
+        SDL_JoystickSetVirtualButton(virtual_pad, SDL_CONTROLLER_BUTTON_X, 0);
+        tooie::input::tick(window, true, false);
+        SDL_JoystickSetVirtualButton(virtual_pad, SDL_CONTROLLER_BUTTON_X, 1);
+        tooie::input::tick(window, true, false);
+        require((tooie::input::snapshot().buttons & 0x4000) != 0,
+            "face button alone did not retain its ordinary action after a chord");
+        SDL_JoystickSetVirtualButton(virtual_pad, SDL_CONTROLLER_BUTTON_X, 0);
+        SDL_JoystickSetVirtualButton(virtual_pad, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, 0);
+        tooie::input::tick(window, true, false);
+        SDL_JoystickSetVirtualButton(virtual_pad, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, 1);
+        tooie::input::tick(window, true, false);
+        require((tooie::input::snapshot().buttons & 0x0020) == 0,
+            "modifier-only behavior passed through the modifier's ordinary action");
+        tooie::input::set_modifier_solo_behavior(tooie::input::ModifierSoloBehavior::PassThrough);
+        tooie::input::tick(window, true, false);
+        require((tooie::input::snapshot().buttons & 0x0020) != 0,
+            "pass-through modifier behavior swallowed the modifier's ordinary action");
+        SDL_JoystickSetVirtualButton(virtual_pad, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, 0);
+        tooie::input::set_modifier_solo_behavior(tooie::input::ModifierSoloBehavior::ModifierOnly);
+        tooie::input::tick(window, true, false);
+        require(tooie::input::set_trigger_thresholds(60, 40), "valid trigger hysteresis thresholds were rejected");
+        require(saved_strings.at("tooie_input_profiles_v1").find("\"Custom\":[") != std::string::npos &&
+                saved_strings.at("tooie_input_profile_extras_v1").find("\"Custom\":{") != std::string::npos,
+            "profile extras replaced the Alpha 3 compatible base-profile array schema");
+        tooie::input::set_binding(Action::R, {Device::AxisPositive, SDL_CONTROLLER_AXIS_TRIGGERRIGHT});
+        SDL_JoystickSetVirtualAxis(virtual_pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, -10000);
+        tooie::input::tick(window, true, false);
+        require((tooie::input::snapshot().buttons & 0x0010) == 0,
+            "trigger crossed the configured press threshold too early");
+        SDL_JoystickSetVirtualAxis(virtual_pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 22000);
+        tooie::input::tick(window, true, false);
+        require((tooie::input::snapshot().buttons & 0x0010) != 0,
+            "trigger did not activate above its configured press threshold");
+        SDL_JoystickSetVirtualAxis(virtual_pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 17000);
+        tooie::input::tick(window, true, false);
+        require((tooie::input::snapshot().buttons & 0x0010) != 0,
+            "trigger did not retain its state between press and release thresholds");
+        SDL_JoystickSetVirtualAxis(virtual_pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, -20000);
+        tooie::input::tick(window, true, false);
+        require((tooie::input::snapshot().buttons & 0x0010) == 0,
+            "trigger did not release below its configured release threshold");
+        saved_bools["tooie_analog_camera_enabled"] = true;
+        tooie::input::set_binding(Action::CRight, {Device::Button, SDL_CONTROLLER_BUTTON_X});
+        SDL_JoystickSetVirtualButton(virtual_pad, SDL_CONTROLLER_BUTTON_X, 1);
+        SDL_JoystickSetVirtualAxis(virtual_pad, SDL_CONTROLLER_AXIS_RIGHTX, 25000);
+        tooie::input::tick(window, true, false);
+        require((tooie::input::snapshot().buttons & 0x0001) != 0 && tooie::input::snapshot().right_x > 0.5f,
+            "analog camera suppressed a face-button C binding whose number matches a right-stick axis");
+        SDL_JoystickSetVirtualButton(virtual_pad, SDL_CONTROLLER_BUTTON_X, 0);
+        tooie::input::tick(window, true, false);
+        require((tooie::input::snapshot().buttons & 0x0001) == 0,
+            "analog camera right stick also emitted its default C-right axis binding");
+        saved_bools["tooie_analog_camera_enabled"] = false;
+        tooie::input::tick(window, true, false);
+        require((tooie::input::snapshot().buttons & 0x0001) != 0,
+            "right-stick C binding did not return when analog camera was disabled");
+        SDL_JoystickSetVirtualAxis(virtual_pad, SDL_CONTROLLER_AXIS_RIGHTX, 0);
+        SDL_JoystickSetVirtualAxis(virtual_pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, -32768);
+        tooie::input::tick(window, true, false);
         const int duplicate = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER,
             SDL_CONTROLLER_AXIS_MAX, SDL_CONTROLLER_BUTTON_MAX, 0);
         require(duplicate >= 0, "second virtual controller unavailable");
@@ -335,6 +687,12 @@ int main() {
             "controller type/name/profile did not survive settings reload");
         require(tooie::input::get_binding(Action::A, Device::Keyboard).code == SDL_SCANCODE_P,
             "keyboard binding did not survive settings reload");
+        require(tooie::input::get_binding(Action::CLeft, Device::Button,
+                    tooie::input::BindingLayer::Modified).code == SDL_CONTROLLER_BUTTON_X &&
+                tooie::input::get_modifier_binding().code == SDL_CONTROLLER_BUTTON_LEFTSHOULDER &&
+                tooie::input::get_modifier_solo_behavior() == tooie::input::ModifierSoloBehavior::ModifierOnly &&
+                tooie::input::get_trigger_thresholds() == std::pair<int, int>{60, 40},
+            "modified bindings or modifier/threshold settings did not survive settings reload");
         tooie::input::set_binding(Action::A, {Device::Button, SDL_CONTROLLER_BUTTON_Y});
         tooie::input::shutdown();
         SDL_VirtualJoystickDesc fresh_desc{};
@@ -354,6 +712,7 @@ int main() {
             "fresh identity controller selection failed");
         require(tooie::input::get_binding(Action::A, Device::Button).code == SDL_CONTROLLER_BUTTON_A,
             "new device inherited another controller's global binding");
+        run_profile_preservation_checks(SDL_JoystickInstanceID(fresh_pad));
         tooie::input::shutdown();
         SDL_JoystickClose(fresh_pad);
         SDL_JoystickDetachVirtual(fresh_index);

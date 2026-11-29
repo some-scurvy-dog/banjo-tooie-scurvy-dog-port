@@ -1,0 +1,1146 @@
+{
+  "schema": 1,
+  "operation": "selected_shadow_producer",
+  "status": "MEASURED_SHADOW_PRODUCER_OPERATION_INPUT_NOT_OPERATION_PASS",
+  "pins": {
+    "boot.c": "1141b02b56611bf9e8c1d18332f55065d344cc2b52230c1ca8ad8f2cc3d834ab",
+    "boot.bin": "ad3946cd05437b711a75f761317b5b842d1d2fa44adbd46a0c56e9f9c91e69ee",
+    "boot.elf": "cdb6e01bd5469f78e238b2e0f146123e81e514bd5da7eee6343523087b345e00"
+  },
+  "image_origin": "0x80801000",
+  "image_bytes": 2198000,
+  "profile": {
+    "TOOIE_ACTOR_PALETTE": 1,
+    "TOOIE_BASELINE_HOST": 1,
+    "TOOIE_BK_PIPELINE": 1,
+    "TOOIE_BRIDGE_REQUIRED_STOP": 1,
+    "TOOIE_HAND862": 0,
+    "TOOIE_PLAYER_BOUNDARY": 0,
+    "TOOIE_PRE_BACKGROUND": 1
+  },
+  "source_inputs": {
+    "patches/shadow_producer.c": "7f0273a1c55c13ccfbd8b59fe435556f428276e51137111e02759556bf02d0a7",
+    "patches/shadow_producer.h": "8296e7d104c45837874c3bcf038fc6603a54a4569a15d2554012b907f8971efc",
+    "patches/silo/bk_shadow_attach.inc": "67d6d399ca7c5becf68243fb8937d18117922d35089f1bed4726afb7d3e2f4de",
+    "patches/silo/bk_pipeline.c": "a6dd93b4a6ca2467f9fa25dd6c41b0e5e59d4feaa5a6d092263a04503989a0bc",
+    "patches/silo/bk_cut.inc": "2d97bb623cd4f7127ada16f5f68e0072129ecf50b549c17a9b04084b9ba73e52",
+    "patches/camera/shadow_projection.c": "e962675bd91548c31aa12e78dc98ecf943a352495381f5173866a238731c2959"
+  },
+  "roots": [
+    "func_800A5DB0",
+    "func_800A5EC4",
+    "func_800A6250",
+    "func_800A69F0",
+    "func_800A6B24",
+    "func_800C8A98",
+    "func_800C90AC",
+    "func_800C90D0",
+    "func_800C90F4"
+  ],
+  "functions": {
+    "func_800A5DB0": {
+      "role": "owner",
+      "section": ".recomp_force_patch",
+      "address": "0x80A156F8",
+      "bytes": 360,
+      "frame_bytes": 120,
+      "body_sha256": "c3c58c4ca2d0bad569317f6292d722ad614b18d0c866cb8b9e879a8656778cde",
+      "direct_calls": [
+        "func_800EE7F8",
+        "func_800F10B4",
+        "func_800F554C",
+        "func_800F5680",
+        "func_800F1988",
+        "func_800EF334",
+        "func_800EE780",
+        "func_800DF830",
+        "func_800D674C",
+        "tooie_bk_shadow_begin",
+        "func_800DE448",
+        "tooie_bk_shadow_end"
+      ],
+      "indirect_calls": 0
+    },
+    "func_800A5EC4": {
+      "role": "owner",
+      "section": ".recomp_force_patch",
+      "address": "0x80A15860",
+      "bytes": 676,
+      "frame_bytes": 64,
+      "body_sha256": "a1aeb4200ffb7c64d8d7a3590603c4b6ade1c460ac1784296bcb0f8ee5b4f845",
+      "direct_calls": [
+        "tooie_shadow_mode_begin",
+        "osVirtualToPhysical",
+        "tooie_shadow_mode_end"
+      ],
+      "indirect_calls": 0
+    },
+    "func_800A6250": {
+      "role": "owner",
+      "section": ".recomp_force_patch",
+      "address": "0x80A15B04",
+      "bytes": 2912,
+      "frame_bytes": 488,
+      "body_sha256": "e8b07e0ea3d908c7ebb2424b055771408a5100745dd31c282361d2aad1f1b951",
+      "direct_calls": [
+        "func_800F53D0",
+        "func_800F5410",
+        "_bapreload_entrypoint_1",
+        "func_800D674C",
+        "func_80092B04",
+        "func_800F274C",
+        "func_800EEAA4",
+        "func_80013A7C",
+        "func_800EE97C",
+        "func_800F254C",
+        "func_800F23D0",
+        "func_800EEAA4",
+        "func_80019CD4",
+        "func_80092BE8",
+        "mlMtxRotYaw",
+        "func_8009BFCC",
+        "mlMtxRotPitch",
+        "baroll_get",
+        "mlMtxRotRoll",
+        "mlMtxGet",
+        "func_800F27D4",
+        "func_8008CA74",
+        "func_800DF41C",
+        "func_80092E80",
+        "func_800DF72C",
+        "func_800DF330",
+        "func_800B27E0",
+        "func_800B27E0",
+        "func_80092E80",
+        "func_800AE708",
+        "func_800DF72C",
+        "func_800A06E8",
+        "func_800DF540",
+        "func_800A61D4",
+        "func_800A7180",
+        "func_8001575C",
+        "func_80092BDC",
+        "tooie_bk_shadow_begin",
+        "func_800DE448",
+        "tooie_bk_shadow_end",
+        "func_80092738",
+        "_babackpack_entrypoint_2",
+        "func_800DF540",
+        "func_800A61D4",
+        "_babackpack_get_scale",
+        "_babackpack_entrypoint_1",
+        "tooie_bk_shadow_begin",
+        "func_800DE448",
+        "tooie_bk_shadow_end",
+        "func_800A7180",
+        "func_800E7CF4",
+        "func_800B2840",
+        "func_800B2354",
+        "func_80092BDC",
+        "func_800F23D0",
+        "func_800EF04C",
+        "func_800F23D0",
+        "func_800EF04C",
+        "func_800F23D0",
+        "func_800EF04C",
+        "func_800F23D0",
+        "func_800EF04C",
+        "func_800F23D0",
+        "func_800EF04C",
+        "func_800F23D0",
+        "func_800EF04C",
+        "func_800F23D0",
+        "func_800EF04C",
+        "func_800F23D0",
+        "func_800EF04C",
+        "func_800E4190",
+        "func_800E4190",
+        "func_800E4190",
+        "func_800E4190",
+        "func_800E4190",
+        "func_800E4190",
+        "func_800E4190",
+        "func_800E4190",
+        "func_8001575C",
+        "tooie_shadow_rectangle_args",
+        "func_800A5EC4",
+        "tooie_shadow_complete"
+      ],
+      "indirect_calls": 0
+    },
+    "func_800A69F0": {
+      "role": "owner",
+      "section": ".recomp_force_patch",
+      "address": "0x80A16664",
+      "bytes": 340,
+      "frame_bytes": 88,
+      "body_sha256": "fd772450b5f19c4e6f7e383174dbff8d24a2d88ca1ae39cabc32697608defd59",
+      "direct_calls": [
+        "func_800EE7F8",
+        "mlAbsF",
+        "func_800F5680",
+        "func_800A6250",
+        "func_800EE7F8",
+        "func_800EF174",
+        "func_800C6A7C",
+        "func_800A6250"
+      ],
+      "indirect_calls": 0
+    },
+    "func_800A6B24": {
+      "role": "owner",
+      "section": ".recomp_force_patch",
+      "address": "0x80A167B8",
+      "bytes": 648,
+      "frame_bytes": 160,
+      "body_sha256": "af09d1e7365be8290a7922cd2e5fce47204356a2e24078ba5e609e519f22b444",
+      "direct_calls": [
+        "func_800F5BC4",
+        "func_800EF04C",
+        "func_800C8760",
+        "func_800C89A8",
+        "func_800C8800",
+        "func_800C8898",
+        "func_800EFB24",
+        "sqrtf_recomp",
+        "tooie_bk_shadow_route",
+        "func_800A69F0",
+        "func_800C878C",
+        "func_800EFD24",
+        "func_800EFA4C",
+        "tooie_bk_shadow_route",
+        "func_800A69F0"
+      ],
+      "indirect_calls": 0
+    },
+    "func_800C8A98": {
+      "role": "owner",
+      "section": ".recomp_force_patch",
+      "address": "0x80A16A40",
+      "bytes": 256,
+      "frame_bytes": 32,
+      "body_sha256": "50a77601c3977a0182f1e175cd1672e3bb704e9057134f3b3722a39dcda4b2fa",
+      "direct_calls": [
+        "vector_begin",
+        "vector_end",
+        "vector_push_back",
+        "vector_index_of",
+        "func_800C8CB8",
+        "func_800C8D4C",
+        "func_800C8E84",
+        "tooie_bk_shadow_light_event"
+      ],
+      "indirect_calls": 0
+    },
+    "func_800C90AC": {
+      "role": "owner",
+      "section": ".recomp_force_patch",
+      "address": "0x80A16B40",
+      "bytes": 56,
+      "frame_bytes": 24,
+      "body_sha256": "45a731258f168ac3f249e3bfb737baed1d132346241cac554908234092d9348a",
+      "direct_calls": [
+        "tooie_bk_shadow_light_event",
+        "_gclightsDll_entrypoint_0"
+      ],
+      "indirect_calls": 0
+    },
+    "func_800C90D0": {
+      "role": "owner",
+      "section": ".recomp_force_patch",
+      "address": "0x80A16B78",
+      "bytes": 56,
+      "frame_bytes": 24,
+      "body_sha256": "379d0d3682e0b3c6004571386afaf64fc97c183e46f0ea39e94cab3738c8ff20",
+      "direct_calls": [
+        "tooie_bk_shadow_light_event",
+        "_gclightsDll_entrypoint_1"
+      ],
+      "indirect_calls": 0
+    },
+    "func_800C90F4": {
+      "role": "owner",
+      "section": ".recomp_force_patch",
+      "address": "0x80A16BB0",
+      "bytes": 72,
+      "frame_bytes": 32,
+      "body_sha256": "938b577538e94b8a77c7a46f593a245ceb8f94054fbc50a306b654465bdbb618",
+      "direct_calls": [
+        "tooie_bk_shadow_light_event",
+        "_gclightsDll_entrypoint_2"
+      ],
+      "indirect_calls": 0
+    },
+    "tooie_bk_shadow_route": {
+      "role": "helper",
+      "section": ".player_helper",
+      "address": "0x8081705C",
+      "bytes": 76,
+      "frame_bytes": 8,
+      "body_sha256": "dc46509a4c853c4525929fdc9fe0e104c13e702e7afbf8e21dab7e6659cc98dd",
+      "direct_calls": [],
+      "indirect_calls": 0
+    },
+    "tooie_bk_shadow_light_event": {
+      "role": "helper",
+      "section": ".player_helper",
+      "address": "0x808170a8",
+      "bytes": 280,
+      "frame_bytes": 8,
+      "body_sha256": "44f523a0e67dfae2e2d85a76aa7b825595e4d1c4290afde298876a280963ad6c",
+      "direct_calls": [],
+      "indirect_calls": 0
+    },
+    "tooie_bk_shadow_begin": {
+      "role": "helper",
+      "section": ".player_helper",
+      "address": "0x808171C0",
+      "bytes": 2704,
+      "frame_bytes": 64,
+      "body_sha256": "3c81051aaedead2cc83e9ebf6deccd92b31fa4b0fb1779b7400dad9ab64c610e",
+      "direct_calls": [
+        "func_800A89F8",
+        "func_800EB854"
+      ],
+      "indirect_calls": 0
+    },
+    "tooie_bk_shadow_end": {
+      "role": "helper",
+      "section": ".player_helper",
+      "address": "0x80817C50",
+      "bytes": 188,
+      "frame_bytes": 24,
+      "body_sha256": "0d849347deef651961e8c7336edfc7a9ff11a45f56af57615c0267928343eed3",
+      "direct_calls": [
+        "tooie_bk_scope_end"
+      ],
+      "indirect_calls": 0
+    },
+    "tooie_bk_scope_end": {
+      "role": "helper",
+      "section": ".player_helper",
+      "address": "0x80814CF4",
+      "bytes": 180,
+      "frame_bytes": 8,
+      "body_sha256": "fba2f007cb6f313eabeda2e9108d4923fa65e72643f5d5d579466bf5cebf1b0e",
+      "direct_calls": [],
+      "indirect_calls": 0
+    },
+    "tooie_shadow_rectangle_args": {
+      "role": "helper",
+      "section": ".tooie_shadow_helpers",
+      "address": "0x80A0E2B0",
+      "bytes": 148,
+      "frame_bytes": 8,
+      "body_sha256": "3466918ac242fb551c3afcb2b7ee30ead3d914eb2eb613007dbab83d41466f59",
+      "direct_calls": [],
+      "indirect_calls": 0
+    },
+    "tooie_shadow_mode_begin": {
+      "role": "helper",
+      "section": ".tooie_shadow_helpers",
+      "address": "0x80A0E344",
+      "bytes": 104,
+      "frame_bytes": 8,
+      "body_sha256": "808c2520f2fbafe7ee25e605bd0c94c0b91a01986a08c7264a4c4c5d8295a842",
+      "direct_calls": [],
+      "indirect_calls": 0
+    },
+    "tooie_shadow_mode_end": {
+      "role": "helper",
+      "section": ".tooie_shadow_helpers",
+      "address": "0x80A0E3AC",
+      "bytes": 84,
+      "frame_bytes": 8,
+      "body_sha256": "8b8ffaed0fb3b707ed31e5d677b02a372fbe59725dcdd4dd21bf58b7173e2355",
+      "direct_calls": [],
+      "indirect_calls": 0
+    },
+    "tooie_shadow_complete": {
+      "role": "helper",
+      "section": ".tooie_shadow_helpers",
+      "address": "0x80A0E400",
+      "bytes": 92,
+      "frame_bytes": 24,
+      "body_sha256": "e1708cc701707bf1521337d696a8517dea434f0ebde266e4b2b0d767d63869db",
+      "direct_calls": [
+        "tooie_bridge_required_stop"
+      ],
+      "indirect_calls": 0
+    }
+  },
+  "original_services": [
+    {
+      "original_name": "_babackpack_entrypoint_1",
+      "generated_name": "_babackpack_entrypoint_1",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800844F0",
+      "bytes": 8
+    },
+    {
+      "original_name": "_babackpack_entrypoint_2",
+      "generated_name": "_babackpack_entrypoint_2",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800844F8",
+      "bytes": 8
+    },
+    {
+      "original_name": "_babackpack_get_scale",
+      "generated_name": "_babackpack_get_scale",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x80084520",
+      "bytes": 8
+    },
+    {
+      "original_name": "_bapreload_entrypoint_1",
+      "generated_name": "_bapreload_entrypoint_1",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x80084F40",
+      "bytes": 8
+    },
+    {
+      "original_name": "_gclightsDll_entrypoint_0",
+      "generated_name": "_gclightsDll_entrypoint_0",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x80087E88",
+      "bytes": 8
+    },
+    {
+      "original_name": "_gclightsDll_entrypoint_1",
+      "generated_name": "_gclightsDll_entrypoint_1",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x80087E90",
+      "bytes": 8
+    },
+    {
+      "original_name": "_gclightsDll_entrypoint_2",
+      "generated_name": "_gclightsDll_entrypoint_2",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x80087E98",
+      "bytes": 8
+    },
+    {
+      "original_name": "baroll_get",
+      "generated_name": "baroll_get",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x8009C53C",
+      "bytes": 12
+    },
+    {
+      "original_name": "func_80013A7C",
+      "generated_name": "func_80013A7C",
+      "route": "original",
+      "reference_section_index": 1,
+      "address": "0x80013A7C",
+      "bytes": 36
+    },
+    {
+      "original_name": "func_8001575C",
+      "generated_name": "func_8001575C",
+      "route": "original",
+      "reference_section_index": 1,
+      "address": "0x8001575C",
+      "bytes": 12
+    },
+    {
+      "original_name": "func_80019CD4",
+      "generated_name": "func_80019CD4",
+      "route": "original",
+      "reference_section_index": 1,
+      "address": "0x80019CD4",
+      "bytes": 92
+    },
+    {
+      "original_name": "func_8008CA74",
+      "generated_name": "func_8008CA74",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x8008CA74",
+      "bytes": 36
+    },
+    {
+      "original_name": "func_80092738",
+      "generated_name": "func_80092738",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x80092738",
+      "bytes": 12
+    },
+    {
+      "original_name": "func_80092B04",
+      "generated_name": "func_80092B04",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x80092B04",
+      "bytes": 124
+    },
+    {
+      "original_name": "func_80092BDC",
+      "generated_name": "func_80092BDC",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x80092BDC",
+      "bytes": 12
+    },
+    {
+      "original_name": "func_80092BE8",
+      "generated_name": "func_80092BE8",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x80092BE8",
+      "bytes": 12
+    },
+    {
+      "original_name": "func_80092E80",
+      "generated_name": "func_80092E80",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x80092E80",
+      "bytes": 36
+    },
+    {
+      "original_name": "func_8009BFCC",
+      "generated_name": "func_8009BFCC",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x8009BFCC",
+      "bytes": 12
+    },
+    {
+      "original_name": "func_800A06E8",
+      "generated_name": "func_800A06E8",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800A06E8",
+      "bytes": 44
+    },
+    {
+      "original_name": "func_800A61D4",
+      "generated_name": "func_800A61D4",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800A61D4",
+      "bytes": 124
+    },
+    {
+      "original_name": "func_800A7180",
+      "generated_name": "func_800A7180",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800A7180",
+      "bytes": 12
+    },
+    {
+      "original_name": "func_800AE708",
+      "generated_name": "func_800AE708",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800AE708",
+      "bytes": 280
+    },
+    {
+      "original_name": "func_800B2354",
+      "generated_name": "func_800B2354",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800B2354",
+      "bytes": 40
+    },
+    {
+      "original_name": "func_800B27E0",
+      "generated_name": "func_800B27E0",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800B27E0",
+      "bytes": 28
+    },
+    {
+      "original_name": "func_800B2840",
+      "generated_name": "func_800B2840",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800B2840",
+      "bytes": 12
+    },
+    {
+      "original_name": "func_800C6A7C",
+      "generated_name": "func_800C6A7C",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800C6A7C",
+      "bytes": 252
+    },
+    {
+      "original_name": "func_800C8760",
+      "generated_name": "func_800C8760",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800C8760",
+      "bytes": 44
+    },
+    {
+      "original_name": "func_800C878C",
+      "generated_name": "func_800C878C",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800C878C",
+      "bytes": 44
+    },
+    {
+      "original_name": "func_800C8800",
+      "generated_name": "func_800C8800",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800C8800",
+      "bytes": 60
+    },
+    {
+      "original_name": "func_800C8898",
+      "generated_name": "func_800C8898",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800C8898",
+      "bytes": 104
+    },
+    {
+      "original_name": "func_800C89A8",
+      "generated_name": "func_800C89A8",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800C89A8",
+      "bytes": 48
+    },
+    {
+      "original_name": "func_800C8CB8",
+      "generated_name": "func_800C8CB8",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800C8CB8",
+      "bytes": 148
+    },
+    {
+      "original_name": "func_800C8D4C",
+      "generated_name": "func_800C8D4C",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800C8D4C",
+      "bytes": 264
+    },
+    {
+      "original_name": "func_800C8E84",
+      "generated_name": "func_800C8E84",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800C8E84",
+      "bytes": 132
+    },
+    {
+      "original_name": "func_800D674C",
+      "generated_name": "func_800D674C",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800D674C",
+      "bytes": 960
+    },
+    {
+      "original_name": "func_800DF330",
+      "generated_name": "func_800DF330",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800DF330",
+      "bytes": 12
+    },
+    {
+      "original_name": "func_800DF41C",
+      "generated_name": "func_800DF41C",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800DF41C",
+      "bytes": 12
+    },
+    {
+      "original_name": "func_800DF540",
+      "generated_name": "func_800DF540",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800DF540",
+      "bytes": 52
+    },
+    {
+      "original_name": "func_800DF72C",
+      "generated_name": "func_800DF72C",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800DF72C",
+      "bytes": 12
+    },
+    {
+      "original_name": "func_800DF830",
+      "generated_name": "func_800DF830",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800DF830",
+      "bytes": 12
+    },
+    {
+      "original_name": "func_800E4190",
+      "generated_name": "func_800E4190",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800E4190",
+      "bytes": 60
+    },
+    {
+      "original_name": "func_800E7CF4",
+      "generated_name": "func_800E7CF4",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800E7CF4",
+      "bytes": 88
+    },
+    {
+      "original_name": "func_800EE780",
+      "generated_name": "func_800EE780",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800EE780",
+      "bytes": 52
+    },
+    {
+      "original_name": "func_800EE7F8",
+      "generated_name": "func_800EE7F8",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800EE7F8",
+      "bytes": 28
+    },
+    {
+      "original_name": "func_800EE97C",
+      "generated_name": "func_800EE97C",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800EE97C",
+      "bytes": 112
+    },
+    {
+      "original_name": "func_800EEAA4",
+      "generated_name": "func_800EEAA4",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800EEAA4",
+      "bytes": 48
+    },
+    {
+      "original_name": "func_800EF04C",
+      "generated_name": "func_800EF04C",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800EF04C",
+      "bytes": 52
+    },
+    {
+      "original_name": "func_800EF174",
+      "generated_name": "func_800EF174",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800EF174",
+      "bytes": 68
+    },
+    {
+      "original_name": "func_800EF334",
+      "generated_name": "func_800EF334",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800EF334",
+      "bytes": 52
+    },
+    {
+      "original_name": "func_800EFA4C",
+      "generated_name": "func_800EFA4C",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800EFA4C",
+      "bytes": 32
+    },
+    {
+      "original_name": "func_800EFB24",
+      "generated_name": "func_800EFB24",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800EFB24",
+      "bytes": 52
+    },
+    {
+      "original_name": "func_800EFD24",
+      "generated_name": "func_800EFD24",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800EFD24",
+      "bytes": 24
+    },
+    {
+      "original_name": "func_800F10B4",
+      "generated_name": "func_800F10B4",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800F10B4",
+      "bytes": 228
+    },
+    {
+      "original_name": "func_800F1988",
+      "generated_name": "func_800F1988",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800F1988",
+      "bytes": 256
+    },
+    {
+      "original_name": "func_800F23D0",
+      "generated_name": "func_800F23D0",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800F23D0",
+      "bytes": 132
+    },
+    {
+      "original_name": "func_800F254C",
+      "generated_name": "func_800F254C",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800F254C",
+      "bytes": 356
+    },
+    {
+      "original_name": "func_800F274C",
+      "generated_name": "func_800F274C",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800F274C",
+      "bytes": 136
+    },
+    {
+      "original_name": "func_800F27D4",
+      "generated_name": "func_800F27D4",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800F27D4",
+      "bytes": 360
+    },
+    {
+      "original_name": "func_800F53D0",
+      "generated_name": "func_800F53D0",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800F53D0",
+      "bytes": 20
+    },
+    {
+      "original_name": "func_800F5410",
+      "generated_name": "func_800F5410",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800F5410",
+      "bytes": 44
+    },
+    {
+      "original_name": "func_800F554C",
+      "generated_name": "func_800F554C",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800F554C",
+      "bytes": 44
+    },
+    {
+      "original_name": "func_800F5680",
+      "generated_name": "func_800F5680",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800F5680",
+      "bytes": 44
+    },
+    {
+      "original_name": "func_800F5BC4",
+      "generated_name": "func_800F5BC4",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800F5BC4",
+      "bytes": 44
+    },
+    {
+      "original_name": "mlAbsF",
+      "generated_name": "mlAbsF",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800F2100",
+      "bytes": 8
+    },
+    {
+      "original_name": "mlMtxGet",
+      "generated_name": "mlMtxGet",
+      "route": "original",
+      "reference_section_index": 1,
+      "address": "0x80018AD0",
+      "bytes": 216
+    },
+    {
+      "original_name": "mlMtxRotPitch",
+      "generated_name": "mlMtxRotPitch",
+      "route": "original",
+      "reference_section_index": 1,
+      "address": "0x80018F50",
+      "bytes": 152
+    },
+    {
+      "original_name": "mlMtxRotRoll",
+      "generated_name": "mlMtxRotRoll",
+      "route": "original",
+      "reference_section_index": 1,
+      "address": "0x8001907C",
+      "bytes": 148
+    },
+    {
+      "original_name": "mlMtxRotYaw",
+      "generated_name": "mlMtxRotYaw",
+      "route": "original",
+      "reference_section_index": 1,
+      "address": "0x80018FE8",
+      "bytes": 148
+    },
+    {
+      "original_name": "osVirtualToPhysical",
+      "generated_name": "osVirtualToPhysical",
+      "route": "public_os",
+      "reference_section_index": 1,
+      "address": "0x8002E330",
+      "bytes": 124
+    },
+    {
+      "original_name": "sqrtf",
+      "generated_name": "sqrtf_recomp",
+      "route": "original",
+      "reference_section_index": 1,
+      "address": "0x8002DCA0",
+      "bytes": 8
+    },
+    {
+      "original_name": "vector_begin",
+      "generated_name": "vector_begin",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800B28C4",
+      "bytes": 8
+    },
+    {
+      "original_name": "vector_end",
+      "generated_name": "vector_end",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800B296C",
+      "bytes": 8
+    },
+    {
+      "original_name": "vector_index_of",
+      "generated_name": "vector_index_of",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800B28E8",
+      "bytes": 64
+    },
+    {
+      "original_name": "vector_push_back",
+      "generated_name": "vector_push_back",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800B2974",
+      "bytes": 228
+    },
+    {
+      "original_name": "func_800A89F8",
+      "generated_name": "func_800A89F8",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800A89F8",
+      "bytes": 12
+    },
+    {
+      "original_name": "func_800EB854",
+      "generated_name": "func_800EB854",
+      "route": "original",
+      "reference_section_index": 2,
+      "address": "0x800EB854",
+      "bytes": 12
+    }
+  ],
+  "component_boundaries": {
+    "func_800DE448": {
+      "route": "same_image_draw_component",
+      "section": ".recomp_patch",
+      "address": "0x80802124",
+      "bytes": 484,
+      "limit": "Explicit recording component boundary; no component body copied or executed."
+    }
+  },
+  "native_boundaries": {
+    "tooie_bridge_required_stop": {
+      "route": "required_stop",
+      "address": "0x8F00003C",
+      "site": 3
+    }
+  },
+  "states": {
+    "bk_state": {
+      "symbol": "tooie_bk_state",
+      "address": "0x80823A4C",
+      "bytes": 3412,
+      "section": ".tooie_bk_state",
+      "image_offset": 141900,
+      "initialization": "Authored image initialization; exact nonzero words recorded separately and must be checked against maintained C before fixture use."
+    },
+    "bk_shadow": {
+      "symbol": "tooie_bk_shadow",
+      "address": "0x808E88E0",
+      "bytes": 1144,
+      "section": ".tooie_bk_shadow",
+      "image_offset": 948448,
+      "initialization": "Authored image initialization; exact nonzero words recorded separately and must be checked against maintained C before fixture use."
+    },
+    "bk_float": {
+      "symbol": "tooie_bk_float",
+      "address": "0x808247a0",
+      "bytes": 803072,
+      "section": ".tooie_bk_float",
+      "image_offset": 145312,
+      "initialization": "Authored image initialization; exact nonzero words recorded separately and must be checked against maintained C before fixture use."
+    },
+    "bk_cut": {
+      "symbol": "tooie_bk_cut",
+      "address": "0x808E88A0",
+      "bytes": 64,
+      "section": ".tooie_bk_cut",
+      "image_offset": 948384,
+      "initialization": "Authored image initialization; exact nonzero words recorded separately and must be checked against maintained C before fixture use."
+    },
+    "bridge_state": {
+      "symbol": "tooie_render_bridge_state",
+      "address": "0x8081E050",
+      "bytes": 23036,
+      "section": ".tooie_render_bridge_state",
+      "image_offset": 118864,
+      "initialization": "Authored image initialization; exact nonzero words recorded separately and must be checked against maintained C before fixture use."
+    },
+    "camera_state": {
+      "symbol": "tooie_camera_state",
+      "address": "0x808E94A8",
+      "bytes": 1380,
+      "section": ".tooie_camera_state",
+      "image_offset": 951464,
+      "initialization": "Authored image initialization; exact nonzero words recorded separately and must be checked against maintained C before fixture use."
+    },
+    "shadow_state": {
+      "symbol": "shadow_pending",
+      "address": "0x80A0E45C",
+      "bytes": 56,
+      "section": ".tooie_shadow_state",
+      "image_offset": 2151516,
+      "initialization": "Authored image initialization; exact nonzero words recorded separately and must be checked against maintained C before fixture use."
+    }
+  },
+  "original_data_views": {
+    "D_8011A2F8": {
+      "address": "0x8011A2F8",
+      "source_view_bytes": 0,
+      "allocation_claim": false
+    },
+    "D_8011A350": {
+      "address": "0x8011A350",
+      "source_view_bytes": 0,
+      "allocation_claim": false
+    },
+    "D_8011A9CC": {
+      "address": "0x8011A9CC",
+      "source_view_bytes": 12,
+      "allocation_claim": false
+    },
+    "D_8011A9D8": {
+      "address": "0x8011A9D8",
+      "source_view_bytes": 8,
+      "allocation_claim": false
+    },
+    "D_8011A9E0": {
+      "address": "0x8011A9E0",
+      "source_view_bytes": 12,
+      "allocation_claim": false
+    },
+    "D_80127658": {
+      "address": "0x80127658",
+      "source_view_bytes": 4,
+      "allocation_claim": false
+    },
+    "D_8012AB00": {
+      "address": "0x8012AB00",
+      "source_view_bytes": 4,
+      "allocation_claim": false
+    },
+    "D_80132ED0": {
+      "address": "0x80132ED0",
+      "source_view_bytes": 9600,
+      "allocation_claim": false
+    },
+    "D_80135450": {
+      "address": "0x80135450",
+      "source_view_bytes": 25,
+      "allocation_claim": false
+    },
+    "D_80127674": {
+      "address": "0x80127674",
+      "source_view_bytes": 4,
+      "allocation_claim": false
+    },
+    "D_8012D558": {
+      "address": "0x8012D558",
+      "source_view_bytes": 4,
+      "allocation_claim": false
+    },
+    "D_8012D500": {
+      "address": "0x8012D500",
+      "source_view_bytes": 4,
+      "allocation_claim": false
+    }
+  },
+  "relocation_sections": [],
+  "relocation_observation": {
+    "body_count": 18,
+    "uses": 0,
+    "measurement_sha256": "f7b2f276f4f1c30098e75452cfb12b11faee78be0b9ee7788913467b7b932c63"
+  },
+  "reference_fixup_observation": {
+    "proof_sha256": "011c5cdce0daa1e1ea6f723ccb3913a3764c4182d71519349411f587a6c76966",
+    "scope": "Exact authored18body ELF/image reference fixups; all other bytes equal."
+  },
+  "direct_stack_bytes": 808,
+  "direct_deepest_chain": [
+    "func_800A6B24",
+    "func_800A69F0",
+    "func_800A6250",
+    "func_800A5EC4",
+    "tooie_shadow_mode_begin"
+  ],
+  "fixture_shape": {
+    "nested_outer_root": "func_800A6250",
+    "component_boundary": "func_800DE448",
+    "nested_root": "func_800A5DB0",
+    "maximum_nested_entries": 1,
+    "incoming_home_bytes": 16,
+    "incoming_argument_bytes": 32,
+    "nested_stack_bytes": 672,
+    "stack_bytes": 816
+  }
+}

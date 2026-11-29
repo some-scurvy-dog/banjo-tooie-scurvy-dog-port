@@ -13,15 +13,13 @@
       "binaryDir": "${sourceDir}/build/${presetName}",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-        "TOOIE_NATIVE_HOST": "ON",
-        "TOOIE_DEPS_ROOT": "${sourceDir}/deps",
-        "TOOIE_ROM_PATH": "${sourceDir}/baserom.us.z64"
+        "TOOIE_DEPS_ROOT": "${sourceDir}/deps"
       }
     },
     {
       "name": "windows-dev",
-      "displayName": "Windows developer build (pinned clang-cl)",
-      "description": "Run from an x64 Visual Studio 2022 Developer PowerShell after bootstrapping --with-windows-toolchain.",
+      "displayName": "Banjo-Tooie: Scurvy Dog Port Windows player",
+      "description": "Configure the maintained Windows player (no tests). The guest patch and the original translation are ordinary build outputs (cmake/GuestBuild.cmake).",
       "inherits": "native-base",
       "environment": {
         "PATH": "${sourceDir}/deps/LLVM-19.1.3-Windows-X64/bin;$penv{PATH}"
@@ -29,143 +27,65 @@
       "cacheVariables": {
         "CMAKE_C_COMPILER": "${sourceDir}/deps/LLVM-19.1.3-Windows-X64/bin/clang-cl.exe",
         "CMAKE_CXX_COMPILER": "${sourceDir}/deps/LLVM-19.1.3-Windows-X64/bin/clang-cl.exe",
-        "CMAKE_MT": "mt.exe",
-        "CMAKE_CXX_FLAGS": "-Xclang -fexceptions -Xclang -fcxx-exceptions"
+        "CMAKE_MT": {
+          "type": "STRING",
+          "value": "mt.exe"
+        },
+        "CMAKE_CXX_FLAGS": "-Xclang -fexceptions -Xclang -fcxx-exceptions",
+        "TOOIE_GUEST_N64RECOMP": "${sourceDir}/build/native-codegen/N64Recomp.exe",
+        "TOOIE_BASELINE": "ON",
+        "TOOIE_NATIVE_HOST": "OFF",
+        "TOOIE_BASELINE_PRESENT_TRACE": "OFF",
+        "TOOIE_BASELINE_RT64_VULKAN_ACQUIRE_PACING": "OFF",
+        "BUILD_TESTING": "OFF"
       },
       "condition": {
         "type": "equals",
         "lhs": "${hostSystemName}",
         "rhs": "Windows"
-      }
+      },
+      "binaryDir": "${sourceDir}/build/windows-dev"
     },
     {
-      "name": "macos-arm64",
-      "displayName": "macOS Apple Silicon developer build",
-      "inherits": "native-base",
-      "binaryDir": "${sourceDir}/build/macos-dev",
+      "name": "windows-tests",
+      "displayName": "Windows player with the regression tests",
+      "description": "The windows-dev player plus the supported regression tests (BUILD_TESTING) in its own build directory. Both presets use the same native Windows N64Recomp.",
+      "inherits": "windows-dev",
+      "binaryDir": "${sourceDir}/build/windows-tests",
       "cacheVariables": {
-        "CMAKE_OSX_ARCHITECTURES": "arm64",
-        "CMAKE_OSX_DEPLOYMENT_TARGET": "11.0",
-        "CMAKE_PREFIX_PATH": "/opt/homebrew;/opt/homebrew/opt/openssl@3"
-      },
-      "condition": {
-        "type": "equals",
-        "lhs": "${hostSystemName}",
-        "rhs": "Darwin"
+        "BUILD_TESTING": "ON"
       }
     },
     {
       "name": "linux-dev",
-      "displayName": "Linux developer build",
+      "displayName": "Selected Linux x86_64 player",
       "inherits": "native-base",
       "condition": {
         "type": "equals",
         "lhs": "${hostSystemName}",
         "rhs": "Linux"
-      }
-    },
-    {
-      "name": "windows-player",
-      "displayName": "Banjo-Tooie: Scurvy Dog Port Windows player",
-      "description": "Configure the maintained Windows player using the prepared guest outputs and pinned toolchain; qualify the raw archive before linking.",
-      "inherits": "windows-dev",
-      "binaryDir": "${sourceDir}/build/windows-dev",
-      "cacheVariables": {
-        "TOOIE_BASELINE": "ON",
-        "TOOIE_BASELINE_BACKPACK621": "ON",
-        "TOOIE_BASELINE_BOOT_OBSERVER": "ON",
-        "TOOIE_BASELINE_BOOT_PI": "ON",
-        "TOOIE_BASELINE_CAMERA_CPU_OBSERVER": "OFF",
-        "TOOIE_BASELINE_CAMERA_IDENTITY": "ON",
-        "TOOIE_BASELINE_CAMERA_RUNTIME_OBSERVER": "OFF",
-        "TOOIE_BASELINE_CORE1_PUBLICATION": "ON",
-        "TOOIE_BASELINE_CORE1_REFERENCE": "${sourceDir}/build/windows-dev/baseline/core1-publication/core1-observation.bin",
-        "TOOIE_BASELINE_CORE2_REFERENCE": "${sourceDir}/build/windows-dev/baseline/core2-publication/core2-observation.bin",
-        "TOOIE_BASELINE_CPU625": "ON",
-        "TOOIE_BASELINE_EXTERNAL_WAIT_FIXTURE": "OFF",
-        "TOOIE_BASELINE_FATAL_IMPORTS": "recomp_syscall_handler;__osGetSR_recomp;__osSetSR_recomp;__osSiRawReadIo_recomp;__osSiRawWriteIo_recomp;osMapTLBRdb_recomp;__osGetCause_recomp;__osSiGetAccess_recomp;__osSiRawStartDma_recomp;__osSiRelAccess_recomp;osViGetCurrentLine_recomp;osPfsInit_recomp",
-        "TOOIE_BASELINE_FATAL_PROVIDERS": "boot___osException;boot_handle_CpU;boot___osDispatchThread;boot_osWritebackDCache;boot_osInvalICache;boot_osUnmapTLBAll;boot_osMapTLBRdb;boot___osGetCause;boot___osProbeTLB;func_8001DDC0;ovl_entrypoint_alternate",
-        "TOOIE_BASELINE_HEAP_PATCH": "ON",
-        "TOOIE_BASELINE_HONEY_EMIT": "OFF",
-        "TOOIE_BASELINE_HONEY_PATCH": "OFF",
-        "TOOIE_BASELINE_HOST": "ON",
-        "TOOIE_BASELINE_LIFECYCLE_FIXTURE": "OFF",
-        "TOOIE_BASELINE_NPC665": "ON",
-        "TOOIE_BASELINE_PLAYER_BOUNDARY": "OFF",
-        "TOOIE_BASELINE_RENDERER_CANDIDATE_OUTPUT": "ON",
-        "TOOIE_BASELINE_RENDERER_COMPARISON": "OFF",
-        "TOOIE_BASELINE_RENDER_BRIDGE": "ON",
-        "TOOIE_BASELINE_RENDER_OBSERVER": "OFF",
-        "TOOIE_BASELINE_RT64_GENERIC_FIXES": "ON",
-        "TOOIE_BASELINE_SAVE_COMPOSITION": "ON",
-        "TOOIE_BASELINE_SAVE_DRAIN_FIXTURE": "OFF",
-        "TOOIE_BASELINE_SILO_ACQUISITION_OBSERVER": "OFF",
-        "TOOIE_BASELINE_SILO_CANDIDATE": "ON",
-        "TOOIE_BASELINE_SILO_FAMILY_OBSERVER": "OFF",
-        "TOOIE_BASELINE_SUCCESS_TRACE": "OFF",
-        "TOOIE_BASELINE_TERMINAL_FENCE": "ON",
-        "TOOIE_BASELINE_VI_CONTROLLER_CYCLE": "ON",
-        "TOOIE_BASELINE_PLAYER": "ON",
-        "TOOIE_NATIVE_HOST": "OFF",
-        "TOOIE_BASELINE_MATRIX_TRACE": "ON",
-        "TOOIE_BASELINE_PRESENT_TRACE": "ON",
-        "TOOIE_BASELINE_RT64_VULKAN_ACQUIRE_PACING": "ON"
-      }
-    },
-    {
-      "name": "linux-player",
-      "displayName": "Selected Linux x86_64 player",
+      },
       "description": "Selected Linux player feature tuple; qualify its archive independently before linking.",
-      "inherits": "native-base",
-      "binaryDir": "${sourceDir}/build/linux-player",
+      "binaryDir": "${sourceDir}/build/linux-dev",
       "cacheVariables": {
         "TOOIE_BASELINE": "ON",
-        "TOOIE_BASELINE_BACKPACK621": "ON",
-        "TOOIE_BASELINE_BOOT_OBSERVER": "ON",
-        "TOOIE_BASELINE_BOOT_PI": "ON",
-        "TOOIE_BASELINE_CAMERA_CPU_OBSERVER": "OFF",
-        "TOOIE_BASELINE_CAMERA_IDENTITY": "ON",
-        "TOOIE_BASELINE_CAMERA_RUNTIME_OBSERVER": "OFF",
-        "TOOIE_BASELINE_CORE1_PUBLICATION": "ON",
-        "TOOIE_BASELINE_CORE1_REFERENCE": "${sourceDir}/build/linux-player/baseline/core1-publication/core1-observation.bin",
-        "TOOIE_BASELINE_CORE2_REFERENCE": "${sourceDir}/build/linux-player/baseline/core2-publication/core2-observation.bin",
-        "TOOIE_BASELINE_CPU625": "ON",
-        "TOOIE_BASELINE_EXTERNAL_WAIT_FIXTURE": "OFF",
-        "TOOIE_BASELINE_FATAL_IMPORTS": "recomp_syscall_handler;__osGetSR_recomp;__osSetSR_recomp;__osSiRawReadIo_recomp;__osSiRawWriteIo_recomp;osMapTLBRdb_recomp;__osGetCause_recomp;__osSiGetAccess_recomp;__osSiRawStartDma_recomp;__osSiRelAccess_recomp;osViGetCurrentLine_recomp;osPfsInit_recomp",
-        "TOOIE_BASELINE_FATAL_PROVIDERS": "boot___osException;boot_handle_CpU;boot___osDispatchThread;boot_osWritebackDCache;boot_osInvalICache;boot_osUnmapTLBAll;boot_osMapTLBRdb;boot___osGetCause;boot___osProbeTLB;func_8001DDC0;ovl_entrypoint_alternate",
-        "TOOIE_BASELINE_HEAP_PATCH": "ON",
-        "TOOIE_BASELINE_HONEY_EMIT": "OFF",
-        "TOOIE_BASELINE_HONEY_PATCH": "OFF",
-        "TOOIE_BASELINE_HOST": "ON",
-        "TOOIE_BASELINE_LIFECYCLE_FIXTURE": "OFF",
-        "TOOIE_BASELINE_NPC665": "ON",
-        "TOOIE_BASELINE_PLAYER_BOUNDARY": "OFF",
-        "TOOIE_BASELINE_RENDERER_CANDIDATE_OUTPUT": "ON",
-        "TOOIE_BASELINE_RENDERER_COMPARISON": "OFF",
-        "TOOIE_BASELINE_RENDER_BRIDGE": "ON",
-        "TOOIE_BASELINE_RENDER_OBSERVER": "OFF",
-        "TOOIE_BASELINE_RT64_GENERIC_FIXES": "ON",
-        "TOOIE_BASELINE_SAVE_COMPOSITION": "ON",
-        "TOOIE_BASELINE_SAVE_DRAIN_FIXTURE": "OFF",
-        "TOOIE_BASELINE_SILO_ACQUISITION_OBSERVER": "OFF",
-        "TOOIE_BASELINE_SILO_CANDIDATE": "ON",
-        "TOOIE_BASELINE_SILO_FAMILY_OBSERVER": "OFF",
-        "TOOIE_BASELINE_SUCCESS_TRACE": "OFF",
-        "TOOIE_BASELINE_TERMINAL_FENCE": "ON",
-        "TOOIE_BASELINE_VI_CONTROLLER_CYCLE": "ON",
-        "TOOIE_BASELINE_PLAYER": "ON",
         "TOOIE_NATIVE_HOST": "OFF",
         "CMAKE_C_COMPILER": "/usr/bin/gcc",
         "CMAKE_CXX_COMPILER": "/usr/bin/g++",
         "TOOIE_BASELINE_BINUTILS_DIR": "/usr/bin",
         "NFD_PORTAL": "ON",
-        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
-      },
-      "generator": "Unix Makefiles",
-      "condition": {
-        "type": "equals",
-        "lhs": "${hostSystemName}",
-        "rhs": "Linux"
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "BUILD_TESTING": "OFF"
+      }
+    },
+    {
+      "name": "linux-tests",
+      "displayName": "Linux x86_64 player with the regression tests",
+      "description": "The linux-dev player plus the supported regression tests (BUILD_TESTING) in its own build directory.",
+      "inherits": "linux-dev",
+      "binaryDir": "${sourceDir}/build/linux-tests",
+      "cacheVariables": {
+        "BUILD_TESTING": "ON"
       }
     }
   ],
@@ -174,61 +94,36 @@
       "name": "windows-dev",
       "configurePreset": "windows-dev",
       "targets": [
-        "TooieRecompiled"
-      ],
-      "jobs": 6
-    },
-    {
-      "name": "macos-arm64",
-      "configurePreset": "macos-arm64",
-      "targets": [
-        "TooieRecompiled"
-      ],
-      "jobs": 6
+        "TooieBaseline"
+      ]
     },
     {
       "name": "linux-dev",
       "configurePreset": "linux-dev",
       "targets": [
-        "TooieRecompiled"
-      ],
-      "jobs": 6
+        "TooieBaseline"
+      ]
     },
     {
-      "name": "windows-player",
-      "configurePreset": "windows-player",
-      "targets": [
-        "TooieBaseline"
-      ],
-      "jobs": 6
+      "name": "windows-tests",
+      "configurePreset": "windows-tests"
     },
     {
-      "name": "linux-player",
-      "configurePreset": "linux-player",
-      "targets": [
-        "TooieBaseline"
-      ],
-      "jobs": 6
+      "name": "linux-tests",
+      "configurePreset": "linux-tests"
     }
   ],
   "testPresets": [
     {
-      "name": "windows-dev",
-      "configurePreset": "windows-dev",
+      "name": "windows-tests",
+      "configurePreset": "windows-tests",
       "output": {
         "outputOnFailure": true
       }
     },
     {
-      "name": "macos-arm64",
-      "configurePreset": "macos-arm64",
-      "output": {
-        "outputOnFailure": true
-      }
-    },
-    {
-      "name": "linux-dev",
-      "configurePreset": "linux-dev",
+      "name": "linux-tests",
+      "configurePreset": "linux-tests",
       "output": {
         "outputOnFailure": true
       }

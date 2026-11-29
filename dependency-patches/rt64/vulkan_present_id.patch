@@ -1,0 +1,24 @@
+--- a/plume_vulkan.cpp
++++ b/plume_vulkan.cpp
+@@ -2303,10 +2303,13 @@
+     void VulkanSwapChain::wait() {
+         assert(desc.enablePresentWait && "Present wait should've been explicitly enabled during swap chain creation before using the wait function.");
+ 
++        // Tooie candidate, default OFF, unverified: on Windows, acquire back-pressure replaces the present-wait throttle.
++#if !(defined(_WIN64) && TOOIE_RT64_VULKAN_ACQUIRE_PACING)
+         if (currentPresentId >= desc.maxFrameLatency) {
+             constexpr uint64_t waitTimeout = 100000000;
+             vkWaitForPresentKHR(commandQueue->device->vk, vk, currentPresentId - (desc.maxFrameLatency - 1), waitTimeout);
+         }
++#endif
+     }
+ 
+     bool VulkanSwapChain::resize() {
+@@ -2357,6 +2360,7 @@
+ 
+         // Reset present counter.
+         presentCount = 1;
++        currentPresentId = 0; // Present IDs belong to the swap chain handle; the new one has received none.
+ 
+         if (createInfo.oldSwapchain != VK_NULL_HANDLE) {
+             vkDestroySwapchainKHR(commandQueue->device->vk, createInfo.oldSwapchain, nullptr);

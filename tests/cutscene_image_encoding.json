@@ -1,0 +1,519 @@
+{
+  "status": "PASS_EXACT_REFERENCE_IMMEDIATE_NORMALIZATION_ONLY",
+  "image_sha256": "ad3946cd05437b711a75f761317b5b842d1d2fa44adbd46a0c56e9f9c91e69ee",
+  "elf_sha256": "cdb6e01bd5469f78e238b2e0f146123e81e514bd5da7eee6343523087b345e00",
+  "compiler_source": {
+    "path": "deps/N64ModernRuntime/N64Recomp/src/elf.cpp",
+    "sha256": "d0598abfa0712e70c35e1c1ea77378c9ac20bb6c23c157d7c2a40117a794a262",
+    "lines": "583-605"
+  },
+  "rows": [
+    {
+      "name": "func_80800018_glcutDll",
+      "size": 992,
+      "changed_word_offsets": [
+        84,
+        88,
+        108,
+        140,
+        144,
+        208,
+        212,
+        272,
+        276,
+        284,
+        288,
+        328,
+        332,
+        356,
+        360,
+        428,
+        432,
+        440,
+        444,
+        496,
+        500,
+        504,
+        564,
+        572,
+        576,
+        580,
+        600,
+        604,
+        628,
+        632,
+        688,
+        692,
+        736,
+        740,
+        760,
+        764,
+        828,
+        832,
+        860,
+        864,
+        896,
+        900,
+        948,
+        952
+      ],
+      "exact_normalized_match": true,
+      "absolute_reference_sites": [
+        {
+          "offset": 84,
+          "kind": 5,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 32786
+        },
+        {
+          "offset": 88,
+          "kind": 6,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 30184
+        },
+        {
+          "offset": 140,
+          "kind": 5,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 32786
+        },
+        {
+          "offset": 108,
+          "kind": 6,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 30184
+        },
+        {
+          "offset": 208,
+          "kind": 5,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 32786
+        },
+        {
+          "offset": 144,
+          "kind": 6,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 30184
+        },
+        {
+          "offset": 272,
+          "kind": 5,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 32786
+        },
+        {
+          "offset": 212,
+          "kind": 6,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 30184
+        },
+        {
+          "offset": 284,
+          "kind": 5,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 32786
+        },
+        {
+          "offset": 276,
+          "kind": 6,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 30184
+        },
+        {
+          "offset": 328,
+          "kind": 5,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 32786
+        },
+        {
+          "offset": 288,
+          "kind": 6,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 30184
+        },
+        {
+          "offset": 356,
+          "kind": 5,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 32786
+        },
+        {
+          "offset": 332,
+          "kind": 6,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 30184
+        },
+        {
+          "offset": 428,
+          "kind": 5,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 32786
+        },
+        {
+          "offset": 360,
+          "kind": 6,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 30184
+        },
+        {
+          "offset": 440,
+          "kind": 5,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 32786
+        },
+        {
+          "offset": 432,
+          "kind": 6,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 30184
+        },
+        {
+          "offset": 496,
+          "kind": 5,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 32786
+        },
+        {
+          "offset": 444,
+          "kind": 6,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 30184
+        },
+        {
+          "offset": 564,
+          "kind": 5,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 32786
+        },
+        {
+          "offset": 500,
+          "kind": 6,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 30184
+        },
+        {
+          "offset": 628,
+          "kind": 5,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 32786
+        },
+        {
+          "offset": 504,
+          "kind": 6,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 30184
+        },
+        {
+          "offset": 688,
+          "kind": 5,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 32786
+        },
+        {
+          "offset": 572,
+          "kind": 6,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 30184
+        },
+        {
+          "offset": 576,
+          "kind": 5,
+          "name": "D_8012762C",
+          "address": 2148693548,
+          "elf_immediate": 0,
+          "emitted_immediate": 32786
+        },
+        {
+          "offset": 580,
+          "kind": 6,
+          "name": "D_8012762C",
+          "address": 2148693548,
+          "elf_immediate": 0,
+          "emitted_immediate": 30252
+        },
+        {
+          "offset": 760,
+          "kind": 5,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 32786
+        },
+        {
+          "offset": 600,
+          "kind": 6,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 30184
+        },
+        {
+          "offset": 828,
+          "kind": 5,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 32786
+        },
+        {
+          "offset": 604,
+          "kind": 6,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 30184
+        },
+        {
+          "offset": 860,
+          "kind": 5,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 32786
+        },
+        {
+          "offset": 632,
+          "kind": 6,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 30184
+        },
+        {
+          "offset": 896,
+          "kind": 5,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 32786
+        },
+        {
+          "offset": 692,
+          "kind": 6,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 30184
+        },
+        {
+          "offset": 736,
+          "kind": 5,
+          "name": "D_8012762C",
+          "address": 2148693548,
+          "elf_immediate": 0,
+          "emitted_immediate": 32786
+        },
+        {
+          "offset": 740,
+          "kind": 6,
+          "name": "D_8012762C",
+          "address": 2148693548,
+          "elf_immediate": 0,
+          "emitted_immediate": 30252
+        },
+        {
+          "offset": 948,
+          "kind": 5,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 32786
+        },
+        {
+          "offset": 764,
+          "kind": 6,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 30184
+        },
+        {
+          "offset": 832,
+          "kind": 6,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 30184
+        },
+        {
+          "offset": 864,
+          "kind": 6,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 30184
+        },
+        {
+          "offset": 900,
+          "kind": 6,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 30184
+        },
+        {
+          "offset": 952,
+          "kind": 6,
+          "name": "D_801275E8",
+          "address": 2148693480,
+          "elf_immediate": 0,
+          "emitted_immediate": 30184
+        }
+      ]
+    },
+    {
+      "name": "func_808005AC_chintroticker",
+      "size": 376,
+      "changed_word_offsets": [],
+      "exact_normalized_match": true,
+      "absolute_reference_sites": []
+    },
+    {
+      "name": "func_808003BC_chintroticker",
+      "size": 44,
+      "changed_word_offsets": [],
+      "exact_normalized_match": true,
+      "absolute_reference_sites": []
+    },
+    {
+      "name": "tooie_baseline_widescreen_frame",
+      "size": 280,
+      "changed_word_offsets": [
+        184,
+        188
+      ],
+      "exact_normalized_match": true,
+      "absolute_reference_sites": [
+        {
+          "offset": 184,
+          "kind": 5,
+          "name": "widescreen_enabled",
+          "address": 2147981752,
+          "elf_immediate": 0,
+          "emitted_immediate": 32776
+        },
+        {
+          "offset": 188,
+          "kind": 6,
+          "name": "widescreen_enabled",
+          "address": 2147981752,
+          "elf_immediate": 0,
+          "emitted_immediate": 39352
+        }
+      ]
+    },
+    {
+      "name": "tooie_baseline_cutscene_command",
+      "size": 344,
+      "changed_word_offsets": [
+        248,
+        252
+      ],
+      "exact_normalized_match": true,
+      "absolute_reference_sites": [
+        {
+          "offset": 248,
+          "kind": 5,
+          "name": "widescreen_enabled",
+          "address": 2147981752,
+          "elf_immediate": 0,
+          "emitted_immediate": 32776
+        },
+        {
+          "offset": 252,
+          "kind": 6,
+          "name": "widescreen_enabled",
+          "address": 2147981752,
+          "elf_immediate": 0,
+          "emitted_immediate": 39352
+        }
+      ]
+    },
+    {
+      "name": "tooie_baseline_cutscene_ticker_claim",
+      "size": 356,
+      "changed_word_offsets": [
+        256,
+        260
+      ],
+      "exact_normalized_match": true,
+      "absolute_reference_sites": [
+        {
+          "offset": 256,
+          "kind": 5,
+          "name": "widescreen_enabled",
+          "address": 2147981752,
+          "elf_immediate": 0,
+          "emitted_immediate": 32776
+        },
+        {
+          "offset": 260,
+          "kind": 6,
+          "name": "widescreen_enabled",
+          "address": 2147981752,
+          "elf_immediate": 0,
+          "emitted_immediate": 39352
+        }
+      ]
+    },
+    {
+      "name": "tooie_baseline_cutscene_ticker_retire",
+      "size": 60,
+      "changed_word_offsets": [],
+      "exact_normalized_match": true,
+      "absolute_reference_sites": []
+    }
+  ]
+}

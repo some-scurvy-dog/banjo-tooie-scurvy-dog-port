@@ -138,16 +138,54 @@ class Elf:
         return row
 
     def span(self, row, executable):
-        start,size=row['value'],row['size'];section=self.sections[row['shndx']]
-        need(section['type']==1 and section['flags']&SHF_ALLOC and not section['flags']&SHF_COMPRESSED,'Symbol requires uncompressed allocated PROGBITS')
-        need(bool(section['flags']&SHF_EXECINSTR)==executable and not section['flags']&SHF_WRITE,'Symbol section permissions differ')
-        matches=[s for s in self.sections if s['type']==1 and s['flags']&SHF_ALLOC and s['addr']<=start and size<=s['size'] and start-s['addr']<=s['size']-size]
-        need(len(matches)==1 and matches[0] is section,'Symbol span must belong to exactly one file-backed section')
-        loads=[x for x in self.segments if x['type']==PT_LOAD and x['vaddr']<=start and size<=x['filesz'] and start-x['vaddr']<=x['filesz']-size]
-        need(len(loads)==1 and (not executable or loads[0]['flags']&PF_X),'Symbol span requires one compatible file-backed LOAD')
-        offset=section['offset']+start-section['addr']
-        need(offset==loads[0]['offset']+start-loads[0]['vaddr'],'Section/LOAD file offsets disagree')
-        return self.take(offset,size)
+        why_progbits = 'Symbol requires uncompressed allocated PROGBITS'
+        why_permissions = 'Symbol section permissions differ'
+        why_load = 'Symbol span requires one compatible file-backed LOAD'
+        start = row['value']
+        size = row['size']
+        section = self.sections[row['shndx']]
+        # Section kind first: flags are read only once the section is PROGBITS.
+        need(section['type'] == 1, why_progbits)
+        need(section['flags'] & SHF_ALLOC, why_progbits)
+        need(not section['flags'] & SHF_COMPRESSED, why_progbits)
+        need(bool(section['flags'] & SHF_EXECINSTR) == executable, why_permissions)
+        need(not section['flags'] & SHF_WRITE, why_permissions)
+        # Allocated PROGBITS sections holding all of [start, start+size); must be exactly the symbol's own.
+        holders = []
+        for candidate in self.sections:
+            if candidate['type'] != 1:
+                continue
+            if not candidate['flags'] & SHF_ALLOC:
+                continue
+            if candidate['addr'] > start:
+                continue
+            if size > candidate['size']:
+                continue
+            if start - candidate['addr'] > candidate['size'] - size:
+                continue
+            holders.append(candidate)
+        need(len(holders) == 1 and holders[0] is section,
+             'Symbol span must belong to exactly one file-backed section')
+        # PT_LOADs whose file-backed bytes (filesz, not memsz) hold all of the span.
+        loads = []
+        for segment in self.segments:
+            if segment['type'] != PT_LOAD:
+                continue
+            if segment['vaddr'] > start:
+                continue
+            if size > segment['filesz']:
+                continue
+            if start - segment['vaddr'] > segment['filesz'] - size:
+                continue
+            loads.append(segment)
+        need(len(loads) == 1, why_load)
+        load = loads[0]
+        if executable:
+            need(load['flags'] & PF_X, why_load)
+        section_offset = section['offset'] + start - section['addr']
+        load_offset = load['offset'] + start - load['vaddr']
+        need(section_offset == load_offset, 'Section/LOAD file offsets disagree')
+        return self.take(section_offset, size)
 
     def unrelocated(self, row):
         need(not any(row['value']<target+8 and target<row['value']+row['size'] for target in self.writes),'Dynamic relocation writes into a verified span')

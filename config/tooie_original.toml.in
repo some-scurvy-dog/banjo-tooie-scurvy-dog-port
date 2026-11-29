@@ -1,0 +1,88 @@
+# Original game translation (N64Recomp). Maintained effective configuration: the selected native hooks and providers.
+# CMake (cmake/GuestBuild.cmake) substitutes the local input/output paths; this is input preparation, not guest code.
+# Hooks are services only: core1/core2 publication at the original loaders' completion, the overlay header
+# hardware-word read and the SFX sweep wait.
+[input]
+entrypoint = 2147484672
+functions_per_output_file = 50
+recomp_include = "#include \"recomp.h\""
+symbols_file_path = "@TOOIE_GUEST_SYMS@"
+rom_file_path = "@TOOIE_GUEST_ROM_PATH@"
+relocatable_sections_path = "@TOOIE_GUEST_OVERLAY_IDS@"
+output_func_path = "@TOOIE_GUEST_ORIGINAL_OUT@"
+
+[patches]
+# Not translated:
+# - func_8001DDC0: handwritten CP0 code with no caller and no address use anywhere in the original image.
+# - ovl_entrypoint_alternate: a six-word template the game copies into overlay entries; the copies run through the
+#   native overlay dispatcher (recomp_syscall_handler), never the template itself.
+# - boot___osPiRawStartDma, boot_osPiGetStatus: the native boot PI service (src/game/adapters.cpp).
+# - tooie_core1_osInitialize: core1's copy of osInitialize, replaced in full by patches/initialize.c, as BK leaves
+#   osInitialize to the runtime. Its original body only drives the console CP0/TLB/SI hardware that the host owns.
+ignored = [ "func_8001DDC0", "ovl_entrypoint_alternate", "boot___osPiRawStartDma", "boot_osPiGetStatus", "tooie_core1_osInitialize",]
+stubs = [ "boot___osException", "boot_handle_CpU", "boot___osDispatchThread", "boot_osWritebackDCache", "boot_osInvalICache", "boot_osUnmapTLBAll", "boot_osMapTLBRdb", "boot___osGetCause", "boot___osProbeTLB",]
+[[patches.hook]]
+func = "func_80000450"
+before_vram = 2147484952
+text = "tooie_publish_core1(rdram, ctx);"
+
+[[patches.hook]]
+func = "func_80012214"
+before_vram = 2147558084
+text = "tooie_publish_core2(rdram, ctx);"
+
+[[patches.hook]]
+func = "func_80082088"
+before_vram = 2148016456
+text = "ctx->r21 = baseline_overlay_hardware_word((uint32_t)(ctx->r21 + 0x40));"
+
+[[patches.hook]]
+func = "func_800C2AB8"
+before_vram = 2148281168
+text = "if (ctx->r19 != 0) baseline_sfx_sweep_service(rdram, ctx);"
+
+[[patches.instruction]]
+func = "func_8001DE64"
+vram = 2147606128
+value = 1007583280
+
+[[patches.instruction]]
+func = "func_8001DE64"
+vram = 2147606144
+value = 1008238640
+
+[[patches.instruction]]
+func = "func_80082088"
+vram = 2148016440
+value = 873070592
+
+[[patches.instruction]]
+func = "func_80082088"
+vram = 2148016452
+value = 873070592
+
+[[patches.instruction]]
+func = "func_80082088"
+vram = 2148016456
+value = 0
+
+[[patches.instruction]]
+func = "func_800137D4"
+vram = 2147563500
+value = 65011720
+
+[[patches.instruction]]
+func = "func_800137F4"
+vram = 2147563536
+value = 65011720
+
+[[patches.instruction]]
+func = "func_80013A5C"
+vram = 2147564148
+value = 65011720
+
+[[patches.instruction]]
+func = "func_80013A7C"
+vram = 2147564184
+value = 65011720
+

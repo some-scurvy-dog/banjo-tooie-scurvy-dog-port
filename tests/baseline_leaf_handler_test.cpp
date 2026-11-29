@@ -7,7 +7,7 @@
 #include <stdexcept>
 #include <vector>
 #ifdef TOOIE_PLAYER_STATE_ADDRESS
-#include "../tools/baseline/guest/silo-candidate/render_bridge.h"
+#include "../patches/silo/render_bridge.h"
 extern "C" {
 void tooie_backpack621_leaf_begin(uint8_t*, recomp_context*);
 void tooie_backpack621_leaf_end(uint8_t*, recomp_context*);
@@ -282,9 +282,13 @@ void hybrid_helpers() {
         recomp_context c{};c.r4=guest(buffers);c.r5=guest(arg);c.r29=guest(stack);c.r31=guest(0x80045678);
         fn(rdram,&c);require(uint32_t(c.r29)==stack&&uint32_t(c.r31)==0x80045678,"helper restores SP/RA");return uint32_t(c.r2);
     };
-    reset();put(rdram,pc+100,58);require(call(tooie_player_leaf_begin)==1&&word(rdram,pc+100)==59,"59th leaf allowed");
-    const uint32_t after=word(rdram,buffers);require(call(tooie_player_leaf_begin)==0&&word(rdram,buffers)==after&&word(rdram,state+24)==1,"60th leaf refuses before writes");
-    call(tooie_player_leaf_end);require(word(rdram,after)==0x6400000D,"paid leaf pop after poison");
+    reset();
+    put(rdram,pc+100,58);
+    require(call(tooie_player_leaf_begin)==1&&word(rdram,pc+100)==59,"59th leaf allowed");
+    const uint32_t after=word(rdram,buffers);
+    require(call(tooie_player_leaf_begin)==0&&word(rdram,buffers)==after&&word(rdram,state+24)==1,"60th leaf refuses before writes");
+    call(tooie_player_leaf_end);
+    require(word(rdram,after)==0x6400000D,"paid leaf pop after poison");
     reset();put(rdram,pc+88,0x62B);put(rdram,pc+96,66);
     require(call(tooie_player_leaf_begin)==1&&word(rdram,gfx+4)==0x90000142,"62B final role66 leaf accepted");
     call(tooie_player_leaf_end);
@@ -381,13 +385,12 @@ int main() {
         t=base;t.indices={-2,4,7,0};bk_owned(t);
         t=base;t.flags=1;t.callback=true;t.current_counts[0]=2;t.parent_counts[0]=4;t.indices={1,2,0,0};bk_owned(t);
         std::cout<<"BK leaf group/identity/segment-suspension cases passed\n";
-#ifdef TOOIE_PLAYER_STATE_ADDRESS
-        hybrid_helpers();
-        std::cout<<"Hybrid leaf command/token/boundary controls passed\n";
 #endif
-#elif defined(TOOIE_PLAYER_STATE_ADDRESS)
+#ifdef TOOIE_PLAYER_STATE_ADDRESS
+#ifndef TOOIE_BK_LEAF_FIXTURE
         t=base;t.callback=true;t.current_counts[0]=2;t.parent_counts[0]=4;
         run(t,func_800DD998,TOOIE_DD998_CANDIDATE_FRAME_BYTES,Row);
+#endif
         hybrid_helpers();
         std::cout<<"Hybrid leaf command/token/boundary controls passed\n";
 #endif

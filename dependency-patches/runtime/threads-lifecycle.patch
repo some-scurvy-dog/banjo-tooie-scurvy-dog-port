@@ -1,0 +1,117 @@
+--- a/ultramodern/src/threads.cpp
++++ b/ultramodern/src/threads.cpp
+@@ -1,3 +1,4 @@
++#include "runtime_lifecycle.hpp"
+ #include <cstdio>
+ #include <thread>
+ #include <cassert>
+@@ -148,6 +149,7 @@
+ 
+ void wait_for_resumed(RDRAM_ARG UltraThreadContext* thread_context) {
+     thread_context->running.wait();
++    tooie::lifecycle::poll();
+     // If this thread's context was replaced by another thread or deleted, destroy it again from its own context.
+     // This will trigger thread cleanup instead.
+     if (TO_PTR(OSThread, ultramodern::this_thread())->context != thread_context) {
+@@ -182,7 +184,41 @@
+     wait_for_resumed(PASS_RDRAM cur_context);
+ }
+ 
++static void continuous_thread_func(RDRAM_ARG PTR(OSThread) self_, PTR(thread_func_t) entrypoint, PTR(void) arg, UltraThreadContext* thread_context) {
++    OSThread* self = TO_PTR(OSThread, self_);
++    thread_self = self_;
++    is_game_thread = true;
++    // osCreateThread must finish assigning host_thread before the cleaner can
++    // receive this context; initialized and running form the two-way handshake.
++    bool initialization_notified = false;
++    try {
++        thread_context->initialized.signal();
++        initialization_notified = true;
++        wait_for_resumed(PASS_RDRAM thread_context);
++        ultramodern::set_native_thread_name(ultramodern::threads::get_game_thread_name(self));
++        run_thread_function(PASS_RDRAM entrypoint, self->sp, arg);
++    } catch (const ultramodern::thread_terminated&) {
++    } catch (...) {
++        if (!initialization_notified) thread_context->initialized.signal();
++        tooie::lifecycle::fail(std::current_exception());
++    }
++    // During global stop no worker may read or mutate guest queues: multiple
++    // native workers wake only to unwind. A normal game destroy still uses the
++    // ordinary single-running-worker scheduling contract.
++    tooie::lifecycle::enqueue_completed(thread_context, [&] {
++            if (self->context == thread_context) {
++                self->context = nullptr;
++                self->state = OSThreadState::STOPPED;
++                run_next_thread(PASS_RDRAM1);
++            }
++    });
++}
++
+ static void _thread_func(RDRAM_ARG PTR(OSThread) self_, PTR(thread_func_t) entrypoint, PTR(void) arg, UltraThreadContext* thread_context) {
++    if (tooie::lifecycle::enabled()) {
++        continuous_thread_func(PASS_RDRAM self_, entrypoint, arg, thread_context);
++        return;
++    }
+     OSThread *self = TO_PTR(OSThread, self_);
+     debug_printf("[Thread] Thread created: %d\n", self->id);
+     thread_self = self_;
+@@ -269,10 +305,23 @@
+     // Pass the context as an argument to the thread function to ensure that it can't get cleared before the thread captures its value.
+     UltraThreadContext* context = new UltraThreadContext{};
+     t->context = context;
++    if (tooie::lifecycle::enabled()) {
++        try {
++            tooie::lifecycle::created(context);
++            context->host_thread = std::thread{_thread_func, PASS_RDRAM t_, entrypoint, arg, context};
++        } catch (...) {
++            tooie::lifecycle::creation_failed(context);
++            t->context = nullptr;
++            delete context;
++            throw;
++        }
++    } else {
+     context->host_thread = std::thread{_thread_func, PASS_RDRAM t_, entrypoint, arg, t->context};
++    }
+ 
+     // Wait until the thread is initialized to indicate that it's ready to be started.
+     context->initialized.wait();
++    if (tooie::lifecycle::enabled()) tooie::lifecycle::launched(context);
+     debug_printf("[os] Thread %d is ready to be started\n", t->id);
+ }
+ 
+@@ -375,7 +424,11 @@
+         if (deleted_threads.wait_dequeue_timed(to_delete, 10ms)) {
+             debug_printf("[Cleanup] Deleting thread context %p\n", to_delete);
+ 
++            if (tooie::lifecycle::enabled() && tooie::lifecycle::stopping()) {
++                while (!tooie::lifecycle::wait_for_producers(std::chrono::milliseconds{100})) {}
++            }
+             to_delete->host_thread.join();
++            tooie::lifecycle::deleted(to_delete);
+             delete to_delete;
+         }
+     }
+@@ -390,14 +443,18 @@
+ }
+ 
+ void ultramodern::join_thread_cleaner_thread() {
+-    thread_cleaner_thread.join();
++    if (thread_cleaner_thread.joinable()) thread_cleaner_thread.join();
+ 
+     // Caller must first stop every cleanup producer and wait for its native
+     // thread-exit notification. No new contexts may be enqueued during this drain.
+     // The cleaner can exit at its loop head with already queued contexts pending.
+     UltraThreadContext* to_delete;
+     while (deleted_threads.try_dequeue(to_delete)) {
+-        to_delete->host_thread.join();
+-        delete to_delete;
+-    }
+-}
++        if (tooie::lifecycle::enabled() && tooie::lifecycle::stopping()) {
++                while (!tooie::lifecycle::wait_for_producers(std::chrono::milliseconds{100})) {}
++            }
++            to_delete->host_thread.join();
++        tooie::lifecycle::deleted(to_delete);
++            delete to_delete;
++    }
++}

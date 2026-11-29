@@ -113,14 +113,16 @@ def main():
     source = text(tools / 'prepare_render_bridge.py')
     body = source[source.index('def authenticate_function_table'):source.index('PAIR_FUNCTIONS = ')]
     need('write_bytes' not in body and 'only_declared_rows_reordered' not in body, 'authenticate_function_table is read-only')
-    registry = text(tools / 'camera_registry.hpp')
+    registry = text(repo / 'src/game/camera_registry.hpp')
     need('section.funcs[i-1]' not in registry and 'std::sort(extents.begin(),extents.end());' in registry,
          'camera overlap check is order-independent')
-    adapters = text(tools / 'adapters.cpp')
-    need('section_table[0].funcs[' not in adapters, 'no positional selected-initializer check')
+    registration = text(repo / 'src/main/native_registration.cpp')
+    need('section_table[0].funcs[' not in registration, 'no positional selected-initializer check')
     for provider in ('boot_osInitialize', 'tooie_core1_osInitialize', 'heap_realloc'):
-        need('initializer_provider(%s)' % provider in adapters, provider + ' found by identity')
-    need('entries.push_back({.func = boot_osInitialize' in adapters, 'J2 re-injection retained')
+        need('initializer_provider(%s)' % provider in registration, provider + ' found by identity')
+    need('camera_restore_base(' not in registration and 'boot_osInitialize' in m.guest_build_inputs.CONVERGED_ORIGINALS and
+         'entries.push_back({.func = boot_osInitialize' not in registration,
+         'J2 re-injection is retired: the boot initializer is link-interposed and no base restoration installer remains')
     print('registry_table_order: ok (synthetic authentication; source facts for native validators)')
 
 

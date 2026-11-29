@@ -1,0 +1,29 @@
+--- a/ultramodern/src/events.cpp
++++ b/ultramodern/src/events.cpp
+@@ -1,4 +1,7 @@
+ #include "ultramodern/dp-freeze.hpp"
++#include "runtime_lifecycle.hpp"
++#include <exception>
++#include <stdexcept>
+ #include <thread>
+ #include <atomic>
+ #include <chrono>
+@@ -287,9 +290,15 @@
+             return;
+         }
+ 
+-        if (!ultramodern::rsp::run_task(PASS_RDRAM task)) {
+-            fprintf(stderr, "Failed to execute task type: %" PRIu32 "\n", task->t.type);
+-            ULTRAMODERN_QUICK_EXIT();
++        try {
++            if (!ultramodern::rsp::run_task(PASS_RDRAM task)) {
++                fprintf(stderr, "Failed to execute task type: %" PRIu32 "\n", task->t.type);
++                throw std::runtime_error("Unsupported RSP task");
++            }
++        } catch (...) {
++            // A failed or unsupported task publishes terminal stop without an SP completion.
++            tooie::lifecycle::fail(std::current_exception());
++            return;
+         }
+ 
+         // Tell the game that the RSP has completed

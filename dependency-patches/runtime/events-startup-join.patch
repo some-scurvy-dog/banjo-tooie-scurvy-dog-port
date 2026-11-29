@@ -1,0 +1,13 @@
+--- a/ultramodern/src/events.cpp
++++ b/ultramodern/src/events.cpp
+@@ -642,7 +642,9 @@
+ 
+ void ultramodern::join_event_threads() {
+     events_context.sp.gfx_thread.join();
+-    events_context.vi.thread.join();
++    // init_events throws before creating the VI thread when renderer setup fails.
++    if (events_context.vi.thread.joinable())
++        events_context.vi.thread.join();
+ 
+     // Send a null RSP task to indicate that the RSP task thread should exit.
+     events_context.sp_task_queue.enqueue(nullptr);

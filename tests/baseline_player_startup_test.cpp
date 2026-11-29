@@ -121,6 +121,20 @@ int main(int argc, char** argv) try {
         L"--input-script", L"t.txt"}); }), "duplicate input script refused");
     check(refused([] { parse_arguments({L"--profile-dir", L"a", L"--seconds", L"0", L"--input-script", L"s.txt"}); }),
         "input script duration must be within bounds");
+    const auto reporting = parse_arguments({L"--profile-dir", root.wstring(), L"--seconds", L"210",
+        L"--input-script", L"s.txt", L"--report-at-script-end", L"yes"});
+    check(reporting.report_at_script_end && reporting.input_script == L"s.txt" && reporting.seconds == 210,
+        "script-end report accepted with a bounded input script");
+    check(!play.report_at_script_end && !scripted.report_at_script_end, "script-end report is off unless requested");
+    check(refused([&] { parse_arguments({L"--profile-dir", root.wstring(), L"--seconds", L"5", L"--input-script", L"s.txt",
+        L"--report-at-script-end", L"no"}); }), "script-end report accepts only yes");
+    check(refused([&] { parse_arguments({L"--profile-dir", root.wstring(), L"--seconds", L"5", L"--report-at-script-end", L"yes"}); }),
+        "script-end report requires an input script");
+    check(refused([&] { parse_arguments({L"--profile-dir", root.wstring(), L"--seconds", L"5", L"--input-script", L"s.txt",
+        L"--report-at-script-end", L"yes", L"--report-at-script-end", L"yes"}); }), "duplicate script-end report refused");
+    check(refused([] { parse_arguments({L"--report-at-script-end", L"yes"}); }), "script-end report requires a QA profile");
+    check(refused([] { parse_arguments({L"--profile-dir", L"a", L"--input-script", L"s.txt", L"--report-at-script-end", L"yes"}); }),
+        "script-end report still needs the explicit seconds bound");
 
     // QA graphics API control: explicit, QA-only, validated; zero arguments keep the default.
     check(play.api == Arguments::Api::Default, "zero-argument play keeps the default graphics API");

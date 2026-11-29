@@ -101,8 +101,10 @@ void move_growth() {
     put_word(rdram, kOld - 4, 0x001122D8);
     put_word(rdram, kNew - 4, 0x33445547);
     std::array<uint8_t, capacity> expected{};
-    for (uint32_t i = 0; i < capacity; ++i) expected[i] = byte(ram.data(), kOld + i);
-    auto ctx = context(request), before = ctx;
+    for (uint32_t i = 0; i < capacity; ++i)
+        expected[i] = byte(ram.data(), kOld + i);
+    auto ctx = context(request);
+    auto before = ctx;
     heap_realloc(ram.data(), &ctx);
     require(u32(ctx.r2) == kNew, "move growth did not return new allocation");
     require(calls.alloc == 1 && calls.alloc_size == request, "move growth allocation mismatch");
@@ -124,15 +126,21 @@ void move_growth() {
 void allocation_failure() {
     std::vector<uint8_t> ram(kRamSize);
     auto* rdram = ram.data();
-    calls = {}; calls.mode = Mode::Fail; calls.allocation_result = 0;
-    constexpr uint32_t capacity = 0x30, request = 0x60;
+    calls = {};
+    calls.mode = Mode::Fail;
+    calls.allocation_result = 0;
+    constexpr uint32_t capacity = 0x30;
+    constexpr uint32_t request = 0x60;
     set_old_block(ram.data(), capacity, false);
-    for (uint32_t i = 0; i < capacity + 0x20; ++i) MEM_B(guest(kOld - 16 + i), 0) = static_cast<uint8_t>(i ^ 0xA5);
+    for (uint32_t i = 0; i < capacity + 0x20; ++i)
+        MEM_B(guest(kOld - 16 + i), 0) = static_cast<uint8_t>(i ^ 0xA5);
     // Restore the next pointer/state after seeding the region.
     set_old_block(ram.data(), capacity, false);
     std::array<uint8_t, capacity + 0x20> snapshot{};
-    for (uint32_t i = 0; i < snapshot.size(); ++i) snapshot[i] = byte(ram.data(), kOld - 16 + i);
-    auto ctx = context(request), before = ctx;
+    for (uint32_t i = 0; i < snapshot.size(); ++i)
+        snapshot[i] = byte(ram.data(), kOld - 16 + i);
+    auto ctx = context(request);
+    auto before = ctx;
     heap_realloc(ram.data(), &ctx);
     require(ctx.r2 == 0, "failed growth did not return NULL");
     require(calls.alloc == 1 && calls.copies == 0 && calls.frees == 0,

@@ -5,7 +5,8 @@ functions_per_output_file = 50
 recomp_include = "#include \"recomp.h\""
 
 [patches]
-ignored = [ "boot___osException", "boot_handle_CpU", "boot___osDispatchThread", "boot_osWritebackDCache", "boot_osInvalICache", "boot_osUnmapTLBAll", "boot_osMapTLBRdb", "boot___osGetCause", "boot___osProbeTLB", "func_8001DDC0", "ovl_entrypoint_alternate", "boot_osInitialize", "boot___osPiRawStartDma", "boot_osPiGetStatus", "tooie_core1_osInitialize", "rom_read_word", "heap_realloc",]
+ignored = [ "func_8001DDC0", "ovl_entrypoint_alternate", "boot___osPiRawStartDma", "boot_osPiGetStatus",]
+stubs = [ "boot___osException", "boot_handle_CpU", "boot___osDispatchThread", "boot_osWritebackDCache", "boot_osInvalICache", "boot_osUnmapTLBAll", "boot_osMapTLBRdb", "boot___osGetCause", "boot___osProbeTLB",]
 [[patches.hook]]
 func = "func_80000450"
 before_vram = 2147484952
@@ -37,11 +38,6 @@ before_vram = 2147557952
 text = "baseline_observe_vi_creation(rdram, ctx);"
 
 [[patches.hook]]
-func = "func_8001546C"
-before_vram = 2147570912
-text = "baseline_stop_after_vi_handler(rdram, ctx);"
-
-[[patches.hook]]
 func = "func_80012214"
 before_vram = 2147558076
 text = "baseline_observe_before_core2_loader(rdram, ctx);"
@@ -53,38 +49,8 @@ text = "baseline_observe_and_publish_core2(rdram, ctx);"
 
 [[patches.hook]]
 func = "func_80012214"
-before_vram = 2147558164
-text = "baseline_observe_before_scheduler_init(rdram, ctx);"
-
-[[patches.hook]]
-func = "func_80012214"
 before_vram = 2147558172
 text = "baseline_reject_main_after_scheduler_start(rdram, ctx);"
-
-[[patches.hook]]
-func = "func_80014A88"
-before_vram = 2147568292
-text = "baseline_stop_before_scheduler_receive(rdram, ctx);"
-
-[[patches.hook]]
-func = "func_80014A88"
-before_vram = 2147568364
-text = "baseline_stop_after_scheduler_vi(rdram, ctx);"
-
-[[patches.hook]]
-func = "func_80012214"
-before_vram = 2147558196
-text = "baseline_stop_before_audio(rdram, ctx);"
-
-[[patches.hook]]
-func = "func_80016810"
-before_vram = 2147575872
-text = "baseline_observe_joy_stopped(rdram, ctx);"
-
-[[patches.hook]]
-func = "func_8001662C"
-before_vram = 2147575400
-text = "baseline_observe_joy_receive(rdram, ctx);"
 
 [[patches.hook]]
 func = "func_80012214"
@@ -100,11 +66,6 @@ text = "baseline_completed_pcm(rdram, ctx);"
 func = "func_80082088"
 before_vram = 2148016456
 text = "ctx->r21 = baseline_overlay_hardware_word((uint32_t)(ctx->r21 + 0x40));"
-
-[[patches.hook]]
-func = "func_80012214"
-before_vram = 2147558296
-text = "baseline_first_overlay_returned(rdram, ctx);"
 
 [[patches.hook]]
 func = "func_800A72A4"
@@ -201,11 +162,6 @@ before_vram = 2148168552
 text = "baseline_world_returned(rdram, ctx);"
 
 [[patches.hook]]
-func = "func_808000E8_gldbDll"
-before_vram = 2155872512
-text = "baseline_resource_cic_returned(rdram, ctx);"
-
-[[patches.hook]]
 func = "func_8001A6C0"
 before_vram = 2147591872
 text = "baseline_overlay_boundary_refusal(rdram, ctx, 0x8001A6C0);"
@@ -214,6 +170,16 @@ text = "baseline_overlay_boundary_refusal(rdram, ctx, 0x8001A6C0);"
 func = "func_800A9D90"
 before_vram = 2148179368
 text = "baseline_overlay_boundary_refusal(rdram, ctx, 0x800A9DA8);"
+
+[[patches.hook]]
+func = "func_800A9D90"
+before_vram = 2148179392
+text = "baseline_overlay_boundary_refusal(rdram, ctx, 0x800A9DC0);"
+
+[[patches.hook]]
+func = "func_800A9D90"
+before_vram = 2148179424
+text = "baseline_overlay_boundary_refusal(rdram, ctx, 0x800A9DE0);"
 
 [[patches.hook]]
 func = "func_800151BC"
@@ -226,19 +192,9 @@ before_vram = 2147570636
 text = "baseline_overlay_boundary_refusal(rdram, ctx, 0x800153CC);"
 
 [[patches.hook]]
-func = "func_800A7840"
-before_vram = 2148169904
-text = "baseline_first_sync_returned(rdram, ctx);"
-
-[[patches.hook]]
 func = "defragment_overlays"
 before_vram = 2148015344
 text = "baseline_overlay_move_returned(rdram, ctx);"
-
-[[patches.hook]]
-func = "func_800A7840"
-before_vram = 2148169960
-text = "baseline_first_graphics_submit(rdram, ctx);"
 
 [[patches.hook]]
 func = "func_800142F0"

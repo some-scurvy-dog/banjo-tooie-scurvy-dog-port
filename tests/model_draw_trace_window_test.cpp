@@ -46,4 +46,12 @@ int main() {
     window.stop();
     assert(window.request(2) == 0); // Stale after completion stays ignored.
     assert(window.request(66) == 66);
+    // The new three-nest capture emits 33 model draws per guest task. Retain
+    // its complete 90-task camera window rather than ending at draw 2000.
+    for (std::uint32_t task = 0; task < 90; ++task) {
+        for (std::uint32_t draw = 0; draw < 33; ++draw)
+            assert(window.record_draw());
+        assert(window.record_task() == (task == 89));
+    }
+    assert(!window.active);
 }

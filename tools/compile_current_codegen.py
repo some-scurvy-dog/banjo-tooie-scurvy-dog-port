@@ -7,12 +7,14 @@ try:
     import tomllib
 except ModuleNotFoundError:
     import tomli as tomllib
-from instrument_continuous import instrument
+from instrument_continuous import (instrument, verify_actor_distance_composition, verify_ordinary_cutscene_composition,
+                                   verify_ordinary_cheats_composition)
 from instrument_audio_pacing import extract_audio_pacing_fixture
 from codegen_io import capture_output_times, restore_unchanged_times
 from codegen_provenance import validate, write_receipt, sha, generated_directory, configuration_directory
 from prepare_heap_patch import prepare_heap_patch
 from prepare_codegen import prepare_lift_bindings
+from render_wrapper_contract import ORDINARY_ACTOR_BUNDLE
 
 
 def main():
@@ -52,7 +54,15 @@ def main():
     instrumentation = instrument(generated, sections, guest_native_aspect=True)
     elf_path = app / 'deps/banjo-tooie/build/us/banjotooie_decompressed.elf'
     patch_inputs = prepare_heap_patch(app, Path(command[0]), sections, elf_path, evidence,
-                                      generated_dir=generated)
+                                      generated_dir=generated, bundle=ORDINARY_ACTOR_BUNDLE)
+    instrumentation['ordinary_actor_distance_replacements'] = verify_actor_distance_composition(
+        generated)
+    # The ordinary image's whole guest glcut dispatcher is the sole owner: an ancestor configuration that did not
+    # ignore the original body, or any surviving native cutscene command hook, refuses this hook-only replay.
+    instrumentation['ordinary_cutscene_replacements'] = verify_ordinary_cutscene_composition(generated)
+    # The patch-only cheats/progression operations and their single bainput_update tick hook are likewise refused
+    # if a hook-only replay would compose them differently from the full generation.
+    instrumentation['ordinary_cheats_operations'] = verify_ordinary_cheats_composition(generated)
     lift_binding = prepare_lift_bindings(app, generated, evidence)
     receipt = {'generation': 'replay', 'command': command,
                'ancestor_receipt_sha256': ancestor_hash,

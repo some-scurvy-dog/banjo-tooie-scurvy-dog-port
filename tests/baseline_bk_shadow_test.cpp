@@ -1,8 +1,9 @@
 // BK selection, packet6 + 6R: the actual translated BK shadow scope helpers (bk_shadow_attach.inc), the
 // generic root/float path for a header-bit40 draw (bk_pipeline.c, bk_float.inc, bk_graph.inc) and
-// the camera DEFB0/compositor shadow helpers (shadow_projection.c BK branch). Getters, palette
-// admission and the required stop are doubles. Helper/command evidence only: no DE448/DE498 body,
-// light allocator, RT64, runtime or visual claim.
+// the selected model owner's actual private bit40 projection and the private helpers it calls
+// (patches/model_patches.c, extracted by their generated names) and the camera compositor helpers
+// (shadow_projection.c BK branch). Getters, palette admission and the required stop are doubles.
+// Helper/command evidence only: no DE448/DE498 body, light allocator, RT64, runtime or visual claim.
 #include "recomp.h"
 #include <cstddef>
 #include <cstdint>
@@ -10,20 +11,28 @@
 #include <iostream>
 #include <stdexcept>
 #include <vector>
-#include "../tools/baseline/guest/silo-candidate/render_bridge.h"
-#include "../tools/baseline/guest/silo-candidate/bk_pipeline.h"
-#include "../tools/baseline/menu_scope.hpp"
-#include "../tools/baseline/ui_scope.hpp"
+#include "../patches/silo/render_bridge.h"
+#include "../patches/silo/bk_pipeline.h"
 #include "bk_pipeline_selection_layout.h"
 #include "camera_identity_layout.h"
-#include "../tools/baseline/guest/camera-candidate/camera_identity.h"
+#include "../patches/camera/camera_identity.h"
 #include "shadow_projection_layout.h"
+#include "model_selection_layout.h"
+static_assert(TOOIE_MODEL_SELECTED==1u && TOOIE_MODEL_HELPERS_LOCALS==TOOIE_MODEL_HELPERS_FUNCS,"BK shadow fixture requires the selected model owner");
+#ifndef TOOIE_MODEL_BIT40_PROJECTION
+#error The generated model layout must name the private bit40 projection
+#endif
 static_assert(TOOIE_BK_PIPELINE_SELECTED==1u && TOOIE_SHADOW_SELECTED==1u,"BK shadow fixture requires the BK shadow image");
-static_assert(TOOIE_SHADOW_HELPERS==6u && TOOIE_SHADOW_MV==0u && TOOIE_SHADOW_ARGS==TOOIE_SHADOW_STATE+36u,
+static_assert(TOOIE_SHADOW_HELPERS==5u && TOOIE_SHADOW_MV==0u && TOOIE_SHADOW_ARGS==TOOIE_SHADOW_STATE+36u,
     "BK shadow helper set and unchanged 56-byte state prefix");
 static_assert(TOOIE_BK_SHADOW_LIGHT_SLOTS==64u && TOOIE_BK_SHADOW_LAYOUT==2u,"BK shadow state layout2");
 #if !defined(TOOIE_PLAYER_STATE_ADDRESS) || !defined(TOOIE_BK_SHADOW_FIXTURE_FRAME_BYTES)
 #error Define the bridge state address and the measured helper frame bound from the selected receipt
+#endif
+#ifdef TOOIE_BK_SHADOW_MODEL_FIXTURE
+#include "model_projection_layout.h"
+#else
+#define MODEL_PROJECTION_STACK_BYTES 0u   // legacy: the configured bound already includes the four-helper chains
 #endif
 extern "C" {
 void func_800A89F8(uint8_t*, recomp_context*);
@@ -37,6 +46,9 @@ namespace candidate {
 // The native import cannot return: throw before any guest continuation.
 void tooie_bridge_required_stop(uint8_t*, recomp_context* c) { throw stop::Required(uint32_t(c->r4)); }
 #include "bk_shadow_fixture.inc"
+#ifdef TOOIE_BK_SHADOW_MODEL_FIXTURE
+#include "model_projection.inc"
+#endif
 }
 namespace {
 constexpr uint32_t state=TOOIE_PLAYER_STATE_ADDRESS, bk=TOOIE_BK_STATE, bks=TOOIE_BK_SHADOW, bkf=TOOIE_BK_FLOAT;
@@ -46,7 +58,9 @@ constexpr uint32_t receiver=0x80250000u, descriptors=0x80132ED0u, alive=0x801354
 constexpr uint32_t frame_a=0x807FE000u, frame_b=0x807FD000u;   // producer activations (original sp)
 constexpr uint32_t model=0x80600000u, pose=0x80610000u, header=0x80620000u, command=0x80630000u;
 constexpr uint32_t gfx=0x80300000u, main_base=TOOIE_CAMERA_MAIN_VRAM;
-static_assert(TOOIE_BK_SHADOW_FIXTURE_FRAME_BYTES<guard,"finite measured helper frames");
+constexpr uint32_t frame_bound=TOOIE_BK_SHADOW_FIXTURE_FRAME_BYTES>MODEL_PROJECTION_STACK_BYTES?
+    TOOIE_BK_SHADOW_FIXTURE_FRAME_BYTES:MODEL_PROJECTION_STACK_BYTES;
+static_assert(frame_bound<guard,"finite measured helper frames");
 static_assert(stack+32u<=bk || stack-guard>=bk+sizeof(TooieBkState),"stack disjoint from BK state");
 static_assert(stack+32u<=bks || stack-guard>=bks+sizeof(TooieBkShadow),"stack disjoint from BK shadow state");
 static_assert(stack+32u<=state || stack-guard>=state+sizeof(TooieRenderBridgeState),"stack disjoint from bridge state");
@@ -114,7 +128,7 @@ uint32_t call(uint8_t* rdram,recomp_func_t* fn,uint32_t a0=0,uint32_t a1=0,uint3
     put(rdram,stack+0x10,a4);
     auto c=context();c.r4=guest(a0);c.r5=guest(a1);c.r6=guest(a2);c.r7=guest(a3);const auto before=c;
     fn(rdram,&c);saved(c,before);
-    for(uint32_t a=stack-guard;a<stack-TOOIE_BK_SHADOW_FIXTURE_FRAME_BYTES;++a)require(byte(rdram,a)==0xA5,"write below the measured frames");
+    for(uint32_t a=stack-guard;a<stack-frame_bound;++a)require(byte(rdram,a)==0xA5,"write below the measured frames");
     for(uint32_t a=stack+0x14;a<stack+32;++a)require(byte(rdram,a)==0xA5,"write above the argument homes");
     return low(c.r2);
 }
@@ -152,176 +166,296 @@ Sample light_sample(uint8_t* rdram,uint32_t handle){route(rdram,1,handle);return
 // A frame-1 fallback sample establishes the receiver birth so later frames show only light effects.
 uint8_t* established(){uint8_t* rdram=fresh();route(rdram,0);sample(rdram,frame_a,0);next_frame(rdram);return rdram;}
 
-unsigned shadow_project_scope_cases(){
-    uint8_t* rdram=established();route(rdram,0);begin(rdram,frame_a,0);
-    call(rdram,candidate::tooie_bk_de448_begin,receiver+4,model);
-    const uint32_t projection=word(rdram,s_projection);
-    require(projection!=0 && !word(rdram,f_skip),"established shadow starts interpolating");
+unsigned shadow_project_scope_cases() {
+    uint8_t* rdram = established();
+
+    // A fallback hook forwards s0 even though only the local-light route owns a handle.
+    route(rdram, 0, 0xDEADBEEFu);
+    require(word(rdram, bks + offsetof(TooieBkShadow, light)) == 0,
+            "Fallback consumed stale light handle");
+
+    begin(rdram, frame_a, 0);
+    call(rdram, candidate::tooie_bk_de448_begin, receiver + 4, model);
+    const uint32_t projection = word(rdram, s_projection);
+    require(projection != 0 && !word(rdram, f_skip), "established shadow starts interpolating");
+
     // A direct nested DE498 does not pass DE448 again: draw depth and owner ID stay
     // unchanged, while its enclosing root is open. Unsupported nested geometry must
     // neither decide the enclosing body's policy nor stage its branch history.
-    put(rdram,f_roots,1);
-    std::vector<uint32_t> before;
-    for(uint32_t o=offsetof(TooieBkState,shadow_cuts);o<sizeof(TooieBkState);o+=4)
-        before.push_back(word(rdram,bk+o));
-    require(call(rdram,candidate::tooie_bk_shadow_project,model)==projection,
-        "direct nested root preserves enclosing shadow projection");
-    require(!word(rdram,f_skip),"direct nested root cannot snap enclosing shadow body");
-    for(uint32_t o=offsetof(TooieBkState,shadow_cuts),i=0;o<sizeof(TooieBkState);o+=4,++i)
-        require(word(rdram,bk+o)==before[i],"direct nested root cannot stage body history or change its latch");
-    put(rdram,f_roots,0);
+    put(rdram, f_roots, 1);
+    std::vector<uint32_t> shadow_tail_before;
+    for (uint32_t o = offsetof(TooieBkState, shadow_cuts); o < sizeof(TooieBkState); o += 4)
+        shadow_tail_before.push_back(word(rdram, bk + o));
+    require(call(rdram, candidate::tooie_bk_shadow_project, model) == projection,
+            "direct nested root preserves enclosing shadow projection");
+    require(!word(rdram, f_skip), "direct nested root cannot snap enclosing shadow body");
+    for (uint32_t o = offsetof(TooieBkState, shadow_cuts), i = 0; o < sizeof(TooieBkState);
+         o += 4, ++i)
+        require(word(rdram, bk + o) == shadow_tail_before[i],
+                "direct nested root cannot stage body history or change its latch");
+    put(rdram, f_roots, 0);
+
     // Same owned draw at its actual top-level seam: the fixture has no canonical graph table, so the
     // preflight is unsupported. That proves no discontinuity: the continuous policy stays.
-    const uint32_t declined=word(rdram,bk+offsetof(TooieBkState,shadow_declined));
-    require(call(rdram,candidate::tooie_bk_shadow_project,model)==projection && !word(rdram,f_skip),
-        "unsupported top-level shadow keeps its interpolated projection");
-    require(!word(rdram,bk+offsetof(TooieBkState,shadow_body_snap)) &&
-        word(rdram,bk+offsetof(TooieBkState,shadow_declined))==declined+1u,
-        "unsupported is counted; nothing latched for this activation");
-    call(rdram,candidate::tooie_bk_de448_end,0,buffers);end(rdram,frame_a);
-    begin(rdram,frame_a,1);
-    require(!word(rdram,f_skip) && word(rdram,s_projection)==sid(3,fallback,3,1,5),
-        "same activation attachment keeps interpolating");
-    end(rdram,frame_a);idle(rdram,"shadow witness scope restores owner state");
+    const uint32_t declined = word(rdram, bk + offsetof(TooieBkState, shadow_declined));
+    require(call(rdram, candidate::tooie_bk_shadow_project, model) == projection &&
+                !word(rdram, f_skip),
+            "unsupported top-level shadow keeps its interpolated projection");
+    require(!word(rdram, bk + offsetof(TooieBkState, shadow_body_snap)) &&
+                word(rdram, bk + offsetof(TooieBkState, shadow_declined)) == declined + 1u,
+            "unsupported is counted; nothing latched for this activation");
+
+    call(rdram, candidate::tooie_bk_de448_end, 0, buffers);
+    end(rdram, frame_a);
+
+    begin(rdram, frame_a, 1);
+    require(!word(rdram, f_skip) && word(rdram, s_projection) == sid(3, fallback, 3, 1, 5),
+            "same activation attachment keeps interpolating");
+    end(rdram, frame_a);
+    idle(rdram, "shadow witness scope restores owner state");
     return 3;
 }
-unsigned scope_cases(){
-    unsigned cases=0;
+unsigned scope_cases() {
+    unsigned cases = 0;
+
     // S1: fallback body. A new receiver birth snaps the first frame (matrices, velocity and the
     // projection, which keeps its ID with SkipAll); the next frame interpolates under the same IDs.
-    {   uint8_t* rdram=fresh();route(rdram,0);
-        Sample a=sample(rdram,frame_a,0);
-        require(a.id==sid(3,fallback,0,1,5)&&a.skip==1u&&a.projection==sid(3,fallback,2,1,5),"first sample of a receiver birth snaps under its kept projection ID");
-        require(word(rdram,s_body)==frame_a,"a tagged body arms its activation's full-frame composite");
-        next_frame(rdram);require(!word(rdram,s_body)&&!word(rdram,s_route),"frame begin clears route and composite key");
-        route(rdram,0);Sample b=sample(rdram,frame_a,0);
-        require(b.id==a.id&&!b.skip&&b.projection==sid(3,fallback,2,1,5),"continuous fallback body interpolates");
+    {
+        uint8_t* rdram = fresh();
+        route(rdram, 0);
+        Sample fallback_first = sample(rdram, frame_a, 0);
+        require(fallback_first.id == sid(3, fallback, 0, 1, 5) && fallback_first.skip == 1u &&
+                    fallback_first.projection == sid(3, fallback, 2, 1, 5),
+                "first sample of a receiver birth snaps under its kept projection ID");
+        require(word(rdram, s_body) == frame_a,
+                "a tagged body arms its activation's full-frame composite");
+        next_frame(rdram);
+        require(!word(rdram, s_body) && !word(rdram, s_route),
+                "frame begin clears route and composite key");
+        route(rdram, 0);
+        Sample fallback_second = sample(rdram, frame_a, 0);
+        require(fallback_second.id == fallback_first.id && !fallback_second.skip &&
+                    fallback_second.projection == sid(3, fallback, 2, 1, 5),
+                "continuous fallback body interpolates");
         ++cases;
     }
+
     // S2: two accepted local lights of one owner, view and phase, one of them above 64 (the allocator
     // has no count cap): each actual handle gets its own route slot, snapped when first assigned and
     // interpolating while it keeps the slot.
-    {   uint8_t* rdram=established();
-        Sample a=light_sample(rdram,3),b=light_sample(rdram,1000);
-        route(rdram,0);Sample f=sample(rdram,frame_a,0);
-        require(a.id==sid(3,light_route(0),0,1,5)&&b.id==sid(3,light_route(1),0,1,5)&&f.id==sid(3,fallback,0,1,5),
-            "handles 3 and 1000 take route slots 0 and 1, distinct from fallback");
-        require(a.skip==1u&&b.skip==1u&&!f.skip&&word(rdram,light_handle(1))==1000u,"a newly assigned light snaps");
+    {
+        uint8_t* rdram = established();
+        Sample lamp_a_first = light_sample(rdram, 3);
+        Sample lamp_b_first = light_sample(rdram, 1000);
+        route(rdram, 0);
+        Sample fallback_body = sample(rdram, frame_a, 0);
+        require(lamp_a_first.id == sid(3, light_route(0), 0, 1, 5) &&
+                    lamp_b_first.id == sid(3, light_route(1), 0, 1, 5) &&
+                    fallback_body.id == sid(3, fallback, 0, 1, 5),
+                "handles 3 and 1000 take route slots 0 and 1, distinct from fallback");
+        require(lamp_a_first.skip == 1u && lamp_b_first.skip == 1u && !fallback_body.skip &&
+                    word(rdram, light_handle(1)) == 1000u,
+                "a newly assigned light snaps");
         next_frame(rdram);
-        Sample a2=light_sample(rdram,3),b2=light_sample(rdram,1000);
-        require(a2.id==a.id&&b2.id==b.id&&!a2.skip&&!b2.skip&&b2.projection==sid(3,light_route(1),2,1,5),
-            "the same handles keep their slots and interpolate");
+        Sample lamp_a_next = light_sample(rdram, 3);
+        Sample lamp_b_next = light_sample(rdram, 1000);
+        require(lamp_a_next.id == lamp_a_first.id && lamp_b_next.id == lamp_b_first.id &&
+                    !lamp_a_next.skip && !lamp_b_next.skip &&
+                    lamp_b_next.projection == sid(3, light_route(1), 2, 1, 5),
+                "the same handles keep their slots and interpolate");
         ++cases;
     }
+
     // S3: an allocation returning a tracked handle renews its birth and snaps that light through the
     // next frame; other lights and fallback are unaffected; an untracked handle changes nothing.
-    {   uint8_t* rdram=established();light_sample(rdram,3);light_sample(rdram,1000);next_frame(rdram);
-        born(rdram,3);born(rdram,77);
-        require(word(rdram,s_serial)==2u&&word(rdram,light_birth(0))==1u&&!word(rdram,light_birth(1)),"birth serial on the returned handle");
-        require(light_sample(rdram,3).skip==1u&&!light_sample(rdram,1000).skip,"the reborn handle snaps this frame, the other does not");
-        route(rdram,0);require(!sample(rdram,frame_a,0).skip,"fallback is not a light sample");
-        next_frame(rdram);require(light_sample(rdram,3).skip==1u,"and through the next frame");
-        next_frame(rdram);Sample s=light_sample(rdram,3);
-        require(!s.skip&&s.id==sid(3,light_route(0),0,1,5)&&s.projection==sid(3,light_route(0),2,1,5),"then interpolates again");
+    {
+        uint8_t* rdram = established();
+        light_sample(rdram, 3);
+        light_sample(rdram, 1000);
+        next_frame(rdram);
+        born(rdram, 3);
+        born(rdram, 77);
+        require(word(rdram, s_serial) == 2u && word(rdram, light_birth(0)) == 1u &&
+                    !word(rdram, light_birth(1)),
+                "birth serial on the returned handle");
+        require(light_sample(rdram, 3).skip == 1u && !light_sample(rdram, 1000).skip,
+                "the reborn handle snaps this frame, the other does not");
+        route(rdram, 0);
+        require(!sample(rdram, frame_a, 0).skip, "fallback is not a light sample");
+        next_frame(rdram);
+        require(light_sample(rdram, 3).skip == 1u, "and through the next frame");
+        next_frame(rdram);
+        Sample lamp_a_settled = light_sample(rdram, 3);
+        require(!lamp_a_settled.skip && lamp_a_settled.id == sid(3, light_route(0), 0, 1, 5) &&
+                    lamp_a_settled.projection == sid(3, light_route(0), 2, 1, 5),
+                "then interpolates again");
         ++cases;
     }
+
     // R1 correction: reuse of the same numeric handle after its old lifetime already drew in
     // this frame reserves that route. Exercise the actual event and scope helpers, both with a
     // spare route and with every route already emitted this frame (original-render fallback).
-    for(uint32_t full=0;full<2;++full){
-        uint8_t* rdram=established();
-        light_sample(rdram,3);light_sample(rdram,1000);next_frame(rdram);
-        const Sample old=light_sample(rdram,3),other=light_sample(rdram,1000);
-        require(!old.skip&&!other.skip,"both pre-existing lights are continuous before rebirth");
-        if(full)for(uint32_t h=100;h<162;++h)light_sample(rdram,h);
-        const uint32_t drawn=word(rdram,s_lights+offsetof(TooieBkLightSlot,drawn_frame));
-        born(rdram,3);
-        require(!word(rdram,light_handle(0))&&!word(rdram,light_birth(0))&&
-            word(rdram,s_lights+offsetof(TooieBkLightSlot,drawn_frame))==drawn&&drawn==word(rdram,k_frame),
-            "same-frame rebirth invalidates the key but reserves its already-emitted route");
-        if(!full){
-            const Sample reborn=light_sample(rdram,3);
-            require(reborn.id!=old.id&&reborn.id==sid(3,light_route(2),0,1,5)&&reborn.skip==1u&&reborn.projection==sid(3,light_route(2),2,1,5),
+    for (uint32_t full = 0; full < 2; ++full) {
+        uint8_t* rdram = established();
+        light_sample(rdram, 3);
+        light_sample(rdram, 1000);
+        next_frame(rdram);
+        const Sample old = light_sample(rdram, 3);
+        const Sample other = light_sample(rdram, 1000);
+        require(!old.skip && !other.skip, "both pre-existing lights are continuous before rebirth");
+        if (full)
+            for (uint32_t h = 100; h < 162; ++h)
+                light_sample(rdram, h);
+        const uint32_t drawn = word(rdram, s_lights + offsetof(TooieBkLightSlot, drawn_frame));
+        born(rdram, 3);
+        require(!word(rdram, light_handle(0)) && !word(rdram, light_birth(0)) &&
+                    word(rdram, s_lights + offsetof(TooieBkLightSlot, drawn_frame)) == drawn &&
+                    drawn == word(rdram, k_frame),
+                "same-frame rebirth invalidates the key but reserves its already-emitted route");
+        if (!full) {
+            const Sample reborn = light_sample(rdram, 3);
+            require(
+                reborn.id != old.id && reborn.id == sid(3, light_route(2), 0, 1, 5) &&
+                    reborn.skip == 1u && reborn.projection == sid(3, light_route(2), 2, 1, 5),
                 "same-frame rebirth uses a new route and snaps matrix, projection and velocity policy");
-            const Sample retained=light_sample(rdram,1000);
-            require(retained.id==other.id&&!retained.skip&&retained.projection==other.projection,
-                "same-frame rebirth leaves another continuous light unchanged");
-        }else{
-            const uint32_t untagged=word(rdram,s_untagged);
-            route(rdram,1,3);begin(rdram,frame_a,0);
-            require(!word(rdram,f_scope)&&!word(rdram,f_id)&&!word(rdram,s_open)&&
-                word(rdram,s_untagged)==untagged+1u,
-                "same-frame rebirth stays untagged when all routes are already emitted");
-            end(rdram,frame_a);idle(rdram,"capacity refusal cannot leave a scope open");
+            const Sample retained = light_sample(rdram, 1000);
+            require(retained.id == other.id && !retained.skip &&
+                        retained.projection == other.projection,
+                    "same-frame rebirth leaves another continuous light unchanged");
+        } else {
+            const uint32_t untagged = word(rdram, s_untagged);
+            route(rdram, 1, 3);
+            begin(rdram, frame_a, 0);
+            require(!word(rdram, f_scope) && !word(rdram, f_id) && !word(rdram, s_open) &&
+                        word(rdram, s_untagged) == untagged + 1u,
+                    "same-frame rebirth stays untagged when all routes are already emitted");
+            end(rdram, frame_a);
+            idle(rdram, "capacity refusal cannot leave a scope open");
         }
         next_frame(rdram);
-        const Sample resumed=light_sample(rdram,3);
-        require(resumed.skip==full,"a reserved route is reassigned snapped next frame, while a new held route can resume");
+        const Sample resumed = light_sample(rdram, 3);
+        require(
+            resumed.skip == full,
+            "a reserved route is reassigned snapped next frame, while a new held route can resume");
         ++cases;
     }
+
     // S4: a light vector reset (C90AC/C90D0/C90F4) ends every light lifetime: the next draw of a handle
     // is a new assignment and snaps, even under the same route slot.
-    {   uint8_t* rdram=established();light_sample(rdram,3);next_frame(rdram);
-        reset(rdram);require(word(rdram,s_resets)==1u&&!word(rdram,light_handle(0)),"reset empties the light table");
-        Sample s=light_sample(rdram,3);
-        require(s.skip==1u&&s.id==sid(3,light_route(0),0,1,5),"the same handle after a reset snaps");
-        next_frame(rdram);require(!light_sample(rdram,3).skip,"then interpolates");
+    {
+        uint8_t* rdram = established();
+        light_sample(rdram, 3);
+        next_frame(rdram);
+        reset(rdram);
+        require(word(rdram, s_resets) == 1u && !word(rdram, light_handle(0)),
+                "reset empties the light table");
+        Sample lamp_after_reset = light_sample(rdram, 3);
+        require(lamp_after_reset.skip == 1u &&
+                    lamp_after_reset.id == sid(3, light_route(0), 0, 1, 5),
+                "the same handle after a reset snaps");
+        next_frame(rdram);
+        require(!light_sample(rdram, 3).skip, "then interpolates");
         ++cases;
     }
+
     // S5: 64 lights drawn in one frame fill every route slot; a 65th in the same frame stays untagged
     // (no two lights ever share an ID in one frame). Next frame it evicts the least recently drawn slot
     // and snaps; the evicted handle, drawn again, takes another slot and snaps too: no collision pairs.
-    {   uint8_t* rdram=established();
-        for(uint32_t h=100;h<164;++h)light_sample(rdram,h);
-        const uint32_t untagged=word(rdram,s_untagged);
-        route(rdram,1,164);begin(rdram,frame_a,0);
-        require(!word(rdram,f_scope)&&word(rdram,s_untagged)==untagged+1u,"no free route slot within this frame");
+    {
+        uint8_t* rdram = established();
+        for (uint32_t h = 100; h < 164; ++h)
+            light_sample(rdram, h);
+        const uint32_t untagged = word(rdram, s_untagged);
+        route(rdram, 1, 164);
+        begin(rdram, frame_a, 0);
+        require(!word(rdram, f_scope) && word(rdram, s_untagged) == untagged + 1u,
+                "no free route slot within this frame");
         next_frame(rdram);
-        Sample e=light_sample(rdram,164);
-        require(e.skip==1u&&e.id==sid(3,light_route(0),0,1,5)&&word(rdram,s_evictions)==1u,"eviction of the oldest slot snaps");
-        Sample r=light_sample(rdram,100);
-        require(r.skip==1u&&r.id==sid(3,light_route(1),0,1,5)&&word(rdram,s_evictions)==2u,"the evicted handle snaps in a new slot");
+        Sample overflow_lamp = light_sample(rdram, 164);
+        require(overflow_lamp.skip == 1u && overflow_lamp.id == sid(3, light_route(0), 0, 1, 5) &&
+                    word(rdram, s_evictions) == 1u,
+                "eviction of the oldest slot snaps");
+        Sample evicted_lamp = light_sample(rdram, 100);
+        require(evicted_lamp.skip == 1u && evicted_lamp.id == sid(3, light_route(1), 0, 1, 5) &&
+                    word(rdram, s_evictions) == 2u,
+                "the evicted handle snaps in a new slot");
         ++cases;
     }
+
     // S6: attachment after the body (ordinal 1, projection 3); a foreign frame and the skip leg are no-ops.
-    {   uint8_t* rdram=established();route(rdram,0);sample(rdram,frame_a,0);
-        begin(rdram,frame_a,1);
-        require(word(rdram,f_id)==sid(3,fallback,1,1,5)&&word(rdram,s_projection)==sid(3,fallback,3,1,5),"attachment sample");
-        end(rdram,frame_b);require(word(rdram,f_kind)==shadow_kind&&word(rdram,f_scope)==1u,"a foreign frame cannot close");
-        end(rdram,frame_a);idle(rdram,"A66C4 closes");
-        end(rdram,frame_a);idle(rdram,"the A6674 skip leg is a no-op");
+    {
+        uint8_t* rdram = established();
+        route(rdram, 0);
+        sample(rdram, frame_a, 0);
+        begin(rdram, frame_a, 1);
+        require(word(rdram, f_id) == sid(3, fallback, 1, 1, 5) &&
+                    word(rdram, s_projection) == sid(3, fallback, 3, 1, 5),
+                "attachment sample");
+        end(rdram, frame_b);
+        require(word(rdram, f_kind) == shadow_kind && word(rdram, f_scope) == 1u,
+                "a foreign frame cannot close");
+        end(rdram, frame_a);
+        idle(rdram, "A66C4 closes");
+        end(rdram, frame_a);
+        idle(rdram, "the A6674 skip leg is a no-op");
         ++cases;
     }
+
     // S7: blob A5EA8 has its own route regardless of a pending projected route, and arms no composite.
-    {   uint8_t* rdram=fresh();route(rdram,1,3);Sample s=sample(rdram,frame_b,2);
-        require(s.id==sid(3,blob,0,1,5)&&!word(rdram,s_body),"blob route, no compositor key");
+    {
+        uint8_t* rdram = fresh();
+        route(rdram, 1, 3);
+        Sample blob_sample = sample(rdram, frame_b, 2);
+        require(blob_sample.id == sid(3, blob, 0, 1, 5) && !word(rdram, s_body),
+                "blob route, no compositor key");
         ++cases;
     }
+
     // S8: refusals open nothing: open draw, open owner, dead receiver, owner slot 8, no route, handle 0.
-    for(int which=0;which<6;++which){
-        uint8_t* rdram=fresh();
-        if(which==0)put(rdram,f_depth,1);
-        if(which==1)put(rdram,f_kind,TOOIE_BK_OWNER_ACTOR);
-        if(which==2)put(rdram,state+offsetof(TooieRenderBridgeState,births)+7u*4u,0);
-        if(which==3)MEM_H(0x76,guest(receiver))=int16_t(8u<<7);
-        if(which<4)route(rdram,0);
-        if(which==5)route(rdram,1,0);
-        const uint32_t untagged=word(rdram,s_untagged);
-        begin(rdram,frame_a,0);
-        require(!word(rdram,f_scope)&&!word(rdram,f_id)&&!word(rdram,s_open)&&!word(rdram,s_body),"a refused begin opens nothing");
-        require(word(rdram,s_untagged)==untagged+(which>=2?1u:0u),"untagged draws are counted");
-        end(rdram,frame_a);require(!word(rdram,f_scope),"the end after a refusal is inert");
+    for (int which = 0; which < 6; ++which) {
+        uint8_t* rdram = fresh();
+        if (which == 0)
+            put(rdram, f_depth, 1);
+        if (which == 1)
+            put(rdram, f_kind, TOOIE_BK_OWNER_ACTOR);
+        if (which == 2)
+            put(rdram, state + offsetof(TooieRenderBridgeState, births) + 7u * 4u, 0);
+        if (which == 3)
+            MEM_H(0x76, guest(receiver)) = int16_t(8u << 7);
+        if (which < 4)
+            route(rdram, 0);
+        if (which == 5)
+            route(rdram, 1, 0);
+        const uint32_t untagged = word(rdram, s_untagged);
+        begin(rdram, frame_a, 0);
+        require(!word(rdram, f_scope) && !word(rdram, f_id) && !word(rdram, s_open) &&
+                    !word(rdram, s_body),
+                "a refused begin opens nothing");
+        require(word(rdram, s_untagged) == untagged + (which >= 2 ? 1u : 0u),
+                "untagged draws are counted");
+        end(rdram, frame_a);
+        require(!word(rdram, f_scope), "the end after a refusal is inert");
         ++cases;
     }
+
     // S9: a DE448 nested in the shadow draw gets ID 0; the end cannot close over its open scope.
-    {   uint8_t* rdram=fresh();route(rdram,0);begin(rdram,frame_a,0);
-        require(!call(rdram,candidate::tooie_bk_de448_begin,receiver+4,model),"own draw: no nested token");
-        const uint32_t token=call(rdram,candidate::tooie_bk_de448_begin,receiver+4,model);
-        require(token==2u&&!word(rdram,f_id)&&word(rdram,f_kind)==shadow_kind,"nested draw under the shadow scope has ID 0");
-        end(rdram,frame_a);require(word(rdram,f_scope)==2u,"the end leaves a nested scope alone");
-        call(rdram,candidate::tooie_bk_de448_end,token,buffers);
-        require(word(rdram,f_id)==sid(3,fallback,0,1,5)&&word(rdram,f_scope)==1u,"the nested close restores the shadow ID");
-        call(rdram,candidate::tooie_bk_de448_end,0,buffers);end(rdram,frame_a);idle(rdram,"closed after nesting");
+    {
+        uint8_t* rdram = fresh();
+        route(rdram, 0);
+        begin(rdram, frame_a, 0);
+        require(!call(rdram, candidate::tooie_bk_de448_begin, receiver + 4, model),
+                "own draw: no nested token");
+        const uint32_t token = call(rdram, candidate::tooie_bk_de448_begin, receiver + 4, model);
+        require(token == 2u && !word(rdram, f_id) && word(rdram, f_kind) == shadow_kind,
+                "nested draw under the shadow scope has ID 0");
+        end(rdram, frame_a);
+        require(word(rdram, f_scope) == 2u, "the end leaves a nested scope alone");
+        call(rdram, candidate::tooie_bk_de448_end, token, buffers);
+        require(word(rdram, f_id) == sid(3, fallback, 0, 1, 5) && word(rdram, f_scope) == 1u,
+                "the nested close restores the shadow ID");
+        call(rdram, candidate::tooie_bk_de448_end, 0, buffers);
+        end(rdram, frame_a);
+        idle(rdram, "closed after nesting");
         ++cases;
     }
     return cases;
@@ -432,52 +566,92 @@ Projected project(uint8_t* rdram){
 }
 // Regression (every ordinary Banjo shadow snapped each construction): only a supported change against a valid
 // committed baseline snaps; first sight, unsupported and no-baseline draws keep the continuous policy.
-unsigned silhouette_cases(){
-    unsigned cases=0;
-    uint8_t* rdram=established();silhouette_graph(rdram,1u);
-    const uint32_t p=sid(3,fallback,2,1,5);
-    constexpr uint32_t f_reserved=bk+offsetof(TooieBkState,select_roots), f_declined=bk+offsetof(TooieBkState,select_declined);
-    Projected a=project(rdram);
-    require(a.projection==p&&!a.skip&&!a.snap,"first sight of a supported silhouette: no proven change");
-    commit_shadow(rdram);next_frame(rdram);
-    for(unsigned i=0;i<300u;++i){
-        a=project(rdram);require(a.projection==p&&!a.skip,"300 stable type-3 silhouette constructions interpolate");
-        commit_shadow(rdram);next_frame(rdram);
+unsigned silhouette_cases() {
+    unsigned cases = 0;
+    uint8_t* rdram = established();
+    silhouette_graph(rdram, 1u);
+    const uint32_t body_projection = sid(3, fallback, 2, 1, 5);
+    constexpr uint32_t f_reserved = bk + offsetof(TooieBkState, select_roots),
+                       f_declined = bk + offsetof(TooieBkState, select_declined);
+
+    Projected projected = project(rdram);
+    require(projected.projection == body_projection && !projected.skip && !projected.snap,
+            "first sight of a supported silhouette: no proven change");
+    commit_shadow(rdram);
+    next_frame(rdram);
+    for (unsigned i = 0; i < 300u; ++i) {
+        projected = project(rdram);
+        require(projected.projection == body_projection && !projected.skip,
+                "300 stable type-3 silhouette constructions interpolate");
+        commit_shadow(rdram);
+        next_frame(rdram);
     }
     ++cases;
-    put(rdram,0x8012C854u,2u);
-    a=project(rdram);require(a.projection==p&&a.skip&&a.snap,"proven visible-branch change: SkipAll before the projection, ID kept");
-    begin(rdram,frame_a,1);
-    require(word(rdram,f_skip)==1u&&word(rdram,s_projection)==sid(3,fallback,3,1,5),"same-activation attachment follows the proven change");
-    end(rdram,frame_a);idle(rdram,"attachment closed");
-    commit_shadow(rdram);next_frame(rdram);
+
+    put(rdram, 0x8012C854u, 2u);
+    projected = project(rdram);
+    require(projected.projection == body_projection && projected.skip && projected.snap,
+            "proven visible-branch change: SkipAll before the projection, ID kept");
+    begin(rdram, frame_a, 1);
+    require(word(rdram, f_skip) == 1u && word(rdram, s_projection) == sid(3, fallback, 3, 1, 5),
+            "same-activation attachment follows the proven change");
+    end(rdram, frame_a);
+    idle(rdram, "attachment closed");
+    commit_shadow(rdram);
+    next_frame(rdram);
     ++cases;
-    a=project(rdram);require(a.projection==p&&!a.skip,"committed change interpolates again");
-    commit_shadow(rdram);next_frame(rdram);
+
+    projected = project(rdram);
+    require(projected.projection == body_projection && !projected.skip,
+            "committed change interpolates again");
+    commit_shadow(rdram);
+    next_frame(rdram);
     ++cases;
-    put_byte(rdram,0x8012CA11u,2u);   // appearance row 2: not certified
-    for(unsigned i=0;i<300u;++i){
-        a=project(rdram);require(a.projection==p&&!a.skip&&!a.snap,"unsupported appearance keeps the continuous policy");
-        commit_shadow(rdram);next_frame(rdram);
+
+    put_byte(rdram, 0x8012CA11u, 2u); // appearance row 2: not certified
+    for (unsigned i = 0; i < 300u; ++i) {
+        projected = project(rdram);
+        require(projected.projection == body_projection && !projected.skip && !projected.snap,
+                "unsupported appearance keeps the continuous policy");
+        commit_shadow(rdram);
+        next_frame(rdram);
     }
-    put_byte(rdram,0x8012CA11u,0u);put(rdram,0x8012C854u,1u);
-    a=project(rdram);require(a.projection==p&&!a.skip,"no comparison across the unsupported workloads");
-    commit_shadow(rdram);next_frame(rdram);
+    put_byte(rdram, 0x8012CA11u, 0u);
+    put(rdram, 0x8012C854u, 1u);
+    projected = project(rdram);
+    require(projected.projection == body_projection && !projected.skip,
+            "no comparison across the unsupported workloads");
+    commit_shadow(rdram);
+    next_frame(rdram);
     ++cases;
+
     // Numbering: the owned silhouette root reserves its type-12 numbering on its own type-3 grammar...
-    const uint32_t declined=word(rdram,f_declined);
-    route(rdram,0);begin(rdram,frame_a,0);call(rdram,candidate::tooie_bk_de448_begin,receiver+4,model);
-    put(rdram,slot_word,gfx+0x800u);call(rdram,candidate::tooie_bk_root_begin,buffers,slot_word,model);
-    require(word(rdram,f_reserved)==1u&&word(rdram,f_declined)==declined,"owned silhouette root reserves its type-12 numbering");
-    put(rdram,buffers,gfx+0x900u);call(rdram,candidate::tooie_bk_root_end,buffers);
-    call(rdram,candidate::tooie_bk_de448_end,0,buffers);end(rdram,frame_a);idle(rdram,"silhouette root closed");
+    const uint32_t declined = word(rdram, f_declined);
+    route(rdram, 0);
+    begin(rdram, frame_a, 0);
+    call(rdram, candidate::tooie_bk_de448_begin, receiver + 4, model);
+    put(rdram, slot_word, gfx + 0x800u);
+    call(rdram, candidate::tooie_bk_root_begin, buffers, slot_word, model);
+    require(word(rdram, f_reserved) == 1u && word(rdram, f_declined) == declined,
+            "owned silhouette root reserves its type-12 numbering");
+    put(rdram, buffers, gfx + 0x900u);
+    call(rdram, candidate::tooie_bk_root_end, buffers);
+    call(rdram, candidate::tooie_bk_de448_end, 0, buffers);
+    end(rdram, frame_a);
+    idle(rdram, "silhouette root closed");
     ++cases;
+
     // ...while a PLAYER root of the same graph keeps the accepted five-type grammar and original numbering.
-    put(rdram,f_kind,TOOIE_BK_OWNER_PLAYER);put(rdram,f_id,0x20000100u);
-    put(rdram,slot_word,gfx+0xA00u);call(rdram,candidate::tooie_bk_root_begin,buffers,slot_word,model);
-    require(!word(rdram,f_reserved)&&word(rdram,f_declined)==declined+1u,"PLAYER grammar unchanged: type 3 still declined");
-    put(rdram,buffers,gfx+0xB00u);call(rdram,candidate::tooie_bk_root_end,buffers);
-    put(rdram,f_kind,TOOIE_BK_OWNER_NONE);put(rdram,f_id,0);
+    put(rdram, f_kind, TOOIE_BK_OWNER_PLAYER);
+    put(rdram, f_id, 0x20000100u);
+    put(rdram, slot_word, gfx + 0xA00u);
+    call(rdram, candidate::tooie_bk_root_begin, buffers, slot_word, model);
+    require(!word(rdram, f_reserved) && word(rdram, f_declined) == declined + 1u,
+            "PLAYER grammar unchanged: type 3 still declined");
+    put(rdram, buffers, gfx + 0xB00u);
+    call(rdram, candidate::tooie_bk_root_end, buffers);
+    put(rdram, f_kind, TOOIE_BK_OWNER_NONE);
+    put(rdram, f_id, 0);
     ++cases;
     return cases;
 }
@@ -490,7 +664,7 @@ uint32_t body_draw(uint8_t* rdram,uint32_t defb0,uint32_t df0b0,uint32_t df238){
     call(rdram,candidate::tooie_bk_skin_segment,slot_word,command);
     call(rdram,candidate::tooie_bk_skin_capture,buffers,slot_word,model);
     put(rdram,slot_word,defb0);
-    call(rdram,candidate::tooie_shadow_de498,buffers,slot_word,model);
+    call(rdram,candidate::TOOIE_MODEL_BIT40_PROJECTION,buffers,slot_word,model);
     put(rdram,f_offset,5);put(rdram,f_bones,1);   // enclosing traversal context, restored at DF238
     put(rdram,slot_word,df0b0);
     call(rdram,candidate::tooie_bk_root_begin,buffers,slot_word,model);
@@ -510,93 +684,130 @@ uint32_t body_draw(uint8_t* rdram,uint32_t defb0,uint32_t df0b0,uint32_t df238){
 
 // Cross-workload consumer contract: RT64 projection matching compares IDs, while SKIP controls
 // interpolation. Exercise actual emitted commands, not just the helper's returned ID.
-unsigned projection_recovery_cases(){
-    uint8_t* rdram=established();silhouette_graph(rdram,1u);camera(rdram,1u);
-    const uint32_t body_id=sid(3,fallback,2,1,5), attachment_id=sid(3,fallback,3,1,5);
-    auto emit=[&](uint32_t seam,uint32_t cursor,uint32_t id,uint32_t flags){
-        begin(rdram,frame_a,seam);
-        call(rdram,candidate::tooie_bk_de448_begin,receiver+4,model);
-        put(rdram,slot_word,cursor);
-        call(rdram,candidate::tooie_shadow_de498,buffers,slot_word,model);
-        if(word(rdram,cursor+4)!=id || word(rdram,cursor+8)!=flags)
-            std::cerr<<"recovery seam="<<seam<<" cursor="<<std::hex<<cursor<<" actual ID/policy="<<word(rdram,cursor+4)<<"/"<<word(rdram,cursor+8)<<" expected="<<id<<"/"<<flags<<std::dec<<"\n";
-        group(rdram,cursor,id,flags,"identified projection recovery: exact emitted ID/policy");
-        call(rdram,candidate::tooie_bk_de448_end,0,buffers);end(rdram,frame_a);
-        idle(rdram,"projection recovery scope closed");
+unsigned projection_recovery_cases() {
+    uint8_t* rdram = established();
+    silhouette_graph(rdram, 1u);
+    camera(rdram, 1u);
+    const uint32_t body_id = sid(3, fallback, 2, 1, 5), attachment_id = sid(3, fallback, 3, 1, 5);
+
+    auto emit = [&](uint32_t seam, uint32_t cursor, uint32_t id, uint32_t flags) {
+        begin(rdram, frame_a, seam);
+        call(rdram, candidate::tooie_bk_de448_begin, receiver + 4, model);
+        put(rdram, slot_word, cursor);
+        call(rdram, candidate::TOOIE_MODEL_BIT40_PROJECTION, buffers, slot_word, model);
+        if (word(rdram, cursor + 4) != id || word(rdram, cursor + 8) != flags)
+            std::cerr << "recovery seam=" << seam << " cursor=" << std::hex << cursor
+                      << " actual ID/policy=" << word(rdram, cursor + 4) << "/"
+                      << word(rdram, cursor + 8) << " expected=" << id << "/" << flags << std::dec
+                      << "\n";
+        group(rdram, cursor, id, flags, "identified projection recovery: exact emitted ID/policy");
+        call(rdram, candidate::tooie_bk_de448_end, 0, buffers);
+        end(rdram, frame_a);
+        idle(rdram, "projection recovery scope closed");
     };
+
     // First establish a submitted signature, then stable -> branch cut -> stable. Body and the
     // same activation's attachment keep distinct but individually unchanged projection IDs.
-    route(rdram,0);emit(0,main_base+0x100u,body_id,0x0201154Au);commit_shadow(rdram);next_frame(rdram);
-    for(uint32_t i=0;i<3u;++i){
-        camera(rdram,1u);silhouette_graph(rdram,i?2u:1u);route(rdram,0);
-        const uint32_t flags=i==1u?0x00000002u:0x0201154Au;
-        emit(0,main_base+0x200u+i*0x80u,body_id,flags);
-        emit(1,main_base+0x220u+i*0x80u,attachment_id,flags);
-        commit_shadow(rdram);next_frame(rdram);
+    route(rdram, 0);
+    emit(0, main_base + 0x100u, body_id, 0x0201154Au);
+    commit_shadow(rdram);
+    next_frame(rdram);
+
+    for (uint32_t i = 0; i < 3u; ++i) {
+        camera(rdram, 1u);
+        silhouette_graph(rdram, i ? 2u : 1u);
+        route(rdram, 0);
+        const uint32_t flags = i == 1u ? 0x00000002u : 0x0201154Au;
+        emit(0, main_base + 0x200u + i * 0x80u, body_id, flags);
+        emit(1, main_base + 0x220u + i * 0x80u, attachment_id, flags);
+        commit_shadow(rdram);
+        next_frame(rdram);
     }
+
     // Seed a previously detected sticky WORLD cut, not a synthetic model skip. Detection itself is
     // covered by the camera/boundary fixture. The real begin/helper must carry it into the policy.
-    put(rdram,0x80127674u,1u);
-    for(uint32_t i=0;i<3u;++i){
-        const uint32_t epoch=20u+i;
-        put(rdram,state+offsetof(TooieRenderBridgeState,epoch),epoch);camera(rdram,epoch);
-        put(rdram,TOOIE_BK_CUT+32u+4u,epoch); // epoch[view1]
-        put(rdram,TOOIE_BK_CUT+48u+4u,i==1u); // sticky[view1]
-        route(rdram,0);
-        const uint32_t flags=i==1u?0x00000002u:0x0201154Au;
-        emit(0,main_base+0x500u+i*0x80u,body_id,flags);
-        emit(1,main_base+0x520u+i*0x80u,attachment_id,flags);
-        commit_shadow(rdram);next_frame(rdram);
+    put(rdram, 0x80127674u, 1u);
+    for (uint32_t i = 0; i < 3u; ++i) {
+        const uint32_t epoch = 20u + i;
+        put(rdram, state + offsetof(TooieRenderBridgeState, epoch), epoch);
+        camera(rdram, epoch);
+        put(rdram, TOOIE_BK_CUT + 32u + 4u, epoch);   // epoch[view1]
+        put(rdram, TOOIE_BK_CUT + 48u + 4u, i == 1u); // sticky[view1]
+        route(rdram, 0);
+        const uint32_t flags = i == 1u ? 0x00000002u : 0x0201154Au;
+        emit(0, main_base + 0x500u + i * 0x80u, body_id, flags);
+        emit(1, main_base + 0x520u + i * 0x80u, attachment_id, flags);
+        commit_shadow(rdram);
+        next_frame(rdram);
     }
+
     // A camera refusal still overrides identified SKIP/live policy with IGNORE, independently of
     // retained shadow identity. This paid-list refusal consumes only its reserved fallback word.
-    camera(rdram,30u);put(rdram,cc+offsetof(TooieCameraControl,latch),1u);route(rdram,0);
-    emit(0,main_base+0x800u,0u,0x00000002u);
+    camera(rdram, 30u);
+    put(rdram, cc + offsetof(TooieCameraControl, latch), 1u);
+    route(rdram, 0);
+    emit(0, main_base + 0x800u, 0u, 0x00000002u);
     return 5u; // body+attachment topology recovery, body+attachment WORLD recovery, refusal
 }
 
-unsigned root_cases(){
-    unsigned cases=0;
-    uint8_t* rdram=fresh();bit40_model(rdram);admitted_shadow_graph(rdram);camera(rdram,1);
-    const uint32_t pos0=k_pos+(word(rdram,k_frame)&1u)*65536u*4u;
+unsigned root_cases() {
+    unsigned cases = 0;
+    uint8_t* rdram = fresh();
+    bit40_model(rdram);
+    admitted_shadow_graph(rdram);
+    camera(rdram, 1);
+    const uint32_t pos0 = k_pos + (word(rdram, k_frame) & 1u) * 65536u * 4u;
+
     // R1: first frame of the receiver birth. DEFB0 emits the surface projection snapped (its own ID,
     // every component SKIP); DF0B0 still reruns the executed deform in float (no modelview root group); no
     // velocity because the draw skips.
-    route(rdram,0);
-    body_draw(rdram,main_base+0x100u,gfx,gfx+0x100u);
-    group(rdram,main_base+0x100u,sid(3,fallback,2,1,5),0x00000002u,"snapped surface projection keeps its ID (BK SkipAll)");
-    segment(rdram,gfx,1,pos0,header+24u,"float positions published at the original vertex-0 base");
-    segment(rdram,gfx+16,2,0,0,"no velocity on a snapped sample");
-    require(word(rdram,gfx+32)!=0x6400000Cu,"no modelview root group for a bit40 root");
-    require(f32_at(rdram,pos0)==14.0f&&f32_at(rdram,pos0+4)==25.0f&&f32_at(rdram,pos0+8)==36.0f,"executed deform rerun in float");
-    require(word(rdram,k_skinned)==1u&&!palette_calls,"one skinned draw; the shadow-owned DEFB0 never asks the palette");
+    route(rdram, 0);
+    body_draw(rdram, main_base + 0x100u, gfx, gfx + 0x100u);
+    group(rdram, main_base + 0x100u, sid(3, fallback, 2, 1, 5), 0x00000002u,
+          "snapped surface projection keeps its ID (BK SkipAll)");
+    segment(rdram, gfx, 1, pos0, header + 24u,
+            "float positions published at the original vertex-0 base");
+    segment(rdram, gfx + 16, 2, 0, 0, "no velocity on a snapped sample");
+    require(word(rdram, gfx + 32) != 0x6400000Cu, "no modelview root group for a bit40 root");
+    require(f32_at(rdram, pos0) == 14.0f && f32_at(rdram, pos0 + 4) == 25.0f &&
+                f32_at(rdram, pos0 + 8) == 36.0f,
+            "executed deform rerun in float");
+    require(word(rdram, k_skinned) == 1u && !palette_calls,
+            "one skinned draw; the shadow-owned DEFB0 never asks the palette");
     ++cases;
     submit_shadow_history(rdram);
+
     // R2: the next submitted frame interpolates: SIMPLE surface policy with the owner sample's projection ID,
     // and explicit velocity against the exact previous frame of the same ID and model.
     next_frame(rdram);
-    const uint32_t pos1=k_pos+(word(rdram,k_frame)&1u)*65536u*4u;
-    route(rdram,0);
-    body_draw(rdram,main_base+0x200u,gfx+0x200u,gfx+0x300u);
-    group(rdram,main_base+0x200u,sid(3,fallback,2,1,5),0x0201154Au,"surface projection, coefficient interpolation");
-    segment(rdram,gfx+0x200u,1,pos1,header+24u,"second-frame float positions");
-    segment(rdram,gfx+0x210u,3,k_vel,header+24u,"explicit velocity published");
-    require(f32_at(rdram,k_vel)==0.0f&&word(rdram,k_velocities)==1u,"zero velocity for an unchanged pose");
+    const uint32_t pos1 = k_pos + (word(rdram, k_frame) & 1u) * 65536u * 4u;
+    route(rdram, 0);
+    body_draw(rdram, main_base + 0x200u, gfx + 0x200u, gfx + 0x300u);
+    group(rdram, main_base + 0x200u, sid(3, fallback, 2, 1, 5), 0x0201154Au,
+          "surface projection, coefficient interpolation");
+    segment(rdram, gfx + 0x200u, 1, pos1, header + 24u, "second-frame float positions");
+    segment(rdram, gfx + 0x210u, 3, k_vel, header + 24u, "explicit velocity published");
+    require(f32_at(rdram, k_vel) == 0.0f && word(rdram, k_velocities) == 1u,
+            "zero velocity for an unchanged pose");
     ++cases;
+
     // R3: a DEFB0 draw that is not the shadow scope's own draw keeps the existing decision (here no
     // palette camera: IGNORE), both unowned and nested inside the shadow draw.
-    put(rdram,slot_word,main_base+0x300u);
-    call(rdram,candidate::tooie_shadow_de498,buffers,slot_word,model);
-    group(rdram,main_base+0x300u,0,0x00000002u,"unowned bit40 draw: existing IGNORE");
-    route(rdram,0);begin(rdram,frame_a,0);
-    call(rdram,candidate::tooie_bk_de448_begin,receiver+4,model);
-    const uint32_t token=call(rdram,candidate::tooie_bk_de448_begin,receiver+4,model);
-    put(rdram,slot_word,main_base+0x310u);
-    call(rdram,candidate::tooie_shadow_de498,buffers,slot_word,model);
-    group(rdram,main_base+0x310u,0,0x00000002u,"nested bit40 draw is not the shadow sample");
-    call(rdram,candidate::tooie_bk_de448_end,token,buffers);call(rdram,candidate::tooie_bk_de448_end,0,buffers);
-    end(rdram,frame_a);idle(rdram,"closed");
-    require(!palette_calls,"no palette admission without a WORLD camera");
+    put(rdram, slot_word, main_base + 0x300u);
+    call(rdram, candidate::TOOIE_MODEL_BIT40_PROJECTION, buffers, slot_word, model);
+    group(rdram, main_base + 0x300u, 0, 0x00000002u, "unowned bit40 draw: existing IGNORE");
+    route(rdram, 0);
+    begin(rdram, frame_a, 0);
+    call(rdram, candidate::tooie_bk_de448_begin, receiver + 4, model);
+    const uint32_t token = call(rdram, candidate::tooie_bk_de448_begin, receiver + 4, model);
+    put(rdram, slot_word, main_base + 0x310u);
+    call(rdram, candidate::TOOIE_MODEL_BIT40_PROJECTION, buffers, slot_word, model);
+    group(rdram, main_base + 0x310u, 0, 0x00000002u, "nested bit40 draw is not the shadow sample");
+    call(rdram, candidate::tooie_bk_de448_end, token, buffers);
+    call(rdram, candidate::tooie_bk_de448_end, 0, buffers);
+    end(rdram, frame_a);
+    idle(rdram, "closed");
+    require(!palette_calls, "no palette admission without a WORLD camera");
     ++cases;
     return cases;
 }
@@ -630,91 +841,160 @@ void shadow_draw(uint8_t* rdram,uint32_t seam,uint32_t id,uint32_t policy,const 
     close_root(rdram,gfx+0x700u);require(!word(rdram,f_roots),"DF234 closes the root");
     call(rdram,candidate::tooie_bk_de448_end,0,buffers);end(rdram,frame_a);idle(rdram,"the shadow scope closes");
 }
-unsigned attachment_root_cases(){
-    unsigned cases=0;
+unsigned attachment_root_cases() {
+    unsigned cases = 0;
+
     // A1/A2: the authenticated projected attachment, fallback and local-light routes.
-    {   uint8_t* rdram=ready();route(rdram,0);
-        shadow_draw(rdram,1,sid(3,fallback,1,1,5),simple_root,"fallback attachment root: coefficient interpolation");
+    {
+        uint8_t* rdram = ready();
+        route(rdram, 0);
+        shadow_draw(rdram, 1, sid(3, fallback, 1, 1, 5), simple_root,
+                    "fallback attachment root: coefficient interpolation");
         ++cases;
     }
-    {   uint8_t* rdram=ready();light_sample(rdram,3);next_frame(rdram);route(rdram,1,3);
-        shadow_draw(rdram,1,sid(3,light_route(0),1,1,5),simple_root,"light attachment root: coefficient interpolation");
+    {
+        uint8_t* rdram = ready();
+        light_sample(rdram, 3);
+        next_frame(rdram);
+        route(rdram, 1, 3);
+        shadow_draw(rdram, 1, sid(3, light_route(0), 1, 1, 5), simple_root,
+                    "light attachment root: coefficient interpolation");
         ++cases;
     }
     // A3: the blob (A5EA8) keeps the generic BK root.
-    {   uint8_t* rdram=ready();
-        shadow_draw(rdram,2,sid(3,blob,0,1,5),decompose_root,"blob root stays DECOMPOSE");
+    {
+        uint8_t* rdram = ready();
+        shadow_draw(rdram, 2, sid(3, blob, 0, 1, 5), decompose_root, "blob root stays DECOMPOSE");
         ++cases;
     }
     // A4: an ordinary PLAYER root, the visible backpack attachment (ordinal 1) included, stays DECOMPOSE.
-    {   uint8_t* rdram=fresh();camera(rdram,1);
-        put(rdram,f_kind,TOOIE_BK_OWNER_PLAYER);put(rdram,f_attach,1u);put(rdram,f_depth,1u);put(rdram,f_id,0x20002100u);
-        require(root_at(rdram,gfx+0x600u,plain,f_mode0)==1u,"player root group");
-        group(rdram,gfx+0x600u,0x20002100u,decompose_root,"visible player backpack root stays DECOMPOSE");
+    {
+        uint8_t* rdram = fresh();
+        camera(rdram, 1);
+        put(rdram, f_kind, TOOIE_BK_OWNER_PLAYER);
+        put(rdram, f_attach, 1u);
+        put(rdram, f_depth, 1u);
+        put(rdram, f_id, 0x20002100u);
+        require(root_at(rdram, gfx + 0x600u, plain, f_mode0) == 1u, "player root group");
+        group(rdram, gfx + 0x600u, 0x20002100u, decompose_root,
+              "visible player backpack root stays DECOMPOSE");
         ++cases;
     }
     // A5: a snapped attachment (first frame of a receiver birth) keeps the SkipAll root.
-    {   uint8_t* rdram=fresh();camera(rdram,1);route(rdram,0);
-        shadow_draw(rdram,1,sid(3,fallback,1,1,5),skip_root,"skip path unchanged");
+    {
+        uint8_t* rdram = fresh();
+        camera(rdram, 1);
+        route(rdram, 0);
+        shadow_draw(rdram, 1, sid(3, fallback, 1, 1, 5), skip_root, "skip path unchanged");
         ++cases;
     }
     // A6: a header-bit40 attachment keeps its no-modelview-group frame and closes at DF238.
-    {   uint8_t* rdram=ready();bit40_model(rdram);route(rdram,0);begin(rdram,frame_a,1);
-        call(rdram,candidate::tooie_bk_de448_begin,receiver+4,model);
-        require(root_at(rdram,gfx+0x600u,model,f_mode0)==2u&&word(rdram,slot_word)==gfx+0x600u&&
-            word(rdram,gfx+0x600u)!=0x6400000Cu,"bit40 attachment: no modelview root group");
-        put(rdram,buffers,gfx+0x700u);call(rdram,candidate::tooie_bk_root_join,buffers,slot_word,model);
-        require(!word(rdram,f_roots),"DF238 closes the bit40 root");
-        call(rdram,candidate::tooie_bk_de448_end,0,buffers);end(rdram,frame_a);idle(rdram,"bit40 attachment closed");
+    {
+        uint8_t* rdram = ready();
+        bit40_model(rdram);
+        route(rdram, 0);
+        begin(rdram, frame_a, 1);
+        call(rdram, candidate::tooie_bk_de448_begin, receiver + 4, model);
+        require(root_at(rdram, gfx + 0x600u, model, f_mode0) == 2u &&
+                    word(rdram, slot_word) == gfx + 0x600u &&
+                    word(rdram, gfx + 0x600u) != 0x6400000Cu,
+                "bit40 attachment: no modelview root group");
+        put(rdram, buffers, gfx + 0x700u);
+        call(rdram, candidate::tooie_bk_root_join, buffers, slot_word, model);
+        require(!word(rdram, f_roots), "DF238 closes the bit40 root");
+        call(rdram, candidate::tooie_bk_de448_end, 0, buffers);
+        end(rdram, frame_a);
+        idle(rdram, "bit40 attachment closed");
         ++cases;
     }
     // A7: a root nested inside the attachment's own root does not inherit the attachment policy.
-    {   uint8_t* rdram=ready();route(rdram,0);begin(rdram,frame_a,1);
-        call(rdram,candidate::tooie_bk_de448_begin,receiver+4,plain);
-        require(root_at(rdram,gfx+0x600u,plain,f_mode0)==1u,"outer attachment root");
-        group(rdram,gfx+0x600u,sid(3,fallback,1,1,5),simple_root,"outer attachment root is SIMPLE");
-        require(root_at(rdram,gfx+0x640u,plain,f_mode1)==1u&&word(rdram,f_roots)==2u,"nested root");
-        group(rdram,gfx+0x640u,sid(3,fallback,1,1,5),decompose_root,"nested root keeps DECOMPOSE");
-        close_root(rdram,gfx+0x700u);close_root(rdram,gfx+0x720u);require(!word(rdram,f_roots),"both roots close");
-        call(rdram,candidate::tooie_bk_de448_end,0,buffers);end(rdram,frame_a);idle(rdram,"nested attachment closed");
+    {
+        uint8_t* rdram = ready();
+        route(rdram, 0);
+        begin(rdram, frame_a, 1);
+        call(rdram, candidate::tooie_bk_de448_begin, receiver + 4, plain);
+        require(root_at(rdram, gfx + 0x600u, plain, f_mode0) == 1u, "outer attachment root");
+        group(rdram, gfx + 0x600u, sid(3, fallback, 1, 1, 5), simple_root,
+              "outer attachment root is SIMPLE");
+        require(root_at(rdram, gfx + 0x640u, plain, f_mode1) == 1u && word(rdram, f_roots) == 2u,
+                "nested root");
+        group(rdram, gfx + 0x640u, sid(3, fallback, 1, 1, 5), decompose_root,
+              "nested root keeps DECOMPOSE");
+        close_root(rdram, gfx + 0x700u);
+        close_root(rdram, gfx + 0x720u);
+        require(!word(rdram, f_roots), "both roots close");
+        call(rdram, candidate::tooie_bk_de448_end, 0, buffers);
+        end(rdram, frame_a);
+        idle(rdram, "nested attachment closed");
         ++cases;
     }
     return cases;
 }
 
-unsigned compositor_cases(){
-    unsigned cases=0;
-    for(int which=0;which<2;++which){
-        uint8_t* rdram=fresh();camera(rdram,1);
-        call(rdram,candidate::tooie_shadow_reset,stack);
-        route(rdram,0);begin(rdram,frame_a,0);end(rdram,frame_a);   // this activation's body was tagged
-        const uint32_t a=call(rdram,candidate::tooie_shadow_rectangle_args,which?frame_b:frame_a,10,20,30,40);
-        require(a==TOOIE_SHADOW_ARGS&&!word(rdram,s_body),"the composite key is consumed at A69D4");
-        if(!which)require(word(rdram,a)==0&&word(rdram,a+4)==0&&word(rdram,a+8)==304u&&word(rdram,a+12)==228u&&
-            word(rdram,p_composite)==1u,"tagged body: full 304x228 composite");
-        else require(word(rdram,a)==10u&&word(rdram,a+4)==20u&&word(rdram,a+8)==30u&&word(rdram,a+12)==40u&&
-            !word(rdram,p_composite),"another activation keeps its original rectangle");
-        const uint32_t cursor=gfx+0x400u;
-        for(uint32_t at=cursor;at<cursor+32;at+=4)put(rdram,at,0xA5A5A5A5u);
-        uint32_t tail=call(rdram,candidate::tooie_shadow_mode_begin,cursor);
-        if(!which){
-            require(tail==cursor+16u&&word(rdram,cursor)==0x64000019u&&!word(rdram,cursor+4)&&
-                word(rdram,cursor+8)==0xE3001001u&&!word(rdram,cursor+12)&&word(rdram,p_mode)==1u,"other-mode push and TLUT NONE");
-            tail=call(rdram,candidate::tooie_shadow_mode_end,tail);
-            require(tail==cursor+24u&&word(rdram,cursor+16)==0x6400001Au&&!word(rdram,cursor+20)&&!word(rdram,p_mode),
-                "other-mode pop at A6180");
-        }else require(tail==cursor&&word(rdram,cursor)==0xA5A5A5A5u,"no mode scope without a full-frame composite");
-        call(rdram,candidate::tooie_shadow_complete,tail);
-        require(!word(rdram,p_composite)&&!word(rdram,p_mode)&&!word(rdram,p_fault),"balanced completion");
+unsigned compositor_cases() {
+    unsigned cases = 0;
+    for (int which = 0; which < 2; ++which) {
+        uint8_t* rdram = fresh();
+        camera(rdram, 1);
+        call(rdram, candidate::tooie_shadow_reset, stack);
+        route(rdram, 0);
+        begin(rdram, frame_a, 0);
+        end(rdram, frame_a); // this activation's body was tagged
+
+        const uint32_t args_at = call(rdram, candidate::tooie_shadow_rectangle_args,
+                                      which ? frame_b : frame_a, 10, 20, 30, 40);
+        require(args_at == TOOIE_SHADOW_ARGS && !word(rdram, s_body),
+                "the composite key is consumed at A69D4");
+        if (!which)
+            require(word(rdram, args_at) == 0 && word(rdram, args_at + 4) == 0 &&
+                        word(rdram, args_at + 8) == 304u && word(rdram, args_at + 12) == 228u &&
+                        word(rdram, p_composite) == 1u,
+                    "tagged body: full 304x228 composite");
+        else
+            require(word(rdram, args_at) == 10u && word(rdram, args_at + 4) == 20u &&
+                        word(rdram, args_at + 8) == 30u && word(rdram, args_at + 12) == 40u &&
+                        !word(rdram, p_composite),
+                    "another activation keeps its original rectangle");
+
+        const uint32_t cursor = gfx + 0x400u;
+        for (uint32_t at = cursor; at < cursor + 32; at += 4)
+            put(rdram, at, 0xA5A5A5A5u);
+        uint32_t tail = call(rdram, candidate::tooie_shadow_mode_begin, cursor);
+        if (!which) {
+            require(tail == cursor + 16u && word(rdram, cursor) == 0x64000019u &&
+                        !word(rdram, cursor + 4) && word(rdram, cursor + 8) == 0xE3001001u &&
+                        !word(rdram, cursor + 12) && word(rdram, p_mode) == 1u,
+                    "other-mode push and TLUT NONE");
+            tail = call(rdram, candidate::tooie_shadow_mode_end, tail);
+            require(tail == cursor + 24u && word(rdram, cursor + 16) == 0x6400001Au &&
+                        !word(rdram, cursor + 20) && !word(rdram, p_mode),
+                    "other-mode pop at A6180");
+        } else
+            require(tail == cursor && word(rdram, cursor) == 0xA5A5A5A5u,
+                    "no mode scope without a full-frame composite");
+
+        call(rdram, candidate::tooie_shadow_complete, tail);
+        require(!word(rdram, p_composite) && !word(rdram, p_mode) && !word(rdram, p_fault),
+                "balanced completion");
         ++cases;
     }
 #ifdef TOOIE_REQUIRED_STOP_FIXTURE
-    {   uint8_t* rdram=fresh();camera(rdram,1);route(rdram,0);begin(rdram,frame_a,0);end(rdram,frame_a);
-        call(rdram,candidate::tooie_shadow_rectangle_args,frame_a,1,2,3,4);
-        call(rdram,candidate::tooie_shadow_mode_begin,gfx+0x500u);
-        bool stopped=false;
-        try{call(rdram,candidate::tooie_shadow_complete,gfx+0x510u);}catch(const stop::Required& s){stopped=s.site==3u;}
-        require(stopped&&word(rdram,p_fault)==1u&&word(rdram,p_mode)==1u,"an open mode push at A69DC stops before continuing");
+    {
+        uint8_t* rdram = fresh();
+        camera(rdram, 1);
+        route(rdram, 0);
+        begin(rdram, frame_a, 0);
+        end(rdram, frame_a);
+        call(rdram, candidate::tooie_shadow_rectangle_args, frame_a, 1, 2, 3, 4);
+        call(rdram, candidate::tooie_shadow_mode_begin, gfx + 0x500u);
+        bool stopped = false;
+        try {
+            call(rdram, candidate::tooie_shadow_complete, gfx + 0x510u);
+        } catch (const stop::Required& s) {
+            stopped = s.site == 3u;
+        }
+        require(stopped && word(rdram, p_fault) == 1u && word(rdram, p_mode) == 1u,
+                "an open mode push at A69DC stops before continuing");
         ++cases;
     }
 #endif
@@ -723,13 +1003,14 @@ unsigned compositor_cases(){
 // Menu bit40 projection (MENU_SOURCE_FINDING): DF944's direct DE498 at DEFB0 under the authenticated menu
 // scope (tooie_bk_menu_model_begin's state, poked) takes its model ID displaced into the menu projection
 // range with BK SimpleNormal (CAM_POLICY_WORLD), or SkipAll (CAM_POLICY_IGNORE) on the menu cut. An otherwise
-// unowned DF944 UI model (ui_scope.hpp, the same owner scope with a UI-domain ID) is projected the same way.
+// unowned DF944 UI model (patches/ui_model_patches.c, the current guest UI owner, through the same owner scope with a
+// UI-domain ID) is projected the same way.
 // Every other bit40 draw keeps the existing IGNORE (no saved WORLD camera here, so no palette admission).
-static_assert(tooie_menu::first_id==TOOIE_BK_MENU_ID_START && tooie_menu::end_id==TOOIE_BK_MENU_ID_END &&
-    tooie_menu::component_stride==TOOIE_BK_TRANSFORM_ID_COUNT && tooie_menu::components==2u,
-    "guest menu domain is menu_scope.hpp's model/sprite layout");
-static_assert(tooie_ui::first_id==TOOIE_BK_UI_ID_START && tooie_ui::end_id==TOOIE_BK_UI_ID_END &&
-    tooie_ui::stride==2u*TOOIE_BK_TRANSFORM_ID_COUNT,"guest UI domain is ui_scope.hpp's model components");
+static_assert(TOOIE_BK_MENU_ID_START==0x30000000u && TOOIE_BK_MENU_ID_END==0x30060000u &&
+    TOOIE_BK_TRANSFORM_ID_COUNT==256u,
+    "guest menu domain (bk_pipeline.h) is the projection cases' model/sprite block layout");
+static_assert(TOOIE_BK_UI_ID_START==0x30100000u && TOOIE_BK_UI_ID_END==0x30108000u &&
+    2u*TOOIE_BK_TRANSFORM_ID_COUNT==512u,"guest UI domain (bk_pipeline.h) is the projection cases' paired model components");
 unsigned menu_projection_cases(){
     unsigned cases=0;
     constexpr uint32_t f_owner_id=bk+offsetof(TooieBkState,owner)+offsetof(TooieBkOwner,id);
@@ -758,7 +1039,7 @@ unsigned menu_projection_cases(){
         put(rdram,f_kind,k.kind);put(rdram,f_owner_id,k.owner);put(rdram,f_id,k.current);
         put(rdram,f_skip,k.skip);put(rdram,f_depth,k.depth);put(rdram,f_roots,k.roots);
         put(rdram,slot_word,main_base+0x400u);
-        call(rdram,candidate::tooie_shadow_de498,buffers,slot_word,model);
+        call(rdram,candidate::TOOIE_MODEL_BIT40_PROJECTION,buffers,slot_word,model);
         group(rdram,main_base+0x400u,k.id,k.policy,k.why);
         require(word(rdram,slot_word)==main_base+0x410u&&!palette_calls,"one 16-byte group; the palette is never asked");
         ++cases;
@@ -782,7 +1063,7 @@ int main(){
 #endif
         require(scopes==16&&roots==3&&attachments==7&&compositor==expected_compositor&&menus==14u,"all BK shadow cases ran");
         std::cout<<"BK shadow actual helper fixture passed: scope_cases="<<scopes<<"; root_cases="<<roots<<"; attachment_root_cases="<<attachments
-            <<"; compositor_cases="<<compositor<<"; menu_projection_cases="<<menus<<"; frame_bound="<<TOOIE_BK_SHADOW_FIXTURE_FRAME_BYTES
+            <<"; compositor_cases="<<compositor<<"; menu_projection_cases="<<menus<<"; frame_bound="<<frame_bound
             <<"; DE448/DE498=NOT_RUN; light_allocator=NOT_RUN; RT64=NOT_RUN; runtime=NOT_RUN\n";
         return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

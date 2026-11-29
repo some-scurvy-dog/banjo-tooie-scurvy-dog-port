@@ -1,0 +1,10 @@
+--- a/ultramodern/src/events.cpp
++++ b/ultramodern/src/events.cpp
+@@ -553,6 +553,7 @@
+ }
+ 
+ extern "C" PTR(void) osViGetNextFramebuffer() {
++    std::lock_guard lock{ events_context.message_mutex };
+     return events_context.vi.get_next_state()->framebuffer;
+ }
+ 

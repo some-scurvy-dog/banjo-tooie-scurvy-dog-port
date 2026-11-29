@@ -1,7 +1,7 @@
 """Finite public frame-rate command object/state proof; no new runtime selection."""
-import hashlib
 from prepare_cpu625 import facts
 from elftools.elf.elffile import ELFFile
+import guest_build_inputs
 BODY='func_800E7EF4'
 CALLS=['func_80015184','func_800A9800'] # Requested-period getter, original completion.
 IMPORTS=set(CALLS)|{'D_8007BEDA','tooie_demo_timing_state'}
@@ -9,17 +9,15 @@ IMPORTS=set(CALLS)|{'D_8007BEDA','tooie_demo_timing_state'}
 LO16_OPCODES={'D_8007BEDA':33,'tooie_graphics_rate_tail':9,'tooie_demo_timing_state':35}
 
 def compile_owner(root,out,run,flags,win):
-    source=root/'tools/baseline/guest/camera-candidate/graphics_rate.c'
-    header=root/'tools/baseline/guest/camera-candidate/demo_timing.h'
-    obj=out/'graphics_rate.o'
-    # Source range1..60 dominates DIVU; suppress only this object's unsupported TEQ guard.
-    command=flags+['-mno-check-zero-division','-c',win(source),'-o',win(obj)]
-    run(command,'graphics-rate-compile.log')
+    # B2: guest_build_inputs owns this role's source, declared header, object, log and -mno-check-zero-division.
+    row=guest_build_inputs.camera_row(root,out,guest_build_inputs.GRAPHICS_RATE_ROLE,flags,win)
+    obj=row.object
+    command=list(row.argv)
+    (result,) = guest_build_inputs.produce_compiles(root, [row], run)
     record=facts(obj)
     assert record['definitions']==[BODY] and set(record['imports'])==IMPORTS
-    assert set(record['allocated_sections'])=={'.recomp_patch','.tooie_graphics_rate_state','.reginfo','.MIPS.abiflags'}
-    assert record['allocated_sections']['.tooie_graphics_rate_state']['type']=='SHT_PROGBITS'
-    assert bytes.fromhex(record['section_bytes']['.tooie_graphics_rate_state'])==bytes(48)
+    assert set(record['allocated_sections'])=={'.recomp_patch','.data','.reginfo','.MIPS.abiflags'}
+    assert record['allocated_sections']['.data']['type']=='SHT_PROGBITS'
     assert 0<record['frames'][BODY]<=64
     assert [x for x in record['relocations'] if x['section']=='.pdr']==[dict(section='.pdr',offset=0,kind=2,target=BODY)]
     assert all(x['section']=='.recomp_patch' and x['kind'] in (4,5,6) for x in record['relocations'] if x['section']!='.pdr')
@@ -62,20 +60,25 @@ def compile_owner(root,out,run,flags,win):
     record['external_calls']=calls;record['local_jumps']=local_jumps
     record['data_relocation_targets']=[list(x) for x in data_relocations]
     record['compile_argv']=[str(x) for x in command]
-    record['inputs']={str(path):hashlib.sha256(path.read_bytes()).hexdigest() for path in (source,header)}
+    record['inputs']=row.input_hashes()
+    record['compiled'] = result['compiled']
+    record['dependencies'] = [str(path) for path in result['dependencies']]
     return record
 
-def linked(elf,previous_end):
+def linked(elf):
     table=elf.get_section_by_name('.symtab');symbols={s.name:s for s in table.iter_symbols() if s.name}
-    state=elf.get_section_by_name('.tooie_graphics_rate_state')
-    assert state and state['sh_type']=='SHT_PROGBITS' and state.data()==bytes(48)
-    assert state['sh_addr']==(previous_end+7)&~7 and state['sh_addr']+48<=0x81000000
-    assert symbols['tooie_graphics_rate_tail']['st_value']==state['sh_addr'] and symbols['tooie_graphics_rate_tail']['st_size']==48
+    # A6-L1: the state is its symbol inside the shared .data output; never placed from a neighbour's end.
+    data=elf.get_section_by_name('.data');tail=symbols['tooie_graphics_rate_tail']
+    assert data and data['sh_type']=='SHT_PROGBITS' and tail['st_shndx']==elf.get_section_index('.data')
+    offset=tail['st_value']-data['sh_addr'];size=tail['st_size']
+    # Measured extent. The body writes the whole slot D_8007BEDA (0/1) of Gfx[2][3] before branching to it, so the object
+    # must cover both 24-byte slots; its initial bytes have no reader (selected_state_tail transports them with the image).
+    assert size>=2*24 and tail['st_value']%8==0 and 0<=offset and offset+size<=data['sh_size'] and tail['st_value']+size<=0x81000000
     assert symbols[BODY]['st_shndx']==elf.get_section_index('.recomp_patch') and symbols[BODY]['st_size']>0
-    # The link ignores unresolved symbols, so prove the demo divisor resolved to its 8-byte state.
+    # The link ignores unresolved symbols, so prove the demo divisor resolved to its state. The body loads only pending
+    # (+0, shared demo_timing.h declaration); the measured extent must cover that word, not equal a historical size.
     demo=elf.get_section_by_name('.tooie_demo_timing_state')
-    assert demo and demo['sh_size']==8 and 'tooie_demo_timing_state' in symbols
+    assert demo and demo['sh_size']>=4 and 'tooie_demo_timing_state' in symbols
     assert symbols['tooie_demo_timing_state']['st_shndx']==elf.get_section_index('.tooie_demo_timing_state')
     assert symbols['tooie_demo_timing_state']['st_value']==demo['sh_addr']
-    return dict(state=state['sh_addr'],state_bytes=48,image_end=state['sh_addr']+48,body=BODY,
-        demo_state=demo['sh_addr'])
+    return dict(state=tail['st_value'],state_bytes=size,body=BODY,demo_state=demo['sh_addr'])

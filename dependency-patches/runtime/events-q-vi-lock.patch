@@ -1,0 +1,27 @@
+--- a/ultramodern/src/events.cpp
++++ b/ultramodern/src/events.cpp
+@@ -213,6 +213,8 @@
+         }
+         total_vis = new_total_vis;
+ 
++        { // Q-VI-LOCK: shared seed/update ownership, released before delivery/callback.
++        std::lock_guard state_lock{ events_context.message_mutex };
+         // If the game hasn't started yet, set a dummy VI mode and origin.
+         if (!ultramodern::is_game_started()) {
+             static bool odd = false;
+@@ -228,6 +230,7 @@
+ 
+         // Update VI registers and swap VI modes.
+         events_context.vi.update_vi();
++        }
+ 
+         // If the game has started, handle sending VI and AI events.
+         if (ultramodern::is_game_started()) {
+@@ -554,6 +557,7 @@
+ }
+ 
+ extern "C" PTR(void) osViGetCurrentFramebuffer() {
++    std::lock_guard lock{ events_context.message_mutex };
+     return events_context.vi.get_cur_state()->framebuffer;
+ }
+ 

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Bootstrap pinned codegen dependencies and regenerate all local ROM-derived source.
 
---player prepares only the selected player's CPU prerequisites (prepare_codegen.py
---player-inputs) instead of the full CPU corpus; audio generation is unchanged.
+--player --stage inputs prepares the decompressed ROM, symbols and audio on Windows.
+It uses local original symbol references or a matching original ELF to create them.
+The optional --stage decomp and historical full generation use the legacy Linux tools.
 """
 
 from __future__ import annotations
@@ -15,13 +16,13 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 from typing import Sequence
 
 
 ROOT = Path(__file__).resolve().parents[1]
 ROM_SHA256 = "9ec37fba6890362eba86fb855697a9cff1519275531b172083a1a6a045483583"
 DECOMP_SHA256 = "8c9d316b2edca686ec8393ddf95d480a7dfd9879ef434dbcfc4ea3000f2ffe89"
-PLAYER_CPU_EVIDENCE = "codegen-player-inputs"
 
 
 def sha256(path: Path) -> str:
@@ -100,30 +101,59 @@ def materialize_codegen_tools(deps: Path, decomp: Path) -> None:
         raise RuntimeError(f"materialized codegen tools are incomplete: {missing}")
 
 
-def player_cpu_evidence(evidence: Path) -> Path:
-    """Return the --player CPU evidence directory, refusing one already in use.
-
-    prepare_codegen.py --player-inputs requires a fresh evidence directory; checking
-    here refuses a rerun before bootstrap, the decomp build or audio generation.
-    """
-    path = evidence / PLAYER_CPU_EVIDENCE
-    if path.is_symlink() or (path.exists() and (not path.is_dir() or any(path.iterdir()))):
-        raise RuntimeError(f"{path} is occupied; keep it and pass a new --evidence root "
-                           "(or move it aside) to prepare again")
-    return path
-
-
 def cpu_command(venv_python: Path, local_rom: Path, decomp: Path, n64recomp: Path,
-                cpu_evidence: Path, reference_generated: Path | None,
-                player: bool) -> list[object]:
+                cpu_evidence: Path, reference_generated: Path | None) -> list[object]:
     command: list[object] = [venv_python, ROOT / "tools/prepare_codegen.py",
         "--rom", local_rom, "--decomp-root", decomp, "--n64recomp", n64recomp,
         "--evidence", cpu_evidence]
-    if player:
-        command.append("--player-inputs")
     if reference_generated:
         command.extend(["--reference-generated", reference_generated.resolve()])
     return command
+
+
+def decomp_outputs(decomp: Path) -> tuple[Path, Path, Path]:
+    return (decomp / "decompressed.us.z64", decomp / "build/us/banjotooie_decompressed.z64",
+            decomp / "build/us/banjotooie_decompressed.elf")
+
+
+def verify_decomp_outputs(decomp: Path) -> None:
+    decompressed, rebuilt, elf = decomp_outputs(decomp)
+    require_hash(decompressed, DECOMP_SHA256, "canonical decompressed ROM")
+    require_hash(rebuilt, DECOMP_SHA256, "rebuilt decompressed ROM")
+    if decompressed.read_bytes() != rebuilt.read_bytes():
+        raise RuntimeError("decompressed.us.z64 and linked build ROM differ")
+    if not elf.is_file():
+        raise FileNotFoundError(elf)
+
+
+def prepare_player_rom(rom: Path, decomp: Path, deps: Path) -> Path:
+    output = decomp / "decompressed.us.z64"
+    if output.exists():
+        require_hash(output, DECOMP_SHA256, "decompressed ROM")
+        return output
+
+    build = ROOT / "build/native-rom"
+    compiler = deps / "LLVM-19.1.3-Windows-X64/bin/clang-cl.exe"
+    run(["cmake", "-S", ROOT / "tools/rom_decompressor", "-B", build, "-G", "Ninja",
+         "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_CXX_COMPILER={compiler}", "-DCMAKE_MT:STRING=mt.exe",
+         f"-DTOOIE_DEPS_ROOT={deps}"])
+    run(["cmake", "--build", build, "--target", "rom_decompressor"])
+    with tempfile.TemporaryDirectory(dir=decomp) as temporary:
+        product = Path(temporary) / output.name
+        # The pinned tool takes narrow argv. Relative ASCII names also work under Unicode Windows paths.
+        staged_rom = product.with_name("original.z64")
+        shutil.copyfile(rom, staged_rom)
+        run([build / "rom_decompressor.exe", staged_rom.name, product.name], cwd=product.parent)
+        require_hash(product, DECOMP_SHA256, "native decompressor result")
+        # Publish a verified complete file without clobbering a concurrent output.
+        try:
+            if os.name == "nt":
+                product.rename(output)  # Windows refuses to replace an existing file.
+            else:
+                os.link(product, output)
+        except FileExistsError:
+            require_hash(output, DECOMP_SHA256, "concurrent decompressed ROM")
+    return output
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -136,39 +166,90 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--reference-generated", type=Path,
                         help="optional retained generated/ tree for migration comparison")
     parser.add_argument("--player", action="store_true",
-                        help="prepare only the selected player's CPU inputs "
-                             "(prepare_codegen.py --player-inputs); audio is unchanged")
+                        help="prepare the player inputs or regenerate the original reference ELF (--stage)")
+    parser.add_argument("--stage", choices=("decomp", "inputs"),
+                        help="--player: 'inputs' prepares the player on Windows with local original references; "
+                             "'decomp' optionally rebuilds the original ELF on Linux/WSL")
+    parser.add_argument("--n64recomp", type=Path, default=ROOT / "build/native-codegen/N64Recomp.exe",
+                        help="--stage inputs: the corrected N64Recomp (tools/build_native_codegen.ps1)")
+    parser.add_argument("--rsp-recomp", type=Path, default=ROOT / "build/native-codegen/RSPRecomp.exe",
+                        help="--stage inputs: RSPRecomp from the same build")
+    parser.add_argument("--reference-dir", type=Path, help="local original symbol references "
+                        "(default inputs/us-references); created from the original ELF if absent")
+    parser.add_argument("--reference-elf", type=Path, help="matching original ELF for one-time reference creation")
     args = parser.parse_args(argv)
+    if (args.reference_dir or args.reference_elf) and args.stage != "inputs":
+        parser.error("--reference-dir and --reference-elf require --player --stage inputs")
     if args.player and args.reference_generated:
         parser.error("--player has no --reference-generated comparison")
-    evidence = args.evidence.expanduser().resolve()
-    # Refuse reused --player CPU evidence before any dependency, ROM or source side effect.
-    cpu_evidence = player_cpu_evidence(evidence) if args.player else evidence / "codegen"
-
-    validate_pinned_hashes()
-
-    if os.name == "nt":
-        raise RuntimeError("Run this pipeline inside Linux/WSL; pass the ROM through a mounted path")
+    if args.player != (args.stage is not None):
+        parser.error("--player needs --stage inputs (native) or optional decomp (Linux/WSL); --stage needs --player")
     if args.jobs < 1:
         parser.error("--jobs must be at least 1")
-
+    evidence = args.evidence.expanduser().resolve()
+    validate_pinned_hashes()
     rom = args.rom.expanduser().resolve()
     deps = args.deps_dir.expanduser().resolve()
     # Validate the user's source before creating or replacing any local ROM input.
     original_sha = require_hash(rom, ROM_SHA256, "NTSC-U ROM")
+    decomp = deps / "banjo-tooie"
+    n64recomp_source = deps / "N64Recomp-codegen"
+    local_rom = decomp / "baserom.us.z64"
 
-    dependency_keys = ["banjo_tooie_decomp", "n64recomp_codegen", "ido_53_linux",
-                       "mips_binutils_26_linux", "mips_gcc_272_linux",
-                       "mips_binutils_27_linux"]
+    if args.stage == "inputs":
+        # The original ELF is used only to create a missing reference directory.
+        references = (args.reference_dir or ROOT / "inputs/us-references").expanduser().resolve()
+        elf = (args.reference_elf or decomp_outputs(decomp)[2]).expanduser().resolve()
+        supplied = references.is_dir()
+        if not supplied and not elf.is_file():
+            raise FileNotFoundError(f"Supply the original symbol references in {references} or a matching "
+                                    "--reference-elf. The optional --stage decomp can build that ELF.")
+        evidence.mkdir(parents=True, exist_ok=True)
+        run_dir = Path(tempfile.mkdtemp(prefix="player-", dir=evidence))
+        print(f"Player input run: {run_dir}", flush=True)
+        run([sys.executable, ROOT / "tools/bootstrap_dependencies.py", "--deps-dir", deps,
+             "--only", "banjo_tooie_decomp", "--only", "n64recomp_codegen", "--only", "banjo_tooie_patch_headers"])
+        n64recomp, rsp_recomp = args.n64recomp.resolve(), args.rsp_recomp.resolve()
+        required_tools = (rsp_recomp,) if supplied else (n64recomp, rsp_recomp)
+        for tool in required_tools:
+            if not tool.is_file():
+                raise FileNotFoundError(f"{tool}; build it with tools/build_native_codegen.ps1")
+        decompressed = prepare_player_rom(rom, decomp, deps)
+        run([sys.executable, ROOT / "tools/select_player_symbols.py",
+             "--overlays", decomp / "overlays.us.toml", "--reference-dir", references,
+             "--reference-elf", elf, "--n64recomp", n64recomp, "--evidence", run_dir])
+        run([sys.executable, ROOT / "tools/prepare_audio_rsp.py",
+             "--rom", rom, "--decompressed-rom", decompressed,
+             "--rsp-recomp", rsp_recomp, "--n64recomp-source", n64recomp_source,
+             "--evidence", run_dir / "audio"])
+        receipt = {
+            "source_rom": str(rom),
+            "source_rom_sha256": original_sha,
+            "decompressed_rom_sha256": sha256(decompressed),
+            "decomp_root": str(decomp),
+            "n64recomp_root": str(n64recomp_source),
+            "n64recomp_sha256": None if supplied else sha256(n64recomp),
+            "rsp_recomp_sha256": sha256(rsp_recomp),
+            "cpu_mode": "player-inputs",
+            "original_symbol_references": str(references),
+        }
+        with (run_dir / "generate-local.json").open("x") as output:
+            output.write(json.dumps(receipt, indent=2) + "\n")
+        print(f"prepared selected player inputs and audio source; receipts under {run_dir}", flush=True)
+        return 0
+
+    if os.name == "nt":
+        raise RuntimeError("The decomp build runs inside Linux/WSL; pass the ROM through a mounted path")
+    dependency_keys = ["banjo_tooie_decomp", "n64recomp_codegen", "ido_53_linux", "mips_binutils_26_linux",
+                       "mips_gcc_272_linux", "mips_binutils_27_linux"]
+    if args.player:
+        dependency_keys.remove("n64recomp_codegen")   # the decomp stage needs no generator
     bootstrap_command: list[object] = [sys.executable, ROOT / "tools/bootstrap_dependencies.py",
                                        "--deps-dir", deps]
     for key in dependency_keys:
         bootstrap_command.extend(["--only", key])
     run(bootstrap_command)
-    decomp = deps / "banjo-tooie"
-    n64recomp_source = deps / "N64Recomp-codegen"
     materialize_codegen_tools(deps, decomp)
-    local_rom = decomp / "baserom.us.z64"
     if local_rom.exists():
         require_hash(local_rom, ROM_SHA256, "existing decomp ROM")
     else:
@@ -193,9 +274,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         pip_command.extend(["-r", requirement])
     run(pip_command)
 
-    decompressed = decomp / "decompressed.us.z64"
-    rebuilt = decomp / "build/us/banjotooie_decompressed.z64"
-    elf = decomp / "build/us/banjotooie_decompressed.elf"
+    decompressed, rebuilt, elf = decomp_outputs(decomp)
     decomp_complete = all(path.is_file() for path in (decompressed, rebuilt, elf))
     if decomp_complete:
         decomp_complete = (sha256(decompressed) == DECOMP_SHA256 and
@@ -207,13 +286,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         make_var = f"PYTHON3_BIN={venv_python}"
         run(["make", "setup", make_var], cwd=decomp)
         run(["make", f"-j{args.jobs}", make_var], cwd=decomp)
-    require_hash(decompressed, DECOMP_SHA256, "canonical decompressed ROM")
-    require_hash(rebuilt, DECOMP_SHA256, "rebuilt decompressed ROM")
-    if decompressed.read_bytes() != rebuilt.read_bytes():
-        raise RuntimeError("decompressed.us.z64 and linked build ROM differ")
-    if not elf.is_file():
-        raise FileNotFoundError(elf)
+    verify_decomp_outputs(decomp)
+    if args.stage == "decomp":
+        print("decomp inputs ready; run `python tools/generate_local.py --player --stage inputs --rom <ROM>` natively",
+              flush=True)
+        return 0
 
+    # Full historical corpus generation (not the player route): Linux tools throughout.
     codegen_build = n64recomp_source / "build"
     # CMake's incremental configure/build safely verifies or refreshes this stage.
     run(["cmake", "-S", n64recomp_source, "-B", codegen_build,
@@ -223,8 +302,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     rsp_recomp = executable(codegen_build, "RSPRecomp")
 
     evidence.mkdir(parents=True, exist_ok=True)
-    run(cpu_command(venv_python, local_rom, decomp, n64recomp, cpu_evidence,
-                    args.reference_generated, args.player))
+    run(cpu_command(venv_python, local_rom, decomp, n64recomp, evidence / "codegen",
+                    args.reference_generated))
     audio_command: list[object] = [venv_python, ROOT / "tools/prepare_audio_rsp.py",
         "--rom", local_rom, "--decompressed-rom", decompressed,
         "--rsp-recomp", rsp_recomp, "--n64recomp-source", n64recomp_source,
@@ -245,14 +324,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         "n64recomp_sha256": sha256(n64recomp),
         "rsp_recomp_sha256": sha256(rsp_recomp),
     }
-    if args.player:
-        receipt["cpu_mode"] = "player-inputs"
-        # The CPU evidence directory was fresh; the legacy receipt is left untouched.
-        with (cpu_evidence / "generate-local.json").open("x") as output:
-            output.write(json.dumps(receipt, indent=2) + "\n")
-        print(f"prepared selected player inputs and audio source; receipts under {cpu_evidence}",
-              flush=True)
-        return 0
     (evidence / "generate-local.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(f"generated local source under {ROOT / 'generated'}", flush=True)
     return 0

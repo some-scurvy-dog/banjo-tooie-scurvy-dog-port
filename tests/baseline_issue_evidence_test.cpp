@@ -1,6 +1,6 @@
 // Include the implementation for deterministic, private ring and writer tests.
 // This target must not separately compile issue_evidence.cpp.
-#include "../tools/baseline/issue_evidence.cpp"
+#include "../src/main/issue_evidence.cpp"
 #include <algorithm>
 #include <atomic>
 #include <fstream>
@@ -68,38 +68,76 @@ int main(int argc, char** argv) {
         require(safe_version("test-1.2.3+4")=="test-1.2.3+4","build version retained");
         require(safe_version("C:\\private\\profile")=="unavailable" &&
             safe_version("/private/profile")=="unavailable","paths cannot enter version metadata");
-        FrameRecord menu_frame{};menu_frame.menu.counts[tooie_menu_witness::TokenAccepted]=3;
-        menu_frame.menu.root_delta=1;menu_frame.menu.graph_group_delta=4;
+        namespace mw=tooie_menu_witness;
+        const char* const version1_menu_fields[]={"counts","bk_frame","owner","gfx","box","slot","role","id",
+            "resource","token","live_slots","active_valid","gate","model_box","model_gfx","dialog_gfx",
+            "group_delta","root_delta","graph_group_delta","init_owner","free_owner","registered"};
+        const auto retired_menu=[&](const Json& menu) {
+            if (menu.size()!=std::size(version1_menu_fields)+2u) return false;
+            if (menu.at("version")!=2 || menu.at("reason")!="native_hook_observer_retired") return false;
+            for (const char* name:version1_menu_fields) {
+                if (!menu.contains(name) || !menu.at(name).is_null()) return false;
+            }
+            return true;
+        };
+        FrameRecord menu_frame{};
+        menu_frame.menu.availability=mw::Observed;
+        menu_frame.menu.selected=1;
+        menu_frame.menu.layout_version=1;
+        menu_frame.menu.state_address=0x80810000u;
+        menu_frame.menu.state_bytes=96;
+        menu_frame.menu.sample_phase=2;
+        menu_frame.menu.raw_frame=41;
+        menu_frame.menu.slots[1]={0x80700000u,42,2,1,1};
+        menu_frame.menu.active={1,1,0x80700000u,0x80127658u,1,3,2,1};
         menu_frame.shadow_branch_valid=1;menu_frame.shadow_branch_frame=42;
         menu_frame.shadow_cuts=7;menu_frame.shadow_declined=3;
         const auto menu_json=row(menu_frame);
-        require(menu_json["menu_admission"]["counts"][tooie_menu_witness::TokenAccepted]==3 &&
-            menu_json["menu_admission"]["graph_group_delta"]==4,"menu admission counters serialize");
+        require(retired_menu(menu_json.at("menu_admission")),"every version-1 menu field is null with version and reason");
+        const auto& observed_menu=menu_json.at("menu_guest_state");
+        require(observed_menu.at("availability")=="observed" && observed_menu.at("source")=="guest_tooie_menu_state" &&
+            observed_menu.at("layout_version")==1 && observed_menu.at("state_address")==0x80810000u &&
+            observed_menu.at("state_bytes")==96 && observed_menu.at("sample_phase")=="end" &&
+            observed_menu.at("raw_frame")==41,"observed menu identity, phase and raw frame serialize");
+        const auto& observed_slots=observed_menu.at("slots");
+        require(observed_slots.size()==3 && observed_slots[1]==Json{{"owner",0x80700000u},{"frame",42},{"draws",2},
+            {"fresh",1},{"emitted",1}} && observed_slots[0].at("owner")==0,"actual menu slots serialize in order");
+        require(observed_menu.at("active_context")==Json{{"valid",1},{"slot",1},{"owner",0x80700000u},
+            {"gfx",0x80127658u},{"invocation",1},{"box",3},{"role",2},{"cut",1}},"active context serializes as sampled");
+        FrameRecord zero_frame{};
+        zero_frame.menu.availability=mw::Observed;
+        zero_frame.menu.selected=1;
+        zero_frame.menu.layout_version=1;
+        zero_frame.menu.state_address=0x80810000u;
+        zero_frame.menu.state_bytes=96;
+        zero_frame.menu.sample_phase=1;
+        const auto zero_menu=row(zero_frame).at("menu_guest_state");
+        require(zero_menu.at("availability")=="observed" && zero_menu.at("sample_phase")=="begin" &&
+            zero_menu.at("raw_frame")==0 && zero_menu.at("slots")[2].at("emitted")==0 &&
+            zero_menu.at("active_context").at("valid")==0,"observed zero stays zero, never null");
+        FrameRecord unavailable_frame=zero_frame;
+        unavailable_frame.menu.availability=mw::Unavailable;
+        unavailable_frame.menu.raw_frame=9;
+        unavailable_frame.menu.slots[0].owner=9;
+        const auto unavailable_menu=row(unavailable_frame).at("menu_guest_state");
+        require(unavailable_menu.at("availability")=="unavailable" && unavailable_menu.at("layout_version")==1 &&
+            unavailable_menu.at("raw_frame").is_null() && unavailable_menu.at("slots").is_null() &&
+            unavailable_menu.at("active_context").is_null(),"unauthenticated menu words serialize null, never as state");
+        FrameRecord unselected_frame{};
+        unselected_frame.menu.availability=mw::NotSelected;
+        const auto unselected_json=row(unselected_frame);
+        const auto& unselected_menu=unselected_json.at("menu_guest_state");
+        require(unselected_menu.at("availability")=="not_selected" && unselected_menu.at("source").is_null() &&
+            unselected_menu.at("layout_version").is_null() && unselected_menu.at("state_address").is_null() &&
+            unselected_menu.at("raw_frame").is_null(),"an unselected route claims no compiled menu state");
+        require(retired_menu(unselected_json.at("menu_admission")),"menu observer retirement is route independent");
         require(menu_json["shadow_branch"]["cuts"]==7 && menu_json["shadow_branch"]["declined"]==3,
             "existing shadow branch counters serialize independently");
-        BkDrawRecord producer_record{};
-        require(row(producer_record)["producer"].is_null(),"unobserved producer is absent");
-        producer_record.producer_site=0x800BE90Cu;producer_record.producer_model=0x80600000u;
-        require(row(producer_record)["producer"]["site"]==0x800BE90Cu &&
-            row(producer_record)["producer"]["model"]==0x80600000u,"exact producer witness serializes");
-        BkDrawRecord caller_record{};
-        require(row(caller_record)["caller"].is_null(),"unjoined caller is absent");
-        caller_record.valid=BkDrawRecord::Caller;caller_record.caller_position=0x807FD200u;
-        require(row(caller_record)["caller"]["position"]==0x807FD200u && row(caller_record)["caller"]["actor"].is_null() &&
-            row(caller_record)["caller"]["pair"].is_null(),"a position without a live actor names no owner");
-        caller_record.caller_actor=0x80200000u;caller_record.caller_pair=0x06651234u;
-        require(row(caller_record)["caller"]["actor"]==0x80200000u && row(caller_record)["caller"]["pair"]==0x06651234u,
-            "a validated actor and its resource pair serialize");
-        FrameRecord fade_frame{};
-        require(!row(fade_frame).contains("transition_fade"),"no transition attempt serializes absent");
-        fade_frame.transition_fade.attempts=1;fade_frame.transition_fade.valid=1;
-        fade_frame.transition_fade.commands[4]=0xE44C0390u;
-        require(row(fade_frame)["transition_fade"]["commands"][4]==0xE44C0390u,"transition emitted words serialize");
         Ring<FrameRecord,4> ring;
         for (unsigned i=0; i<7; ++i) {
             FrameRecord frame{};
             frame.epoch=100+i;
-            frame.valid=(i==4) ? DrawRecord::Layout : DrawRecord::Layout|DrawRecord::Frame;
+            frame.valid=(i==4) ? FrameRecord::Layout : FrameRecord::Layout|FrameRecord::Frame;
             frame.sequence=999; frame.time_us=999; // Producer cannot forge header.
             ring.record(frame,100+i);
         }
@@ -142,70 +180,24 @@ int main(int argc, char** argv) {
         require(!capture(1), "capture requires start");
         require(completion().error=="not_started", "missing start explicit");
         const auto temp=std::filesystem::temp_directory_path()/
-            ("baseline-issue-evidence-test-"+std::to_string(baseline::sound_trace::now_us()));
+            ("baseline-issue-evidence-test-"+std::to_string(baseline::issue_evidence::detail::steady_us()));
         std::filesystem::create_directory(temp);
         // No application profile is used. A sentinel is evidence that unrelated bytes survive.
         { std::ofstream file(temp/"profile-sentinel"); file<<"unchanged"; }
         start(temp,"test-1.2.3");
         FrameRecord f{}; f.epoch=123456; f.map=42;
-        f.valid=3|FrameRecord::Cpu625|FrameRecord::LegacyPlayer|FrameRecord::SecondaryRoute;
-        f.player_last_reason=4u|(64u<<8); f.bridge_next_block=29; f.cpu625_next_block=2047;
-        f.player_view=2; f.player_primary_bytes=7584; f.player_primary_highwater=11376;
-        f.secondary_opens=3; f.secondary_faults=1; f.secondary_seen_main=2; f.secondary_seen_late=1;
-        f.secondary_unauthenticated=4; f.secondary_admissions=2; f.secondary_ledger_bytes=5648;
+        f.valid=3;
+        f.bridge_next_block=29;
         f.shadow_valid=1; f.shadow_source_pc=0x800A6CF0u; f.shadow_seen_epoch=0xFFFFFFFFu;
         f.shadow_args={1,2,3,4}; record(f);
         // Unauthenticated sources serialize as null even if a producer left words behind.
-        FrameRecord no_layout{}; no_layout.epoch=654321; no_layout.valid=DrawRecord::Frame;
-        no_layout.player_last_reason=no_layout.bridge_next_block=no_layout.cpu625_next_block=5; record(no_layout);
-        FrameRecord no_cpu{}; no_cpu.epoch=654322; no_cpu.valid=3|FrameRecord::LegacyPlayer; no_cpu.cpu625_next_block=6;
-        no_cpu.shadow_source_pc=0x800A6D60u; no_cpu.secondary_opens=8; record(no_cpu); // Words without their bits stay absent.
-        // Schema 3: a disabled legacy owner's leftover words never serialize as observations.
-        FrameRecord no_player{}; no_player.epoch=654323; no_player.valid=3|FrameRecord::Cpu625|FrameRecord::SecondaryRoute;
-        no_player.player_owner=no_player.player_model=no_player.player_asset=no_player.player_admissions=
-            no_player.player_refusals=no_player.player_last_reason=no_player.player_primary_bytes=no_player.secondary_opens=7;
-        no_player.bridge_next_block=30; no_player.cpu625_next_block=31; record(no_player);
-        DrawRecord d{}; d.model=765432; d.valid=31;
-        for (unsigned i=0; i<16; ++i) { d.root[i]=1000+i; d.projection[i]=2000+i; }
-        d.player_owner=d.skeletal_calls=9; // No join bit: words left behind must not serialize.
-        record(d);
-        DrawRecord admitted=d; admitted.model=765433;
-        admitted.valid=31|DrawRecord::PlayerJoin|DrawRecord::PlayerSlot;
-        admitted.player_owner=0x80200000u; admitted.player_owner_slot=2; admitted.player_table_match=1;
-        admitted.player_control_slot=0; admitted.player_outcome=0xFFFFFFFFu; record(admitted);
-        DrawRecord unbound=d; unbound.model=765434; unbound.valid=31|DrawRecord::PlayerJoin;
-        unbound.player_owner=0x1234u; unbound.player_owner_slot=5; unbound.player_outcome=7; record(unbound);
-        DrawRecord refused=d; refused.model=765435; refused.valid=31|DrawRecord::SkeletalJoin;
-        refused.skeletal_calls=1; refused.skeletal_refusals=1; refused.skeletal_reason=12; record(refused);
-        DrawRecord skeletal=d; skeletal.model=765436; skeletal.valid=31|DrawRecord::SkeletalJoin;
-        skeletal.skeletal_calls=1; skeletal.skeletal_admissions=1; skeletal.skeletal_reason=99; record(skeletal);
+        FrameRecord no_layout{}; no_layout.epoch=654321; no_layout.valid=FrameRecord::Frame;
+        no_layout.bridge_next_block=5; record(no_layout);
+        FrameRecord no_shadow{}; no_shadow.epoch=654322; no_shadow.valid=3;
+        no_shadow.shadow_source_pc=0x800A6D60u; record(no_shadow); // Words without their bits stay absent.
         HostRecord h{}; h.width=1921; h.height=1081; h.stick_x=-17; h.flags=9; record(h);
         GraphicsRecord g{}; g.kind=GraphicsRecord::ParseBegin; g.task_sequence=77; record(g);
         PublicationRecord p{}; p.generation=99; p.flags=7; record(p);
-        // BK root occurrences: each group serializes only with its bit; provenance is explicit.
-        BkDrawRecord bk_bound{}; bk_bound.source=BkDrawRecord::Root; bk_bound.root_serial=11; bk_bound.epoch=0x789;
-        bk_bound.valid=BkDrawRecord::Layout|BkDrawRecord::Frame|BkDrawRecord::Owner|BkDrawRecord::Staged|
-            BkDrawRecord::Route|BkDrawRecord::Roster|BkDrawRecord::Control|BkDrawRecord::ControlOwner|BkDrawRecord::End;
-        bk_bound.owner_kind=2; bk_bound.current_id=bk_bound.emitted_id=0x20001400u; bk_bound.push=1;
-        bk_bound.id_domain=BkDrawRecord::PlayerId; bk_bound.id_sample=20;
-        bk_bound.staged_callback=0x80092234u; bk_bound.staged_owner=bk_bound.drawn_owner=0x80600100u;
-        bk_bound.drawn_slot=0; bk_bound.drawn_table_match=1; bk_bound.control_slot=1; bk_bound.control_owner=0x80600400u;
-        bk_bound.end_offset=5; bk_bound.end_uses_bones=1; bk_bound.groups=5;
-        bk_bound.valid|=BkDrawRecord::RootWitness;
-        for(uint32_t i=0;i<bk_bound.root_witness.size();++i) bk_bound.root_witness[i]=100u+i;
-        bk_bound.root_witness[17]=0u; // Observed disabled segment, distinct from unavailable witness.
-        record(bk_bound);
-        BkDrawRecord bk_staged=bk_bound; bk_staged.root_serial=12; bk_staged.drawn_owner=0x1234u;
-        bk_staged.valid&=~uint32_t(BkDrawRecord::Roster|BkDrawRecord::RootWitness); record(bk_staged);
-        // Words left behind without their bits must not serialize as evidence.
-        BkDrawRecord bk_unproven{}; bk_unproven.source=BkDrawRecord::Root; bk_unproven.root_serial=13; bk_unproven.owner_kind=3;
-        bk_unproven.valid=BkDrawRecord::Layout|BkDrawRecord::Owner|BkDrawRecord::Unclosed;
-        bk_unproven.epoch=bk_unproven.drawn_owner=bk_unproven.drawn_slot=bk_unproven.staged_owner=
-            bk_unproven.control_slot=bk_unproven.control_owner=bk_unproven.end_offset=9; record(bk_unproven);
-        BkDrawRecord bk_actor{}; bk_actor.source=BkDrawRecord::Root; bk_actor.root_serial=14; bk_actor.owner_kind=1;
-        bk_actor.owner_birth=0x246; bk_actor.valid=BkDrawRecord::Layout|BkDrawRecord::Owner; record(bk_actor);
-        BkDrawRecord bk_incomplete{}; bk_incomplete.root_serial=15; bk_incomplete.valid=BkDrawRecord::Layout; record(bk_incomplete);
-        baseline::sound_trace::ring.record(baseline::sound_trace::Kind::SoundId,44,55,66);
         // Player rows: absent fields serialize as null; NaN words survive as hex.
         {
             using PlayerRow=RT64::TooiePlayerTransform;
@@ -241,98 +233,44 @@ int main(int argc, char** argv) {
         require(result.bytes==std::filesystem::file_size(temp/result.filename) && result.bytes<=report_max_bytes,
             "size is actual report bytes");
         auto rows=read_report(temp/result.filename);
-        require(rows.front().at("schema")==3 && rows.front().at("marker")==17, "versioned marker header");
+        require(rows.front().at("schema")==6 && rows.front().at("marker")==17, "versioned marker header");
         require(rows.back().at("type")=="completion" && rows.back().at("complete")==true, "last completion footer");
-        require(rows.front().at("record_bytes").at("bk_draw")==sizeof(BkDrawRecord),"BK record size declared");
+        require(!rows.front().at("record_bytes").contains("draw") && !rows.front().at("record_bytes").contains("bk_draw"),
+            "retired record sizes are not declared");
         require(rows.front().at("record_bytes").at("player_transform")==sizeof(PlayerTransformRecord) &&
             rows.front().at("player_ring_bytes")==player_ring_bytes,"player record and ring sizes declared");
-        bool frame=false,draw=false,host=false,graphics=false,publication=false,audio=false,missing=false;
-        bool frame_no_layout=false,frame_no_cpu=false,frame_no_player=false;
-        unsigned joins=0;
-        unsigned bk_rows=0;
-        bool bk_domain=false,bk_coverage=false;
+        bool frame=false,host=false,graphics=false,publication=false,missing=false;
+        bool frame_no_layout=false,frame_no_shadow=false;
+        bool bk_coverage=false,menu_coverage=false;
         unsigned player_rows=0; bool player_domain=false,player_coverage=false;
         for (const auto& row:rows) {
             const auto text=row.dump();
             require(text.find(temp.string())==std::string::npos, "no root path in report");
             require(!row.contains("executable_path"), "no executable path");
             if (row.at("type")=="frame" && row.at("epoch")==123456)
-                frame=row.at("player_last_reason")==(4u|(64u<<8)) && row.at("bridge_next_block")==29 &&
-                    row.at("cpu625_next_block")==2047 && row.at("shadow").at("source_pc")==0x800A6CF0u &&
+                frame=row.at("bridge_next_block")==29 && !row.contains("player_last_reason") && !row.contains("player_owner") &&
+                    !row.contains("cpu625_next_block") && row.at("shadow").at("source_pc")==0x800A6CF0u &&
                     row.at("shadow").at("seen_epoch")==0xFFFFFFFFu && row.at("shadow").at("id")==0 &&
                     row.at("shadow").at("args")==Json{1,2,3,4} && row.at("shadow").size()==8 &&
-                    row.at("player_primary").at("view")==2 && row.at("player_primary").at("ledger_bytes")==7584 &&
-                    row.at("player_primary").at("ledger_highwater")==11376 && row.at("player_primary").size()==3 &&
-                    row.at("secondary_route").at("opens")==3 && row.at("secondary_route").at("faults")==1 &&
-                    row.at("secondary_route").at("seen_main")==2 && row.at("secondary_route").at("seen_late")==1 &&
-                    row.at("secondary_route").at("unauthenticated")==4 && row.at("secondary_route").at("admissions")==2 &&
-                    row.at("secondary_route").at("ledger_bytes")==5648 && row.at("secondary_route").size()==7;
+                    !row.contains("player_primary") &&
+                    !row.contains("secondary_route") &&
+                    retired_menu(row.at("menu_admission")) && row.at("menu_guest_state").at("availability")=="unavailable" &&
+                    row.at("menu_guest_state").at("raw_frame").is_null();
             if (row.at("type")=="frame" && row.at("epoch")==654321)
-                frame_no_layout=row.at("player_last_reason").is_null() && row.at("bridge_next_block").is_null() &&
-                    row.at("cpu625_next_block").is_null() && !row.contains("player_primary") &&
-                    !row.contains("secondary_route") && row.at("player_owner").is_null();
+                frame_no_layout=row.at("bridge_next_block").is_null() && !row.contains("player_primary") &&
+                    !row.contains("player_last_reason") && !row.contains("player_owner");
             if (row.at("type")=="frame" && row.at("epoch")==654322)
-                frame_no_cpu=row.at("player_last_reason")==0 && row.at("bridge_next_block")==0 &&
-                    row.at("cpu625_next_block").is_null() && !row.contains("shadow") &&
-                    row.at("player_owner")==0 && row.at("player_primary").size()==3 && !row.contains("secondary_route");
-            if (row.at("type")=="frame" && row.at("epoch")==654323) {
-                frame_no_player=row.at("bridge_next_block")==30 && row.at("cpu625_next_block")==31 &&
-                    !row.contains("player_primary") && !row.contains("secondary_route") && row.at("valid")==(3u|4u|16u);
+                frame_no_shadow=row.at("bridge_next_block")==0 && !row.contains("shadow") && row.at("valid")==3u;
+            // No frame row serializes a retired player-boundary word, null or otherwise.
+            if (row.at("type")=="frame")
                 for (const char* name:{"player_owner","player_model","player_asset","player_admissions",
-                        "player_refusals","player_last_reason"})
-                    frame_no_player=frame_no_player && row.at(name).is_null();
-            }
-            if (row.at("type")=="draw" && row.at("model")==765432)
-                draw=row.at("root")[15]==1015 && row.at("projection")[0]==2000 &&
-                    !row.contains("player_owner") && !row.contains("skeletal_calls");
-            if (row.at("type")=="draw" && row.at("model")==765433)
-                joins+=row.at("player_owner")==0x80200000u && row.at("player_owner_slot")==2 &&
-                    row.at("player_table_match")==1 && row.at("player_control_slot")==0 &&
-                    row.at("player_outcome")==0xFFFFFFFFu && !row.contains("skeletal_calls");
-            if (row.at("type")=="draw" && row.at("model")==765434)
-                joins+=row.at("player_owner")==0x1234u && row.at("player_owner_slot").is_null() &&
-                    row.at("player_table_match").is_null() && row.at("player_outcome")==7;
-            if (row.at("type")=="draw" && row.at("model")==765435)
-                joins+=row.at("skeletal_calls")==1 && row.at("skeletal_admissions")==0 &&
-                    row.at("skeletal_refusals")==1 && row.at("skeletal_reason")==12 && !row.contains("player_owner");
-            if (row.at("type")=="draw" && row.at("model")==765436)
-                joins+=row.at("skeletal_admissions")==1 && row.at("skeletal_refusals")==0 &&
-                    row.at("skeletal_reason").is_null();
-            if (row.at("type")=="domain" && row.at("domain")=="bk_draw")
-                bk_domain=row.at("capacity")==bk_draw_capacity && row.at("invalid_total")==1 &&
-                    row.at("validity")=="missing_layout_or_owner_is_incomplete";
-            if (row.at("type")=="bk_draw" && row.at("root_serial")==11)
-                bk_rows+=row.at("source")=="bk_root" && row.at("provenance")=="callback_staged_roster_bound" &&
-                    row.at("drawn_owner")==0x80600100u && row.at("drawn_slot")==0 && row.at("drawn_table_match")==1 &&
-                    row.at("control_slot")==1 && row.at("control_owner")==0x80600400u && row.at("epoch")==0x789 &&
-                    row.at("staged_raw").at("owner")==0x80600100u && row.at("ids").at("emitted")==0x20001400u &&
-                    row.at("ids").at("sample")==20 && row.at("end").at("offset")==5 && row.at("end").at("groups")==5 &&
-                    row.at("unclosed")==false && !row.contains("player_owner") && !row.contains("root") &&
-                    row.at("root_witness")==Json{
-                        {"capture",{{"key",100},{"command",101},{"deform",102},{"header",103},
-                            {"pose",104},{"entry",105},{"valid",106},{"model",107}}},
-                        {"history_before",{{"id",108},{"frame",109},{"model",110},{"start",111}}},
-                        {"float_frame",112},{"draw_id_before",113},
-                        {"segment_after",{{"position",114},{"velocity",115},{"base",116},{"enabled",0}}},
-                        {"selector_reserved",118},{"selector_declined_delta",119}};
-            if (row.at("type")=="bk_draw" && row.at("root_serial")==12)
-                bk_rows+=row.at("provenance")=="callback_staged_unbound" && row.at("drawn_owner")==0x1234u &&
-                    row.at("drawn_slot").is_null() && row.at("drawn_table_match").is_null() &&
-                    row.at("root_witness").is_null();
-            if (row.at("type")=="bk_draw" && row.at("root_serial")==13)
-                bk_rows+=row.at("provenance")=="unproven" && row.at("drawn_owner").is_null() &&
-                    row.at("drawn_slot").is_null() && row.at("staged_raw").is_null() && row.at("control_slot").is_null() &&
-                    row.at("control_owner").is_null() && row.at("end").is_null() && row.at("epoch").is_null() &&
-                    row.at("unclosed")==true;
-            if (row.at("type")=="bk_draw" && row.at("root_serial")==14)
-                bk_rows+=row.at("provenance")=="actor_birth" && row.at("owner").at("birth")==0x246 &&
-                    row.at("drawn_owner").is_null();
-            if (row.at("type")=="bk_draw" && row.at("root_serial")==15)
-                bk_rows+=row.at("provenance")=="unproven" && row.at("valid")==1;
+                        "player_refusals","player_last_reason","player_primary"})
+                    require(!row.contains(name),"retired player-boundary words are never serialized");
             if (row.at("type")=="host") host|=row.at("width")==1921 && row.at("stick_x")==-17;
             if (row.at("type")=="graphics") graphics|=row.at("task_sequence")==77;
             if (row.at("type")=="publication") publication|=row.at("generation")==99;
-            if (row.at("type")=="audio") audio|=row.at("a")==44 && row.at("b")==55 && row.at("aux")==66;
+            require(row.at("type")!="audio" && (row.at("type")!="domain" || row.at("domain")!="audio"),
+                "the retired audio domain is never written");
             if (row.at("type")=="player_transform" && row.at("presentation")==41 && row.at("index")==5)
                 player_rows+=row.at("representative")==true && row.at("group_matrix_count")==7 &&
                     row.at("previous_index")==7 && row.at("prior_index_valid")==true &&
@@ -362,43 +300,43 @@ int main(int argc, char** argv) {
                 require(row.at("projection_semantics")=="last_saved_world_production" &&
                     row.at("host_stick_units")=="Q15" && row.at("graphics_enum_domain")=="actual_rt64",
                     "projection and input/settings domain semantics are explicit");
-                require(row.at("frame_valid_bits")==Json{{"layout",1},{"frame",2},{"cpu625",4},{"legacy_player",8},
-                    {"secondary_route",16}},"schema-3 frame validity bits declared");
-                require(row.at("draw_valid_bits")==Json{{"layout",1},{"frame",2},{"root",4},{"projection",8},
-                    {"context",16},{"player_join",32},{"player_slot",64},{"skeletal_join",128}},
-                    "schema-2 draw join bits declared");
+                require(row.at("frame_valid_bits")==Json{{"layout",1},{"frame",2}},
+                    "frame validity bits declared (layout and frame only)");
+                require(!row.contains("draw_valid_bits"),"retired draw validity bits are not declared");
                 require(row.at("shadow_semantics").at("source_fallback")==0x800A6D60u &&
                     row.at("shadow_semantics").at("fullframe_composite_args")==Json{0,0,304,228},
                     "optional shadow words declare their frame-end semantics");
                 const auto& limits=row.at("limits");
                 const auto limited=[&](const char* name) { return std::find(limits.begin(),limits.end(),name)!=limits.end(); };
-                bk_coverage=row.at("bk_draw_valid_bits")==Json{{"layout",1},{"frame",2},{"owner",4},{"staged",8},
-                    {"route",16},{"roster",32},{"control",64},{"control_owner",128},{"end",256},{"unclosed",512},{"root_witness",1024},
-                    {"caller",2048}} &&
-                    limited("bk_draw_is_cpu_emitted_root_tags_not_rt64_consumed_mapping_or_pixels") &&
-                    limited("bk_model_is_observed_address_not_semantic_name") &&
-                    limited("bk_caller_is_unowned_top_level_de498_entry_a1_keyed_by_frame_not_return_address_or_owner") &&
-                    limited("bk_caller_actor_pair_only_for_live_pooled_actor_at_exact_position_minus4") &&
-                    limited("bk_drawn_owner_is_callback_staged_candidate_not_authenticated_producer_owner") &&
-                    limited("bk_control_slot_is_independent_of_drawn_owner") &&
-                    limited("bk_fields_are_not_legacy_admission") &&
-                    limited("bk_root_witness_scalar_before_after_not_consumed_vertices") &&
-                    limited("bk_segment_pointers_valid_only_when_enabled_1") &&
-                    limited("bk_history_before_requires_matching_id_frame_model");
+                bk_coverage=row.at("retired_domains")==Json{{"draw","read_draw_retired_with_npc665_admit"},
+                        {"bk_draw","native_de498_frame_retired"},
+                        {"audio","native_audio_trace_retired_no_documented_consumer"}} &&
+                    !row.contains("bk_draw_valid_bits") && !row.contains("bk_draw_collection") &&
+                    limited("player_rows_recorded_only_when_matrix_trace_selected_windows_dev_preset") &&
+                    std::find(row.at("unavailable").begin(),row.at("unavailable").end(),"bk_per_root_cpu_provenance")!=
+                        row.at("unavailable").end();
+                menu_coverage=row.at("menu_admission_retirement")==Json{{"version",2},{"reason","native_hook_observer_retired"}} &&
+                    row.at("menu_guest_state_availability")==Json{"observed","unavailable","not_selected"} &&
+                    limited("menu_admission_version2_native_hook_observer_retired_every_version1_field_null_not_zero") &&
+                    limited("menu_text_event_history_retired_no_text_event_tracing_or_inference") &&
+                    limited("menu_guest_state_is_read_only_sample_at_this_frame_row_phase_not_event_or_last_call_history") &&
+                    limited("menu_guest_state_active_context_is_lexical_context_at_sample_not_last_option_call") &&
+                    !limited("menu_admission_is_native_guest_thread_cumulative_counters_and_last_values_not_per_root");
                 player_coverage=row.at("player_transform_flag_bits").at("prior_index_valid")==8 &&
                     row.at("player_matrix_encoding")=="f32_bits_hex_row_major" &&
                     limited("player_rows_are_rt64_cpu_draw_data_and_frame_map_after_processing_not_gpu_or_pixels") &&
                     limited("player_rows_join_guest_rings_by_time_only_no_guest_task_or_bk_frame_join") &&
                     limited("legacy_player_transform_and_projection_names_include_supplemental_owned_roots") &&
                     limited("players_collected_first_all_workloads_then_at_most64_actor_or_menu_model_roots") &&
-                    limited("supplemental_roots_use_remaining_capacity_and_shorten_ring_time_retention");
+                    limited("supplemental_roots_use_remaining_capacity_and_shorten_ring_time_retention") &&
+                    !limited("legacy_player_words_null_or_absent_unless_legacy_player_bit_boundary_enabled");
             }
         }
-        require(joins==4,"join groups serialize only with their bits; unbound slot and admitted reason are null");
-        require(bk_rows==5 && bk_domain && bk_coverage,"BK root rows: groups only with bits, explicit provenance, domain and coverage");
-        require(frame&&draw&&host&&graphics&&publication&&audio&&missing,"all allowlisted domains and explicit gaps");
+        require(bk_coverage,"retired draw domains, the matrix-trace player-row limit and the BK provenance gap are declared");
+        require(menu_coverage,"menu observer retirement and guest-state limits are declared");
+        require(frame&&host&&graphics&&publication&&missing,"all allowlisted domains and explicit gaps");
         require(player_rows==3 && player_domain && player_coverage,"player rows: actual words, absent fields null, domain and coverage");
-        require(frame_no_layout && frame_no_cpu && frame_no_player,
+        require(frame_no_layout && frame_no_shadow,
             "unauthenticated or unavailable frame words serialize as null or absent");
         // Export twice retains the first file exactly and generates a distinct name.
         const auto before=tooie::platform::file_sha256(temp/result.filename);
@@ -422,33 +360,32 @@ int main(int argc, char** argv) {
         FrameRecord full_frame{};
         full_frame.phase=full_frame.epoch=full_frame.map=full_frame.pool_index=full_frame.view=
             full_frame.camera=full_frame.projection=full_frame.camera_active=full_frame.camera_latch=
-            full_frame.bridge_poisoned=full_frame.control_slot=full_frame.player_owner=
-            full_frame.player_model=full_frame.player_asset=full_frame.player_admissions=
-            full_frame.player_refusals=full_frame.player_last_reason=full_frame.bridge_next_block=
-            full_frame.cpu625_next_block=full_frame.player_view=full_frame.player_primary_bytes=
-            full_frame.player_primary_highwater=full_frame.secondary_opens=full_frame.secondary_faults=
-            full_frame.secondary_seen_main=full_frame.secondary_seen_late=full_frame.secondary_unauthenticated=
-            full_frame.secondary_admissions=full_frame.secondary_ledger_bytes=maximum; // Optional objects at full width.
+            full_frame.bridge_poisoned=full_frame.control_slot=full_frame.bridge_next_block=maximum;
         full_frame.requested_period=full_frame.measured_period=full_frame.live_period=minimum;
-        full_frame.valid=3|FrameRecord::Cpu625|FrameRecord::LegacyPlayer|FrameRecord::SecondaryRoute; // Every frame word at full width.
+        full_frame.valid=3; // Every frame word at full width.
         full_frame.shadow_valid=1; // The optional shadow object also bounds the worst frame row.
         full_frame.shadow_source_pc=full_frame.shadow_seen_epoch=full_frame.shadow_id=full_frame.shadow_group=
             full_frame.shadow_composite=full_frame.shadow_mode_open=full_frame.shadow_fault=maximum;
         full_frame.shadow_args.fill(maximum);
-        DrawRecord full_draw{};
-        full_draw.epoch=full_draw.buffers=full_draw.cursor=full_draw.model=full_draw.asset=
-            full_draw.pool_index=full_draw.root_address=full_draw.actor=full_draw.descriptor=
-            full_draw.slot=full_draw.birth=full_draw.view=full_draw.context_epoch=
-            full_draw.context_admitted=full_draw.camera=full_draw.camera_birth=
-            full_draw.camera_revision=full_draw.camera_id=full_draw.camera_scale=
-            full_draw.camera_policy=full_draw.projection_address=maximum;
-        // Both join groups at full width bound the worst serialized draw row.
-        full_draw.player_owner=full_draw.player_owner_slot=full_draw.player_control_slot=
-            full_draw.player_outcome=full_draw.skeletal_reason=maximum;
-        full_draw.player_table_match=1; full_draw.skeletal_calls=1; full_draw.skeletal_refusals=1;
-        full_draw.valid=31|DrawRecord::PlayerJoin|DrawRecord::PlayerSlot|DrawRecord::SkeletalJoin;
-        full_draw.root.fill(maximum);
-        full_draw.projection.fill(maximum);
+        // Largest observed menu guest-state snapshot. This is a numeric serialization bound only,
+        // not a physically admitted game state or a policy fixture.
+        full_frame.menu.availability=mw::Observed;
+        full_frame.menu.selected=1;
+        full_frame.menu.layout_version=1;
+        full_frame.menu.state_address=0x80810000u; // Nonzero, aligned guest address.
+        full_frame.menu.state_bytes=96;
+        full_frame.menu.sample_phase=2; // End phase.
+        full_frame.menu.raw_frame=maximum;
+        for (auto& slot:full_frame.menu.slots) {
+            slot={maximum,maximum,maximum,maximum,maximum}; // owner, frame, draws, fresh, emitted
+        }
+        full_frame.menu.active={maximum,maximum,maximum,maximum,
+            maximum,maximum,maximum,maximum}; // valid, slot, owner, gfx, invocation, box, role, cut
+        // The optional shadow_branch object also bounds the worst frame row.
+        full_frame.shadow_branch_valid=1;
+        full_frame.shadow_branch_frame=maximum;
+        full_frame.shadow_cuts=maximum;
+        full_frame.shadow_declined=maximum;
         HostRecord full_host{};
         full_host.width=full_host.height=full_host.wide=full_host.aspect=full_host.cutscene_aspect=
             full_host.resolution=full_host.output_rate=full_host.manual_hz=full_host.vsync=
@@ -462,24 +399,11 @@ int main(int argc, char** argv) {
             full_graphics.texture_filter=full_graphics.output_filter=minimum;
         PublicationRecord full_publication{};
         full_publication.generation=full_publication.flags=maximum;
-        BkDrawRecord full_bk{};
-        full_bk.source=full_bk.valid=full_bk.epoch=full_bk.bk_frame=full_bk.root_serial=full_bk.view=full_bk.phase=
-            full_bk.sp=full_bk.buffers=full_bk.model=full_bk.asset=full_bk.depth=full_bk.draw_depth=
-            full_bk.owner_kind=full_bk.owner_birth=full_bk.owner_view=full_bk.owner_phase=full_bk.owner_base=
-            full_bk.owner_attachments=full_bk.owner_id=full_bk.current_id=full_bk.emitted_id=full_bk.offset=
-            full_bk.uses_bones=full_bk.push=full_bk.skip_all=full_bk.skip_model=full_bk.id_domain=
-            full_bk.id_attachment=full_bk.id_sample=full_bk.staged_callback=full_bk.staged_owner=full_bk.drawn_owner=
-            full_bk.drawn_slot=full_bk.drawn_table_match=full_bk.control_slot=full_bk.control_owner=full_bk.end_offset=
-            full_bk.end_uses_bones=full_bk.groups=full_bk.offset_overflows=full_bk.late_closes=
-            full_bk.root_overflows=full_bk.scope_overflows=full_bk.caller_position=full_bk.caller_actor=
-            full_bk.caller_pair=maximum; // Every BK group at full width.
-        const auto enqueue_begin=baseline::sound_trace::now_us();
+        const auto enqueue_begin=baseline::issue_evidence::detail::steady_us();
         for (size_t i=0;i<frame_capacity;++i) record(full_frame);
-        for (size_t i=0;i<draw_capacity;++i) record(full_draw);
         for (size_t i=0;i<host_capacity;++i) record(full_host);
         for (size_t i=0;i<graphics_capacity;++i) record(full_graphics);
         for (size_t i=0;i<publication_capacity;++i) record(full_publication);
-        for (size_t i=0;i<bk_draw_capacity;++i) record(full_bk);
         RT64::TooiePlayerTransform full_player{};
         full_player.presentation=full_player.workload_id=full_player.previous_workload_id=
             std::numeric_limits<uint64_t>::max();
@@ -495,27 +419,22 @@ int main(int argc, char** argv) {
             full_projection.group_id=full_projection.previous_index=maximum;
         for (size_t i=0;i<player_transform_capacity;++i) record_player(&full_player,1,nullptr,0);
         for (size_t i=0;i<player_projection_capacity;++i) record_player(nullptr,0,&full_projection,1);
-        for (size_t i=0;i<baseline::sound_trace::capacity;++i)
-            baseline::sound_trace::ring.record(baseline::sound_trace::Kind::AudioChunk,
-                std::numeric_limits<uint64_t>::max(),std::numeric_limits<uint64_t>::max(),
-                std::numeric_limits<uint64_t>::max());
-        const auto enqueue_end=baseline::sound_trace::now_us();
+        const auto enqueue_end=baseline::issue_evidence::detail::steady_us();
         require(capture(202),"saturated capture accepted");
-        const auto snapshot_end=baseline::sound_trace::now_us();
+        const auto snapshot_end=baseline::issue_evidence::detail::steady_us();
         stop(); // No poll before shutdown: an accepted pending job must drain.
-        const auto drain_end=baseline::sound_trace::now_us();
+        const auto drain_end=baseline::issue_evidence::detail::steady_us();
         const auto drained=poll();
         require(drained.has_value() && drained->marker==202,"stop publishes accepted job completion before returning");
         require(!poll().has_value(),"shutdown completion delivered exactly once");
         require(drained->success,"raised cap holds every saturated domain, both player domains included");
         require(drained->bytes==std::filesystem::file_size(temp/drained->filename) &&
             drained->bytes<=report_max_bytes,"saturated actual bytes obey hard cap");
-        const std::array<const char*,9> domain_names={"frame","draw","bk_draw","host","graphics","publication","audio",
+        const std::array<const char*,6> domain_names={"frame","host","graphics","publication",
             "player_transform","player_projection"};
-        const std::array<size_t,9> expected_counts={frame_capacity,draw_capacity,bk_draw_capacity,host_capacity,
-            graphics_capacity,publication_capacity,baseline::sound_trace::capacity,player_transform_capacity,
-            player_projection_capacity};
-        std::array<size_t,9> serialized_counts{};
+        const std::array<size_t,6> expected_counts={frame_capacity,host_capacity,graphics_capacity,
+            publication_capacity,player_transform_capacity,player_projection_capacity};
+        std::array<size_t,6> serialized_counts{};
         size_t domain_count=0;
         std::ifstream saturated_file(temp/drained->filename);
         std::string saturated_line;
@@ -584,6 +503,26 @@ int main(int argc, char** argv) {
             "restart collision claims another unique name");
         std::ifstream old_report(collision); old_report>>original_text;
         require(original_text=="old-report","restart collision preserves prior report"); old_report.close();
+        // Fresh empty report (no injected rows): the retired draw and bk_draw domains are declared in coverage and
+        // never written as rows or domain envelopes. A complete footer means serialization only.
+        {
+            const auto empty_rows=read_report(temp/claimed.filename);
+            require(empty_rows.front().at("schema")==6,"fresh empty report is schema 6");
+            require(empty_rows.back().at("type")=="completion" && empty_rows.back().at("complete")==true,
+                "fresh empty report footer");
+            bool empty_retired=false;
+            for (const auto& empty_row:empty_rows) {
+                const auto type=empty_row.at("type").get<std::string>();
+                require(type!="draw" && type!="bk_draw","no retired domain row");
+                require(type!="domain" || (empty_row.at("domain")!="draw" && empty_row.at("domain")!="bk_draw"),
+                    "no retired domain envelope");
+                if (type=="coverage")
+                    empty_retired=empty_row.at("retired_domains")==Json{{"draw","read_draw_retired_with_npc665_admit"},
+                        {"bk_draw","native_de498_frame_retired"},
+                        {"audio","native_audio_trace_retired_no_documented_consumer"}};
+            }
+            require(empty_retired,"a fresh report declares the retired domains");
+        }
         std::ifstream sentinel(temp/"profile-sentinel"); sentinel>>original_text;
         require(original_text=="unchanged","unrelated profile sentinel preserved"); sentinel.close();
         // Non-directory log root is a fixed-code export failure, without leaking the path.
@@ -594,7 +533,7 @@ int main(int argc, char** argv) {
         // Every removal names a test-created file; no recursive deletion or application profile.
         for (const auto& entry:std::filesystem::directory_iterator(temp)) std::filesystem::remove(entry.path());
         std::filesystem::remove(temp);
-        std::cout<<"issue evidence record sizes: "<<sizeof(FrameRecord)<<','<<sizeof(DrawRecord)<<','
+        std::cout<<"issue evidence record sizes: "<<sizeof(FrameRecord)<<','
             <<sizeof(HostRecord)<<','<<sizeof(GraphicsRecord)<<','<<sizeof(PublicationRecord)
             <<" rings="<<ring_bytes<<'\n';
         return 0;

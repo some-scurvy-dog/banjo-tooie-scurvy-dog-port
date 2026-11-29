@@ -9,8 +9,8 @@
 
 The executable embeds no source revision. The binding is a clean committed
 checkout, a build configured from that checkout and brought current by a real
-build of the gated target (source and selection rechecked after it), the
-existing raw-archive/native gate, the embedded-guest gate and the pinned guest.
+build of the gated target (source and selection rechecked after it), and the
+embedded-guest check: the executable embeds exactly that build's guest/patch/boot.bin.
 """
 
 from __future__ import annotations
@@ -30,7 +30,6 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools" / "baseline"))
-import verify_baseline_binding as raw_gate  # noqa: E402
 import verify_guest_binding as guest_gate  # noqa: E402
 
 ALLOWLIST = ROOT / "release" / "player-windows-files.json"
@@ -40,9 +39,8 @@ MANIFEST = "package-manifest.json"
 MANIFEST_SCHEMA = "banjo-tooie-encore-package/1"
 TRUE = {"ON", "TRUE", "YES", "Y", "1"}
 FALSE = {"OFF", "FALSE", "NO", "N", "0", ""}
-# Player startup and the functional boot-initialization chain (BOOT_OBSERVER is part of it).
-REQUIRED_ON = ("TOOIE_BASELINE", "TOOIE_BASELINE_PLAYER", "TOOIE_BASELINE_BOOT_PI",
-               "TOOIE_BASELINE_BOOT_OBSERVER", "TOOIE_BASELINE_CORE1_PUBLICATION")
+# The baseline engine. The player composition itself is fixed in cmake/Baseline.cmake, not a cache selection.
+REQUIRED_ON = ("TOOIE_BASELINE",)
 # Never shipped: ROMs, saves, Python, build/debug artifacts, logs, source config.
 FORBIDDEN_SUFFIXES = {".z64", ".n64", ".v64", ".rom", ".bin", ".eep", ".sav", ".srm",
                       ".py", ".pdb", ".map", ".lib", ".obj", ".log", ".toml", ".ini"}
@@ -112,9 +110,10 @@ def load_allowlist() -> dict:
         need(row["from"] in ("build", "source"), f"Unknown package origin: {path}")
         need(row["from"] == "source" or "source" in row, f"Build row needs a source: {path}")
     executable = [row for row in allow["files"] if row["path"] == allow["executable"]]
-    need(len(executable) == 1 and executable[0]["from"] == "build"
-         and executable[0]["source"] == allow["build"]["executable"],
-         "Allowlisted executable must be the gated build executable")
+    exe_row = executable[0] if len(executable) == 1 else None
+    is_build_row = exe_row is not None and exe_row["from"] == "build"
+    is_gated_output = is_build_row and exe_row["source"] == allow["build"]["executable"]
+    need(is_gated_output, "Allowlisted executable must be the gated build executable")
     return allow
 
 
@@ -218,25 +217,10 @@ def compute_receipt(build: Path, allow: dict) -> tuple[dict, dict[str, Path]]:
     dependencies = {name: checkout_commit(deps.joinpath(*safe_relative(relative).parts))
                     for name, relative in sorted(allow["dependencyCheckouts"].items())}
 
-    exe, map_path, archive, snapshot_path, native_path, guest, layout = (
-        in_build(build, spec[key]) for key in ("executable", "map", "archive", "snapshot",
-                                               "nativeReceipt", "guest", "layout"))
-    raw = build.joinpath(*safe_relative(spec["raw"]).parts).resolve()
-    need(raw.is_dir() and raw.is_relative_to(build), "Selected raw corpus is missing or outside the build")
-    count = allow["rawFunctionCount"]
-    gate = argparse.Namespace(format="pe", build=build, raw=raw, archive=archive, exe=exe, map=map_path,
-                              snapshot=snapshot_path, expected_count=count,
-                              tools=deps.joinpath(*safe_relative(spec["llvmTools"]).parts))
-    snapshot = read_json(snapshot_path)
-    need(len(snapshot["objects"]) == count, "Qualified raw object count differs from the selected corpus")
-    raw_gate.check_archive(gate, snapshot)
-    native = raw_gate.check_native(gate, snapshot)
-    need(native == read_json(native_path), "Native/archive/qualification receipt is stale; rebuild")
-    bound = guest_gate.check(exe, map_path, guest, layout)
-    need(bound["guest_sha256"] == allow["guest"]["sha256"] and bound["embedded_bytes"] == allow["guest"]["bytes"],
-         "Embedded guest differs from the selected release guest")
-    need(bound["exe_sha256"] == native["exe_sha256"] and bound["map_sha256"] == native["map_sha256"],
-         "Guest and native gates inspected different files")
+    exe, map_path, guest = (in_build(build, spec[key]) for key in ("executable", "map", "guest"))
+    # The build just ran (ordinary graph); the executable must embed exactly the guest boot.bin that graph produced.
+    bound = guest_gate.check(exe, map_path, guest, None)
+    native = {"exe_sha256": bound["exe_sha256"], "map_sha256": bound["map_sha256"]}
 
     payload: dict[str, str] = {}
     origins: dict[str, Path] = {}
@@ -265,9 +249,7 @@ def compute_receipt(build: Path, allow: dict) -> tuple[dict, dict[str, Path]]:
         "build": {"generator": "Ninja", "buildType": cache.get("CMAKE_BUILD_TYPE", ""),
                   "target": spec["target"], "options": options},
         "native": native,
-        "rawFunctionCount": count,
-        "guest": {key: bound[key] for key in ("guest_sha256", "embedded_bytes", "layout_sha256",
-                                              "state_offset", "state_vram")},
+        "guest": {key: bound[key] for key in ("guest_sha256", "embedded_bytes")},
         "payload": payload,
     }
     return receipt, origins
@@ -291,7 +273,6 @@ def manifest(receipt: dict, allow: dict) -> bytes:
         "trackedSourceCount": receipt["source"]["trackedCount"],
         "trackedSourceSha256": receipt["source"]["trackedSha256"],
         "dependencyCommits": receipt["dependencies"],
-        "rawFunctionCount": receipt["rawFunctionCount"],
         "selectedGuest": {"sha256": receipt["guest"]["guest_sha256"], "bytes": receipt["guest"]["embedded_bytes"]},
         "nativeGate": receipt["native"],
         "buildReceiptSha256": hashlib.sha256(encode(receipt)).hexdigest(),
@@ -337,12 +318,17 @@ def verify_zip(path: Path, payload: dict[str, str], manifest_bytes: bytes) -> No
     with zipfile.ZipFile(path) as archive:
         infos = archive.infolist()
         names = [info.filename for info in infos]
-        need(len(names) == len(set(names)) and set(names) == set(expected),
-             f"ZIP entries differ: missing={sorted(set(expected) - set(names))}, "
-             f"extra={sorted(set(names) - set(expected))}")
+        archive_names = set(names)
+        expected_names = set(expected)
+        no_duplicate_names = len(names) == len(archive_names)
+        exact_membership = archive_names == expected_names
+        need(no_duplicate_names and exact_membership,
+             f"ZIP entries differ: missing={sorted(expected_names - archive_names)}, "
+             f"extra={sorted(archive_names - expected_names)}")
         for info in infos:
             safe_relative(info.filename)
-            need(not info.is_dir() and not info.flag_bits & 0x1, f"Unexpected ZIP entry form: {info.filename}")
+            # flag_bits bit 0: entry is encrypted.
+            need(not info.is_dir() and not (info.flag_bits & 0x1), f"Unexpected ZIP entry form: {info.filename}")
             result = hashlib.sha256()
             with archive.open(info) as data:  # Reading checks CRC.
                 for chunk in iter(lambda: data.read(1024 * 1024), b""):

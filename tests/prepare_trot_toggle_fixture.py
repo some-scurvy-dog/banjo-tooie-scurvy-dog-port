@@ -81,8 +81,23 @@ def main():
             'source': str(path), 'source_sha256': sha(path), 'body_sha256': digest,
         }
     text = a.candidate.read_text(encoding='utf-8')
+    with a.elf.open('rb') as stream:
+        # Codegen names a source static name + '_' + uppercase 8-hex ROM (linked address - image origin 0x80801000).
+        private = {'%s_%08X' % (s.name, s['st_value'] - 0x80801000)
+                   for s in ELFFile(stream).get_section_by_name('.symtab').iter_symbols()
+                   if s['st_info']['type'] == 'STT_FUNC' and s['st_info']['bind'] == 'STB_LOCAL'
+                   and isinstance(s['st_shndx'], int) and s['st_value'] >= 0x80801000}
     names = (*BODIES, *HELPERS)
-    candidate = '\n'.join(module.extract(text, name) for name in names)
+    allowed = tuple(module.DEFAULT_ALLOWED) + tuple(sorted(private))
+    # The candidate's same-image source-static callees, transitively. A static is callable only from its own object, so
+    # each is the Trot owner's; it joins the candidate so the fixture runs the actual private code.
+    todo = list(names)
+    while todo:
+        for callee in re.findall(r'\b(\w+)\(rdram, ctx\);', module.extract(text, todo.pop(), allowed=allowed)):
+            if callee in private and callee not in names:
+                names += (callee,)
+                todo.append(callee)
+    candidate = '\n'.join(module.extract(text, name, allowed=allowed) for name in names)
     # Mechanical removal of only the actual710 current/last guard; current addresses retained.
     body = module.extract(text, 'func_80800710_bsbtrot')
     condition = 'if (ctx->r3 != ctx->r1) {'
@@ -120,13 +135,15 @@ def main():
         slots = [s for s in symbols if s.name == 'tooie_trot_toggle_slot']
         assert len(slots) == 1
         slot = slots[0]
-        assert slot['st_size'] == 12
+        size = slot['st_size']
         section = elf.get_section(slot['st_shndx'])
         off = slot['st_value'] - section['sh_addr']
+        # Measured extent; the current linked initializer is the runner's first-use slot state (not approved here).
         assert (
-            section['sh_type'] == 'SHT_PROGBITS'
-            and section.data()[off:off + 12] == bytes(12)
+            size > 0 and section['sh_type'] == 'SHT_PROGBITS'
+            and 0 <= off and off + size <= section['sh_size']
         )
+        initial = section.data()[off:off + size]
         slot_addr = slot['st_value']
     out.mkdir(parents=True, exist_ok=True)
 
@@ -145,8 +162,9 @@ def main():
     )
     write(
         'fixture_facts.h',
-        f'#pragma once\n#define FB04_SLOT_ADDR 0x{slot_addr:08X}u\n'
-        '#define FB04_SLOT_SIZE 12u\n#define FB04_HAS_MOVE 1\n',
+        f'#pragma once\n#define FB04_SLOT_ADDR 0x{slot_addr:08X}u\n#define FB04_SLOT_SIZE {size}u\n'
+        f'static constexpr uint8_t fb04_slot_initial[]={{{",".join("0x%02X" % b for b in initial)}}};\n'
+        '#define FB04_HAS_MOVE 1\n',
     )
     outputs = [
         'candidate_fixture.inc', 'candidate_guard_mutant.inc', 'original_fixture.inc',

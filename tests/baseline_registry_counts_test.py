@@ -90,17 +90,23 @@ def main():
                      r'_baseline_provider_expected OR NOT _baseline_helper_count EQUAL _baseline_helper_expected', cmake_text)
     need(gate and cmake_text.index(END) < gate.start(),
          'the final gate compares receipt definitions, boot.c bodies and receipt helpers with the table counts')
-    registry = text(tools / 'camera_registry.hpp')
+    registry = text(repo / 'src/game/camera_registry.hpp')
     include = registry.index('#include "camera_registry_data.hpp"')
     owner = registry.find('constexpr size_t camera_patch_count=std::size(camera_expected_patches);')
     need(owner > include and '53+camera_shadow_helper_count' not in registry, 'native provider count is the generated table size')
-    need('constexpr size_t camera_pre_replacement_count' in registry, 'the independent section0 replacement expectation stays')
-    for path, restated in ((tools / 'camera_registry.hpp', r'TOOIE_BK_HELPERS==\d'),
-                           (tools / 'bk_graph_thunks.hpp', r'TOOIE_BK_HELPERS==\d'),
-                           (tools / 'prepare_camera_bridge.py', r'len\(held\.BK_HELPERS\)==\d')):
+    # P3: the section0 replacement expectation is the generated table's section0 rows, which the generator and
+    # registration both prove equal to the guest-provided restored originals; no feature-arithmetic count remains.
+    need('size_t camera_replacement_count()' in registry and 'void camera_validate_restoration_providers(' in registry and
+         'camera_pre_replacement_count' not in registry, 'section0 replacements derive from the generated declaration')
+    for path, restated in ((repo / 'src/game/camera_registry.hpp', r'TOOIE_BK_HELPERS==\d'),
+                           (tools / 'prepare_camera_bridge.py', r'len\(held\.BK_HELPERS\)==\d'),
+                           (tools / 'prepare_silo_bridge.py', r'len\(BK_HELPERS\)\s*=='),
+                           (repo / 'tests/baseline_bk_policy_test.cpp', r'TOOIE_BK_HELPERS\s*==\s*\d')):
         need(not re.search(restated, text(path)), '%s restates the BK helper count' % path.name)
-    need(re.search(r'assert len\(BK_HELPERS\) == len\(set\(BK_HELPERS\)\) == \d+', text(tools / 'prepare_silo_bridge.py')),
-         'the owner keeps its exact BK helper count')
+    # P3c: the owner derives the set from the guest definitions; the one deliberate owner-count tripwire is the contract test's.
+    need(re.search(r'^BK_HELPERS = bk_helper_definitions\(', text(tools / 'prepare_silo_bridge.py'), re.M) and
+         len(re.findall(r'^BK_HELPER_OWNER_COUNT = \d+$', text(repo / 'tests/bk_helper_set_contract_test.py'), re.M)) == 1,
+         'the owner derives BK_HELPERS and the contract test holds the one owner-count tripwire')
     print('baseline_registry_counts: ok (executed table counting; source facts only otherwise)')
 
 

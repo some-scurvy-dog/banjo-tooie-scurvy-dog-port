@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Extract the actual startup-thread lambda and event join from pinned children, or check a parent oracle."""
+"""Extract the actual startup-thread lambda and event join from runtime sources, or check a parent oracle.
+
+'recomp-selected'/'events-player' read the prepared N64ModernRuntime sources the player compiles; 'recomp-parent' and
+'events-parent' are those sources with recomp-terminal-fence / events-startup-join reversed (tests/prepare_runtime_parent.py)."""
 import hashlib
-import importlib.util
 import json
 from pathlib import Path
 import subprocess
@@ -21,13 +23,6 @@ def require(condition, message):
     if not condition:
         raise RuntimeError(message)
 
-def composer():
-    sys.dont_write_bytecode = True
-    spec = importlib.util.spec_from_file_location('selected', ROOT / 'tools/prepare_runtime_baseline_selected.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
 def extract(text, start, end):
     require(text.count(start) == 1, 'Start anchor differs')
     begin = text.index(start)
@@ -42,13 +37,8 @@ def main():
                 'Parent negative oracle differs: ' + repr((result.returncode, result.stdout, result.stderr)))
         return
     mode, source, output = sys.argv[1:]
-    selected = composer()
-    pins = {'recomp-selected': selected.EXPECTED['baseline/lifecycle/recomp.cpp'],
-            'recomp-parent': selected.INPUTS['librecomp/src/recomp.cpp'],
-            'events-player': selected.EXPECTED['baseline/guest-clock/events.cpp'],
-            'events-parent': selected.EXPECTED['baseline/lifecycle/events.cpp']}
+    require(mode in ('recomp-selected', 'recomp-parent', 'events-player', 'events-parent'), 'Unknown mode: ' + mode)
     data = Path(source).read_bytes()
-    require(sha(data) == pins[mode], 'Startup terminal source SHA differs: ' + mode)
     text = data.decode('utf-8')
     if mode.startswith('recomp-'):
         body = extract(text, GAME_START, GAME_END)

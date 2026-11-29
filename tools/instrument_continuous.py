@@ -250,21 +250,21 @@ def apply_save_progress_pause_hook(text, source='<generated>'):
 
 
 def verify_pause_snapshot_capture_hook(text, source='<generated>'):
-    """Verify the declared entry and original snapshot source/copy ownership."""
+    """Verify the original pause snapshot entry and its source/copy ownership.
+
+    The selected product has no native snapshot observer, so the entry must be the
+    original unhooked one. Returns the number of verified original bodies."""
     bodies = re.findall(r'RECOMP_FUNC void func_800C0F8C\([^\n]*\n.*?^;}\n', text, re.S | re.M)
-    call = '    tooie_pause_snapshot_capture();\n'
-    expected = int(bool(bodies))
-    if (len(bodies) > 1 or text.count(call) != expected or
-            text.count('tooie_pause_snapshot_capture(') != expected or (bodies and bodies[0].count(call) != 1)):
+    if len(bodies) > 1:
         raise ValueError(f'{source}: pause snapshot hook count/owner changed')
-    if 'extern void tooie_pause_snapshot_capture(void);' in text:
-        raise ValueError(f'{source}: obsolete pause snapshot extern injection')
+    if re.search(r'\btooie_pause_snapshot_capture\b', text):
+        raise ValueError(f'{source}: retired pause snapshot observer has no selected provider')
     if not bodies:
         return 0
     body = bodies[0]
     entry = ('RECOMP_FUNC void func_800C0F8C(uint8_t* rdram, recomp_context* ctx) {\n'
              '    tooie_continuous_poll(rdram, ctx, 0x800C0F8Cu);\n'
-             '    uint64_t hi = 0, lo = 0, result = 0;\n    int c1cs = 0;\n' + call + '    // 0x800C0F8C:')
+             '    uint64_t hi = 0, lo = 0, result = 0;\n    int c1cs = 0;\n    // 0x800C0F8C:')
     if body.count(entry) != 1:
         raise ValueError(f'{source}: pause snapshot entry order changed')
     ownership = ('    // 0x800C0FA8: jal         0x8001A0A8\n',
@@ -281,12 +281,14 @@ def verify_pause_snapshot_capture_hook(text, source='<generated>'):
 
 
 def apply_game_feature_hooks(text, source='<generated>'):
-    """Pin guest-thread hooks to original input and cutscene state entries."""
+    """Pin guest-thread hooks to the original input entry.
+
+    The native cutscene command hook is retired: the ordinary strict guest image owns the whole
+    func_80800018_glcutDll, whose original body full ordinary generation ignores, so no glcut entry is rewritten.
+    """
     targets = {
         'bainput_update': ('    tooie_cheats_tick(rdram, ctx);\n'
                            '    tooie_minimap_tick(rdram, ctx);\n'),
-        'func_80800018_glcutDll':
-            '    tooie_cutscene_state_command(rdram, ctx, (uint32_t)ctx->r4);\n',
     }
     count = 0
     declarations = []
@@ -303,10 +305,8 @@ def apply_game_feature_hooks(text, source='<generated>'):
             raise ValueError(f'{source}: changed game feature entry anchor: {name}')
         text = text.replace(body, body.replace(anchor, anchor + hook, 1), 1)
         declarations.append(
-            ('extern void tooie_cheats_tick(uint8_t*, recomp_context*);\n'
-             'extern void tooie_minimap_tick(uint8_t*, recomp_context*);\n')
-            if name == 'bainput_update' else
-            'extern void tooie_cutscene_state_command(uint8_t*, recomp_context*, uint32_t);\n')
+            'extern void tooie_cheats_tick(uint8_t*, recomp_context*);\n'
+            'extern void tooie_minimap_tick(uint8_t*, recomp_context*);\n')
         count += 1
     if declarations:
         include = '#include "funcs.h"\n'
@@ -371,8 +371,13 @@ def apply_practice_form_hooks(text, source='<generated>'):
     return text, count
 
 
-def apply_game_feature_followup_hooks(text, source='<generated>', *, lifecycle=True, restore=True, camera=True):
-    """Pin save-generation invalidation and horizontal analog camera hooks."""
+def apply_game_feature_followup_hooks(text, source='<generated>', *, lifecycle=True, restore=True):
+    """Pin save-generation invalidation hooks.
+
+    The native horizontal camera hook is retired: the ordinary strict guest
+    image owns the whole func_800A4878, so no camera selection exists here and
+    the original body is never rewritten.
+    """
     count = 0
     declarations = set()
     lifecycle_names = []
@@ -396,32 +401,6 @@ def apply_game_feature_followup_hooks(text, source='<generated>', *, lifecycle=T
         declarations.add('extern void tooie_cheats_invalidate(void);\n')
         count += 1
 
-    matches = list(re.finditer(
-        r'RECOMP_FUNC void func_800A4878\([^\n]*\n.*?^;}\n', text, re.S | re.M)) if camera else []
-    if len(matches) > 1:
-        raise ValueError(f'{source}: duplicate horizontal camera integration function')
-    if matches:
-        body = matches[0][0]
-        hook = ('    const int tooie_camera_result = (ctx->r2 == 0)\n'
-                '        ? tooie_camera_analog_apply(rdram, ctx) : -1;\n'
-                '    if (tooie_camera_result >= 0) {\n'
-                '        ctx->r2 = tooie_camera_result;\n'
-                '        goto L_800A4964;\n'
-                '    }\n')
-        if 'tooie_camera_analog_apply(rdram, ctx)' in body:
-            raise ValueError(f'{source}: horizontal camera hook already present')
-        anchor = ('    after_5:\n'
-                  '    // 0x800A4908: beq         $v0, $zero, L_800A4920\n'
-                  '    if (ctx->r2 == 0) {\n')
-        if body.count(anchor) != 1:
-            raise ValueError(f'{source}: changed horizontal camera call/delay anchor')
-        replacement = anchor.replace(
-            '    // 0x800A4908: beq         $v0, $zero, L_800A4920\n',
-            hook + '    // 0x800A4908: beq         $v0, $zero, L_800A4920\n')
-        text = text.replace(body, body.replace(anchor, replacement, 1), 1)
-        declarations.add('extern int tooie_camera_analog_apply(uint8_t*, recomp_context*);\n')
-        count += 1
-
     declarations = {declaration for declaration in declarations if declaration not in text}
     if declarations:
         include = '#include "funcs.h"\n'
@@ -431,31 +410,19 @@ def apply_game_feature_followup_hooks(text, source='<generated>', *, lifecycle=T
     return text, count
 
 
+RETIRED_CAMERA_HOOKS = re.compile(r'\btooie_camera_analog_apply(?:_after_native_update)?\b')
+CAMERA_ANALOG_PROVIDER = 'func_800A4878'
+
+
 def apply_camera_early_update_hook(text, source='<generated>'):
-    """Apply admitted manual yaw after the early native mode-2 update path."""
-    matches = list(re.finditer(
-        r'RECOMP_FUNC void func_800A4878\([^\n]*\n.*?^;}\n', text, re.S | re.M))
-    if not matches:
-        return text, 0
-    if len(matches) != 1:
-        raise ValueError(f'{source}: duplicate camera update')
-    body = matches[0][0]
-    if 'tooie_camera_component' in body:
-        raise ValueError(f'{source}: early camera hook already present')
-    capture = '    after_0:\n    // 0x800A488C: lw          $t6, 0x38($s0)\n'
-    apply = '    after_1:\n    // 0x800A48B0: b           L_800A4968\n'
-    if body.count(capture) != 1 or body.count(apply) != 1:
-        raise ValueError(f'{source}: changed early camera update anchors')
-    updated = body.replace(capture, capture.replace('    // 0x800A488C:',
-        '    uint32_t tooie_camera_component = (uint32_t)ctx->r2;\n    // 0x800A488C:'), 1)
-    updated = updated.replace(apply, apply.replace('    // 0x800A48B0:',
-        '    tooie_camera_analog_apply_after_native_update(rdram, ctx, tooie_camera_component);\n    // 0x800A48B0:'), 1)
-    include = '#include "funcs.h"\n'
-    if text.count(include) != 1:
-        raise ValueError(f'{source}: unexpected camera include layout')
-    text = text.replace(include, include +
-        'extern void tooie_camera_analog_apply_after_native_update(uint8_t*, recomp_context*, uint32_t);\n', 1)
-    return text.replace(body, updated, 1), 1
+    """Retired native camera early-update hook writer.
+
+    The ordinary patch image owns the whole guest func_800A4878. This always
+    refuses before returning any text, so a legacy caller can never write
+    generated output or resurrect a native camera hook call.
+    """
+    raise ValueError(f'{source}: native camera hooks are retired; '
+                     'func_800A4878 is a whole guest replacement')
 
 
 def apply_first_person_analog_hooks(text, source='<generated>'):
@@ -497,49 +464,6 @@ def apply_first_person_analog_hooks(text, source='<generated>'):
     if text.count(include) != 1:
         raise ValueError(f'{source}: unexpected generated include layout for first-person camera')
     text = text.replace(include, include + declaration, 1)
-    return text.replace(body, updated, 1), 2
-
-
-def apply_free_camera_hooks(text, source='<generated>'):
-    """Temporarily translate Tooie's camera for only the active world draw.
-
-    The begin/end pair brackets every draw call after the original camera prep.
-    The native helper restores the exact position words at end, so camera and
-    player simulation never inherit the detached rendering offset.
-    """
-    matches = list(re.finditer(
-        r'RECOMP_FUNC void func_800E9F20\([^\n]*\n.*?^;}\n', text, re.S | re.M))
-    if not matches:
-        return text, 0
-    if len(matches) != 1:
-        raise ValueError(f'{source}: duplicate active frame composer')
-    body = matches[0][0]
-    if 'tooie_free_camera_begin' in body or 'tooie_free_camera_end' in body:
-        raise ValueError(f'{source}: free-camera hooks already present')
-    raw_begin_anchor = ('L_800E9F5C:\n'
-                        '    // 0x800E9F5C: jal         0x800BE9B0\n')
-    polled_begin_anchor = ('L_800E9F5C:\n'
-                           '    tooie_continuous_poll(rdram, ctx, 0x800E9F5Cu);\n'
-                           '    // 0x800E9F5C: jal         0x800BE9B0\n')
-    end_anchor = ('    after_24:\n'
-                  '    // 0x800EA048: lw          $ra, 0x1C($sp)\n')
-    begin_matches = body.count(raw_begin_anchor) + body.count(polled_begin_anchor)
-    if begin_matches != 1 or body.count(end_anchor) != 1:
-        raise ValueError(f'{source}: changed active frame begin/end anchors')
-    begin_anchor = polled_begin_anchor if polled_begin_anchor in body else raw_begin_anchor
-    updated = body.replace(begin_anchor,
-        begin_anchor.replace('    // 0x800E9F5C: jal         0x800BE9B0\n',
-                             '    tooie_free_camera_begin(rdram, ctx);\n'
-                             '    // 0x800E9F5C: jal         0x800BE9B0\n'), 1)
-    updated = updated.replace(end_anchor,
-        '    after_24:\n    tooie_free_camera_end(rdram, ctx);\n'
-        '    // 0x800EA048: lw          $ra, 0x1C($sp)\n', 1)
-    include = '#include "funcs.h"\n'
-    if text.count(include) != 1:
-        raise ValueError(f'{source}: unexpected generated include layout for free camera')
-    text = text.replace(include, include +
-        'extern void tooie_free_camera_begin(uint8_t*, recomp_context*);\n'
-        'extern void tooie_free_camera_end(uint8_t*, recomp_context*);\n', 1)
     return text.replace(body, updated, 1), 2
 
 
@@ -621,24 +545,21 @@ def apply_model_interpolation_hooks(text, source='<generated>'):
         '    tooie_nest_visibility_expand(ctx);\n', 1)
     updated = updated.replace(exit_label, exit_label +
         '    tooie_model_draw_end(rdram, ctx);\n', 1)
+    # The original nest projection allocation stays a checked, unchanged anchor; the selected
+    # product has no projection-emitted observer, so none is injected.
     projection_anchor = ('    // 0x800DEFE8: sw          $t9, 0x4($a2)\n'
                          '    MEM_W(0X4, ctx->r6) = ctx->r25;\n')
     if updated.count(projection_anchor) != 1:
         raise ValueError(f'{source}: changed nest projection allocation anchor')
-    updated = updated.replace(projection_anchor, projection_anchor +
-        '    tooie_model_nest_projection_emitted(rdram, ctx);\n', 1)
     include = '#include "funcs.h"\n'
     if text.count(include) != 1:
         raise ValueError(f'{source}: unexpected generated include layout for model interpolation')
     text = text.replace(include, include +
         'extern void tooie_model_draw_begin(uint8_t*, recomp_context*);\n'
         'extern void tooie_model_draw_cpu_skinning(uint8_t*, recomp_context*);\n'
-        'extern void tooie_model_draw_end(uint8_t*, recomp_context*);\n', 1)
-    text = text.replace('extern void tooie_model_draw_end(uint8_t*, recomp_context*);\n',
         'extern void tooie_model_draw_end(uint8_t*, recomp_context*);\n'
-        'extern void tooie_model_nest_projection_emitted(uint8_t*, recomp_context*);\n'
         'extern void tooie_nest_visibility_expand(recomp_context*);\n', 1)
-    return text.replace(body, updated, 1), 6
+    return text.replace(body, updated, 1), 5
 
 
 def apply_nest_visibility_hooks(text, source='<generated>'):
@@ -999,138 +920,23 @@ def verify_replay_timing_hooks(text, source='<generated>'):
     return count
 
 
-def apply_actor_draw_distance_hooks(text, source='<generated>'):
-    """Scale only the common actor model fade/cull distances.
+def verify_actor_distance_composition(directory):
+    """Require the one ordinary whole func_80101970 owner and no retired hook.
 
-    func_80101970 selects either the actor descriptor's +0x1A distance or the
-    original map-derived fallback, then sends it through func_800DF428 to the
-    model renderer. Camera planes, terrain, and special-camera paths are not
-    part of these two pinned call sites.
+    Full ordinary generation ignores the original body, and the strict patch
+    image supplies the only replacement in heap_patch.c. A surviving original
+    body, a second replacement or the retired native f12 float hook fails.
     """
-    matches = list(re.finditer(
-        r'RECOMP_FUNC void func_80101970\([^\n]*\n.*?^;}\n', text, re.S | re.M))
-    if not matches:
-        return text, 0
-    if len(matches) != 1:
-        raise ValueError(f'{source}: duplicate common actor setup owner')
-    body = matches[0][0]
-    if 'tooie_actor_draw_distance_adjust' in body:
-        raise ValueError(f'{source}: actor-distance hooks already present')
-    call = '    func_800DF428(rdram, ctx);\n'
-    if body.count(call) != 2 or body.count('// 0x801019CC: jal         0x800DF428') != 1 or \
-            body.count('// 0x80101A1C: jal         0x800DF428') != 1:
-        raise ValueError(f'{source}: changed actor-distance owner/calls')
-    updated = body.replace(call,
-        '    ctx->f12.fl = tooie_actor_draw_distance_adjust(ctx->f12.fl);\n' + call)
-    include = '#include "funcs.h"\n'
-    if text.count(include) != 1:
-        raise ValueError(f'{source}: unexpected generated include layout for actor distance')
-    text = text.replace(include, include +
-        'extern float tooie_actor_draw_distance_adjust(float);\n', 1)
-    return text.replace(body, updated, 1), 2
-
-
-def apply_hud_counter_layout_hook(text, source='<generated>'):
-    """Adjust source-identified ordinary counters at the scinfobar draw seam.
-
-    func_800FA508 walks the 48 original 0x1c-byte slots. r16 is the current
-    slot, r6/r7 are its animated horizontal/vertical origins, and D_8012B2C0
-    retains the counter ID written by func_800D22E0. The helper changes r6
-    only for the exact ordinary-counter allowlist in hud_layout.cpp.
-    """
-    matches = list(re.finditer(
-        r'RECOMP_FUNC void func_800FA508\([^\n]*\n.*?^;}\n', text, re.S | re.M))
-    if not matches:
-        return text, 0
-    if len(matches) != 1:
-        raise ValueError(f'{source}: duplicate scinfobar renderer')
-    body = matches[0][0]
-    if 'tooie_hud_counter_adjust' in body:
-        raise ValueError(f'{source}: HUD counter-layout hook already present')
-    anchor = ('    // 0x800FA5CC: jal         0x8008A640\n'
-              '    // 0x800FA5D0: lh          $a3, 0x8($s0)\n'
-              '    ctx->r7 = MEM_H(ctx->r16, 0X8);\n')
-    if body.count(anchor) != 1 or body.count('// 0x800FA5C8: lh          $a2, 0x6($s0)') != 1:
-        raise ValueError(f'{source}: changed scinfobar slot/call anchor')
-    updated = body.replace(anchor,
-        '    // 0x800FA5CC: jal         0x8008A640\n'
-        '    // 0x800FA5D0: lh          $a3, 0x8($s0)\n'
-        '    ctx->r7 = MEM_H(ctx->r16, 0X8);\n'
-        '    tooie_hud_counter_adjust(rdram, ctx);\n', 1)
-    include = '#include "funcs.h"\n'
-    if text.count(include) != 1:
-        raise ValueError(f'{source}: unexpected generated include layout for HUD counters')
-    text = text.replace(include, include +
-        'extern void tooie_hud_counter_adjust(uint8_t*, recomp_context*);\n', 1)
-    return text.replace(body, updated, 1), 1
-
-
-def apply_hud_counter_rect_hook(text, source='<generated>'):
-    """Scope RT64 rectangle/scissor alignment to the numeric callback."""
-    matches = list(re.finditer(
-        r'RECOMP_FUNC void scinfobar_entrypoint_24\([^\n]*\n.*?^;}\n',
-        text, re.S | re.M))
-    if not matches:
-        return text, 0
-    if len(matches) != 1:
-        raise ValueError(f'{source}: duplicate scinfobar callback owner')
-    body = matches[0][0]
-    if 'tooie_hud_counter_rect_begin' in body or 'tooie_hud_counter_rect_end' in body:
-        raise ValueError(f'{source}: HUD counter rectangle hooks already present')
-    if re.search(r'MEM_[A-Z]+\(0X30, ctx->r29\)|MEM_[A-Z]+\(ctx->r29, 0X30\)|0x30\(\$sp\)',
-            body, re.I):
-        raise ValueError(f'{source}: scinfobar guest-frame marker is no longer free')
-    # This hook runs before the generic observed-callsite pass adds the
-    # push/pop wrapper; anchor the original generated jalr itself.
-    anchor = '    LOOKUP_FUNC(ctx->r2)(rdram, ctx);\n'
-    if body.count(anchor) != 1 or body.count(
-            '// 0x808007D0: jalr        $v0') != 1:
-        raise ValueError(f'{source}: changed scinfobar callback anchor')
-    updated = body.replace(anchor,
-        '    tooie_hud_counter_rect_begin(rdram, ctx);\n' +
-        anchor +
-        '    tooie_hud_counter_rect_end(rdram, ctx);\n', 1)
-    include = '#include "funcs.h"\n'
-    if text.count(include) != 1:
-        raise ValueError(f'{source}: unexpected generated include layout for HUD rectangles')
-    text = text.replace(include, include +
-        'extern void tooie_hud_counter_rect_begin(uint8_t*, recomp_context*);\n'
-        'extern void tooie_hud_counter_rect_end(uint8_t*, recomp_context*);\n', 1)
-    return text.replace(body, updated, 1), 2
-
-
-def apply_egg_reticle_ortho_hook(text, source='<generated>'):
-    """Restore only the egg cursor sprite's original X matrix coefficient.
-
-    The cursor sprite applies its own inverse-aspect X scale before its draw.
-    Hook after that draw, while D_8012D554 still names its ortho matrix, so
-    no caller-wide state or world projection is changed.
-    """
-    matches = list(re.finditer(
-        r'RECOMP_FUNC void baeggcursor_entrypoint_1\([^\n]*\n.*?^;}\n',
-        text, re.S | re.M))
-    if not matches:
-        return text, 0
-    if len(matches) != 1:
-        raise ValueError(f'{source}: duplicate egg cursor draw owner')
-    body = matches[0][0]
-    if 'tooie_hud_egg_reticle_ortho_restore' in body:
-        raise ValueError(f'{source}: egg reticle ortho hook already present')
-    anchor = ('    func_800E30E0(rdram, ctx);\n'
-              '        goto after_9;\n'
-              '    // 0x808000F8: addiu       $a3, $sp, 0x30\n'
-              '    ctx->r7 = ADD32(ctx->r29, 0X30);\n'
-              '    after_9:\n')
-    if body.count(anchor) != 1:
-        raise ValueError(f'{source}: changed egg cursor sprite draw anchor')
-    body = body.replace(anchor, anchor +
-        '    tooie_hud_egg_reticle_ortho_restore(rdram, ctx);\n', 1)
-    include = '#include "funcs.h"\n'
-    if text.count(include) != 1:
-        raise ValueError(f'{source}: unexpected generated include layout for egg reticle')
-    text = text.replace(include, include +
-        'extern void tooie_hud_egg_reticle_ortho_restore(uint8_t*, recomp_context*);\n', 1)
-    return text.replace(matches[0][0], body, 1), 1
+    owners = []
+    for path in sorted(Path(directory).glob('*.c')):
+        text = path.read_text()
+        if re.search(r'\btooie_actor_draw_distance_adjust\b', text):
+            raise ValueError(f'{path}: retired native actor-distance hook remains')
+        definitions = re.findall(r'^RECOMP_FUNC void func_80101970\(', text, re.M)
+        owners += [path.name] * len(definitions)
+    if owners != ['heap_patch.c']:
+        raise ValueError(f'{directory}: ordinary actor-distance owner closure changed: {owners}')
+    return len(owners)
 
 
 def apply_cutscene_skip_input_hook(text, source='<generated>'):
@@ -1166,58 +972,200 @@ def apply_cutscene_skip_input_hook(text, source='<generated>'):
     return text.replace(body, updated, 1), 1
 
 
-def apply_music_volume_hooks(text, source='<generated>'):
-    """Pin volume hooks to Tooie's private music manager and setter.
+RETIRED_MUSIC_VOLUME_HOOKS = re.compile(r'\btooie_music_volume_(?:apply|tick)\b')
+MUSIC_VOLUME_PROVIDERS = ('func_80017404', 'func_800FB968')
 
-    func_800FB968 owns the six 0x50-byte music slots and consumes the original
-    D_801359B0 refresh byte. func_80017404 is their master-volume setter. Its
-    complete caller set is confined to that manager and its player housekeeping;
-    the separate func_800C4xxx spatial sound-effect service does not call it.
+
+def apply_music_volume_hooks(text, source='<generated>'):
+    """Retired native music-volume hook writer.
+
+    The ordinary patch image owns whole guest func_80017404 and func_800FB968.
+    This always refuses before returning any text, so a legacy caller can never
+    write generated output or backups or resurrect native hook calls.
     """
-    targets = {
-        'func_800FB968': (
-            ('    uint64_t hi = 0, lo = 0, result = 0;\n'
-             '    int c1cs = 0;\n'),
-            '    tooie_music_volume_tick(rdram, ctx);\n',
-            'extern void tooie_music_volume_tick(uint8_t*, recomp_context*);\n'),
-        'func_80017404': (
-            ('    // 0x8001744C: sh          $a1, 0x26($sp)\n'
-             '    MEM_H(0X26, ctx->r29) = ctx->r5;\n'
-             '    // 0x80017450: addiu       $a0, $v0, 0x1E0\n'),
-            '    tooie_music_volume_apply(rdram, ctx);\n',
-            'extern void tooie_music_volume_apply(uint8_t*, recomp_context*);\n'),
-    }
-    count = 0
-    declarations = []
-    for match in list(re.finditer(r'RECOMP_FUNC void (\w+)\([^\n]*\n.*?^;}\n', text, re.S | re.M)):
-        name, body = match[1], match[0]
-        if name not in targets:
-            continue
-        anchor, hook, declaration = targets[name]
-        if hook in body:
-            raise ValueError(f'{source}: music-volume hook already present: {name}')
-        if body.count(anchor) != 1:
-            raise ValueError(f'{source}: changed music-volume entry anchor: {name}')
-        if name == 'func_80017404':
-            # The original 0x80017448 and 0x8001744C stores have already
-            # preserved the unscaled low-level cache and stack copy here.
-            # Original a0 still identifies the six-player slot for Jukebox
-            # classification. Scale only a1 for the event-posting call;
-            # 0x80017460 reloads the original before housekeeping paths run.
-            replacement = anchor.replace(
-                '    // 0x80017450: addiu       $a0, $v0, 0x1E0\n',
-                hook + '    // 0x80017450: addiu       $a0, $v0, 0x1E0\n')
-        else:
-            replacement = anchor + hook
-        text = text.replace(body, body.replace(anchor, replacement, 1), 1)
-        declarations.append(declaration)
-        count += 1
-    if declarations:
-        include = '#include "funcs.h"\n'
-        if text.count(include) != 1:
-            raise ValueError(f'{source}: unexpected generated include layout for music volume')
-        text = text.replace(include, include + ''.join(declarations), 1)
-    return text, count
+    raise ValueError(f'{source}: native music-volume hooks are retired; '
+                     'func_80017404 and func_800FB968 are whole guest replacements')
+
+
+def verify_ordinary_music_composition(directory):
+    """Require one ordinary whole owner of each music provider, both in heap_patch.c, and no retired hook.
+
+    Full ordinary generation ignores both original bodies and the strict patch
+    image supplies the only replacements. A surviving original body, a second
+    replacement or any retired native music hook token fails.
+    """
+    owners = {name: [] for name in MUSIC_VOLUME_PROVIDERS}
+    for path in sorted(Path(directory).glob('*.c')):
+        text = path.read_text()
+        if RETIRED_MUSIC_VOLUME_HOOKS.search(text):
+            raise ValueError(f'{path}: retired native music-volume hook remains')
+        for name in MUSIC_VOLUME_PROVIDERS:
+            definitions = re.findall(rf'^RECOMP_FUNC void {name}\(', text, re.M)
+            owners[name] += [path.name] * len(definitions)
+    if any(files != ['heap_patch.c'] for files in owners.values()):
+        raise ValueError(f'{directory}: ordinary music owner closure changed: {owners}')
+    return sum(len(files) for files in owners.values())
+
+
+def verify_ordinary_camera_composition(directory):
+    """Require exactly one ordinary whole func_800A4878 owner, in heap_patch.c, and no retired native camera hook.
+
+    Full ordinary generation ignores the original body and the strict patch
+    image supplies the only replacement. A surviving original body, a second
+    replacement or any retired native camera hook token fails. The owner's
+    tooie_camera_get_* value imports and tooie_camera_first_person_axis are not
+    retired names.
+    """
+    owners = []
+    for path in sorted(Path(directory).glob('*.c')):
+        text = path.read_text()
+        if RETIRED_CAMERA_HOOKS.search(text):
+            raise ValueError(f'{path}: retired native camera hook remains')
+        owners += [path.name] * len(re.findall(rf'^RECOMP_FUNC void {CAMERA_ANALOG_PROVIDER}\(', text, re.M))
+    if owners != ['heap_patch.c']:
+        raise ValueError(f'{directory}: ordinary camera owner closure changed: {owners}')
+    return len(owners)
+
+
+RETIRED_CUTSCENE_HOOKS = re.compile(r'\btooie_cutscene_state_command\b')
+CUTSCENE_PROVIDER = 'func_80800018_glcutDll'
+# The logical original glcut entry. Before the merge the instrumented original body polled lifecycle here, ahead of
+# the retired native command hook and every guest prologue effect; the ordinary owner keeps that stop boundary.
+CUTSCENE_ENTRY_POLL_PC = 0x80800018
+CUTSCENE_OWNER_SIGNATURE = f'RECOMP_FUNC void {CUTSCENE_PROVIDER}(uint8_t* rdram, recomp_context* ctx) {{\n'
+CUTSCENE_ENTRY_POLL = f'    tooie_continuous_poll(rdram, ctx, 0x{CUTSCENE_ENTRY_POLL_PC:08X}u);\n'
+_GENERATED_FRAME = '    uint64_t hi = 0, lo = 0, result = 0;\n    int c1cs = 0;\n'
+_POLL_TOKEN = re.compile(r'\btooie_continuous_poll\s*\(')
+
+
+def apply_ordinary_cutscene_entry_poll(text, source='<generated>'):
+    """Restore the pre-merge entry stop boundary of the ordinary glcut owner in the strict image's emitted source.
+
+    The strict patch image emits no lifecycle poll. This pass gives the one emitted func_80800018_glcutDll owner the
+    same entry statement the ordinary instrumentation pass emits for every generated function entry, with the
+    logical original entry PC, as its first statement: an already-pending stop then propagates before the ordinary
+    preamble publishes or samples the host mirror and before any guest prologue effect. It is applied exactly once,
+    to exactly that owner, and refuses a source that already carries any continuous poll.
+    """
+    if _POLL_TOKEN.search(text):
+        raise ValueError(f'{source}: strict patch image source already carries a continuous poll')
+    head = CUTSCENE_OWNER_SIGNATURE + _GENERATED_FRAME
+    if (len(re.findall(rf'^RECOMP_FUNC void {CUTSCENE_PROVIDER}\(', text, re.M)) != 1 or
+            text.count(head) != 1):
+        raise ValueError(f'{source}: changed ordinary cutscene owner entry')
+    return text.replace(head, CUTSCENE_OWNER_SIGNATURE + CUTSCENE_ENTRY_POLL + _GENERATED_FRAME, 1), 1
+
+
+def verify_ordinary_cutscene_composition(directory):
+    """Require exactly one ordinary whole func_80800018_glcutDll owner, in heap_patch.c, and no retired native
+    cutscene command hook.
+
+    Full ordinary generation ignores the original glcut body and the strict patch image supplies the only
+    replacement. A surviving original body, a second replacement or any retired tooie_cutscene_state_command token
+    fails. The owner's tooie_cutscene_* host-mirror transports and the intro ticker's tooie_cutscene_skip_input are
+    not retired names. The owner's first statement is its one entry poll at the logical original entry
+    (apply_ordinary_cutscene_entry_poll), and heap_patch.c has no other poll.
+    """
+    owners = []
+    for path in sorted(Path(directory).glob('*.c')):
+        text = path.read_text()
+        if RETIRED_CUTSCENE_HOOKS.search(text):
+            raise ValueError(f'{path}: retired native cutscene command hook remains')
+        owners += [path.name] * len(re.findall(rf'^RECOMP_FUNC void {CUTSCENE_PROVIDER}\(', text, re.M))
+    if owners != ['heap_patch.c']:
+        raise ValueError(f'{directory}: ordinary cutscene owner closure changed: {owners}')
+    text = (Path(directory) / 'heap_patch.c').read_text()
+    if (text.count(CUTSCENE_OWNER_SIGNATURE + CUTSCENE_ENTRY_POLL) != 1 or
+            len(_POLL_TOKEN.findall(re.sub(r'//[^\n]*', '', text))) != 1):
+        raise ValueError(f'{directory}: ordinary cutscene owner entry stop boundary changed')
+    return len(owners)
+
+
+# The patch-only operations native owners call: the cheats/progression pair and the O15 session reader.
+ORDINARY_CHEATS_OPERATIONS = ('tooie_ordinary_cheats_operate', 'tooie_ordinary_progression_operate',
+                              'tooie_ordinary_practice_operate', 'tooie_ordinary_session_operate')
+# Each patch-only operation's own executable helper section (never .recomp_patch; render_wrapper_contract).
+ORDINARY_CHEATS_SECTIONS = {'tooie_ordinary_cheats_operate': '.tooie_ordinary_cheats_operations',
+                            'tooie_ordinary_progression_operate': '.tooie_ordinary_progression_operations',
+                            'tooie_ordinary_practice_operate': '.tooie_ordinary_practice_operations',
+                            'tooie_ordinary_session_operate': '.tooie_ordinary_session_operations'}
+# The session reader is a leaf: it reads original data and calls nothing, so none of its native callers (one is the
+# noexcept model draw end) can see it unwind. Its emitted body makes no direct or indirect call and has no poll.
+ORDINARY_LEAF_OPERATIONS = ('tooie_ordinary_session_operate',)
+# O15c: the Practice operation is native-invoked and not a leaf. Its emitted body calls exactly its declared
+# original callees (render_wrapper_contract PRACTICE_CALLEES), each directly, never indirectly.
+ORDINARY_CALLEE_OPERATIONS = {'tooie_ordinary_practice_operate': frozenset((
+    'bs_getCurrentState', 'func_800A7990', 'func_800EA05C', 'func_800EA090', 'func_800EA334', 'func_800F5410',
+    'func_800F54E4'))}
+_ANY_GUEST_CALL = re.compile(r'\b\w+\(rdram,\s*ctx\)')
+ORDINARY_CHEATS_TRANSPORTS = {
+    'tooie_cheats_publish_status': 'tooie_ordinary_cheats_operate',
+    'tooie_progression_publish': 'tooie_ordinary_progression_operate',
+    'tooie_progression_get_boss_environment': 'tooie_ordinary_progression_operate',
+    'tooie_progression_egg_callsite_push': 'tooie_ordinary_progression_operate',
+    'tooie_progression_egg_callsite_pop': 'tooie_ordinary_progression_operate',
+    # Outer only (the release image never references it).
+    'tooie_jiggy_checklist_publish': 'tooie_ordinary_progression_operate'}
+
+
+# The injected native tick at the bainput_update entry seam (apply_game_feature_hooks): only the ordinary entry poll
+# and the generated frame's local declarations may precede it.
+_CHEATS_TICK_SEAM = re.compile(
+    r'RECOMP_FUNC void bainput_update\(uint8_t\* rdram, recomp_context\* ctx\) \{\n'
+    r'(?:    tooie_continuous_poll\(rdram, ctx, 0x[0-9A-F]{8}u\);\n)?'
+    r'    uint64_t hi = 0, lo = 0, result = 0;\n'
+    r'    int c1cs = 0;\n'
+    r'    tooie_cheats_tick\(rdram, ctx\);\n')
+_CHEATS_TICK_DECLARATION = 'extern void tooie_cheats_tick(uint8_t*, recomp_context*);\n'
+
+
+def verify_ordinary_cheats_composition(directory):
+    """Require each patch-only operation (the cheats/progression pair and the session reader) exactly once, in
+    heap_patch.c; no generated guest body calls one (only native owners do); the session reader is a leaf with no call
+    and no poll; each ordinary transport is called only from its own
+    operation; and the native tick hook is installed exactly once at bainput_update entry: exactly one executable
+    tooie_cheats_tick token in the whole corpus (its extern declarations aside), at the injected entry seam, before
+    any guest instruction. When the strict image's semantic record is present (full generation and the hook-only
+    replay), it must name each operation's own helper section and never list an operation as an original
+    replacement."""
+    import json
+    owners = {name: [] for name in ORDINARY_CHEATS_OPERATIONS}
+    tick_hooks = []
+    tick_tokens = 0
+    for path in sorted(Path(directory).glob('*.c')):
+        text = path.read_text()
+        semantic = re.sub(r'//[^\n]*', '', text)
+        tick_tokens += (len(re.findall(r'\btooie_cheats_tick\b', semantic)) -
+                        semantic.count(_CHEATS_TICK_DECLARATION))
+        for match in re.finditer(r'^RECOMP_FUNC void (\w+)\([^\n]*\n.*?^;}\n', text, re.S | re.M):
+            name, body = match[1], re.sub(r'//[^\n]*', '', match[0])
+            if name in owners:
+                owners[name].append(path.name)
+            if name in ORDINARY_LEAF_OPERATIONS and (_ANY_GUEST_CALL.search(body) or 'LOOKUP_FUNC(' in body
+                                                     or 'tooie_continuous_poll' in body):
+                raise ValueError(f'{path}: leaf operation {name} makes a call or polls')
+            if name in ORDINARY_CALLEE_OPERATIONS and ('LOOKUP_FUNC(' in body or set(
+                    re.findall(r'\b(\w+)\(rdram,\s*ctx\)', body)) != ORDINARY_CALLEE_OPERATIONS[name]):
+                raise ValueError(f'{path}: operation {name} call closure changed')
+            if _CHEATS_TICK_SEAM.match(body):
+                tick_hooks.append(name)
+            for operation in ORDINARY_CHEATS_OPERATIONS:
+                if re.search(rf'\b{operation}\(rdram,\s*ctx\)', body):
+                    raise ValueError(f'{path}: guest body {name} calls the native-invoked operation {operation}')
+            for transport, operation in ORDINARY_CHEATS_TRANSPORTS.items():
+                if re.search(rf'\b{transport}\(rdram,\s*ctx\)', body) and name != operation:
+                    raise ValueError(f'{path}: {name} calls {transport} outside {operation}')
+    if any(files != ['heap_patch.c'] for files in owners.values()):
+        raise ValueError(f'{directory}: ordinary cheats operation closure changed: {owners}')
+    if tick_hooks != ['bainput_update'] or tick_tokens != 1:
+        raise ValueError(f'{directory}: cheats tick hook closure changed: {tick_hooks}, {tick_tokens} executable')
+    semantic = Path(directory) / 'heap-patch-products' / 'module-semantic.json'
+    if semantic.is_file():
+        facts = json.loads(semantic.read_text())
+        if (any(name in facts.get('replacements', {}) for name in ORDINARY_CHEATS_OPERATIONS)
+                or facts.get('operation_sections') != ORDINARY_CHEATS_SECTIONS):
+            raise ValueError(f'{directory}: ordinary cheats operations are not their own helper sections')
+    return sum(len(files) for files in owners.values())
 
 
 _MENU_BODIES={
@@ -1274,9 +1222,90 @@ def verify_menu_hooks(text,source='<generated>'):
         raise ValueError(f'{source}: menu hook global identifier count changed')
 
 
+BOOT_FCSR_HELPER_SIGNATURE = (
+    'RECOMP_FUNC void boot___osSetFpcCsr(uint8_t* rdram, recomp_context* ctx) {\n')
+BOOT_FCSR_OBSERVER = 'tooie_boot_fcsr_request_observed'
+BOOT_FCSR_HELPER = 'boot___osSetFpcCsr'
+# Measured selected helper identity: section, VRAM and size in bytes.
+_BOOT_FCSR_HELPER_IDENTITY = ('.boot', 0x80001BD0, 16)
+_BOOT_FCSR_READ = 'ctx->r2 = get_cop1_cs();'
+_BOOT_FCSR_WRITE = 'set_cop1_cs(ctx->r4);'
+# Measured helper statements after the generic entry poll: locals, read, write, return.
+_BOOT_FCSR_BODY = ('uint64_t hi = 0, lo = 0, result = 0;', 'int c1cs = 0;',
+                   _BOOT_FCSR_READ, _BOOT_FCSR_WRITE, 'return;')
+
+
+def observe_boot_fcsr_request(text, source='<generated>'):
+    """Record the actual requested word right after the named helper's write.
+
+    Only boot___osSetFpcCsr changes; the global set_cop1_cs primitive, which
+    persistent worker restore calls directly, is never instrumented. This runs
+    on the assembled file, after the generic pass added the helper's entry poll.
+    The call is values-only: r2 (old mode), r4, memory and the return remain.
+    """
+    if BOOT_FCSR_OBSERVER in text:
+        raise ValueError(f'{source}: boot FCSR request observer already present or foreign')
+    definitions = re.findall(r'^RECOMP_FUNC\b[^\n]*\bboot___osSetFpcCsr\s*\(', text, re.M)
+    if not definitions:
+        return text, 0
+    if len(definitions) != 1:
+        raise ValueError(f'{source}: duplicate boot FCSR helper definition')
+    if text.count(BOOT_FCSR_HELPER_SIGNATURE) != 1:
+        raise ValueError(f'{source}: changed boot FCSR helper signature')
+    match = re.search(r'^RECOMP_FUNC void boot___osSetFpcCsr\([^\n]*\n.*?^;}\n', text, re.S | re.M)
+    if not match:
+        raise ValueError(f'{source}: unterminated boot FCSR helper')
+    body = match[0]
+    semantic = re.sub(r'//[^\n]*', '', body).splitlines()[1:-1]
+    statements = [line.strip() for line in semantic if line.strip()]
+    if (sum('get_cop1_cs(' in statement for statement in statements) != 1 or
+            statements.count(_BOOT_FCSR_READ) != 1):
+        raise ValueError(f'{source}: boot FCSR helper needs exactly one get_cop1_cs read into ctx->r2')
+    if (sum('set_cop1_cs(' in statement for statement in statements) != 1 or
+            statements.count(_BOOT_FCSR_WRITE) != 1):
+        raise ValueError(f'{source}: boot FCSR helper needs exactly one set_cop1_cs write from ctx->r4')
+    if (sum(bool(re.match(r'return\b', statement)) for statement in statements) != 1 or
+            statements.count('return;') != 1):
+        raise ValueError(f'{source}: boot FCSR helper needs exactly one plain return')
+    if any(re.match(r'ctx->r4\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)', statement) for statement in statements):
+        raise ValueError(f'{source}: boot FCSR helper assigns its requested argument')
+    first = statements[0] if statements else ''
+    poll = re.fullmatch(r'tooie_continuous_poll\(rdram, ctx, 0x[0-9A-F]{8}u\);', first)
+    if not poll or tuple(statements[1:]) != _BOOT_FCSR_BODY:
+        raise ValueError(f'{source}: changed boot FCSR helper poll/read/write/return shape')
+    writes = list(re.finditer(r'^( *)set_cop1_cs\(ctx->r4\);\n', body, re.M))
+    if len(writes) != 1:
+        raise ValueError(f'{source}: changed boot FCSR helper write line')
+    write_end = writes[0].end()
+    hook = f'{writes[0][1]}{BOOT_FCSR_OBSERVER}((uint32_t)ctx->r4);\n'
+    observed = body[:write_end] + hook + body[write_end:]
+    return text[:match.start()] + observed + text[match.end():], 1
+
+
+def require_selected_boot_fcsr_helper(sections):
+    """Require exactly one selected boot___osSetFpcCsr at its measured identity.
+
+    Every selected row is checked before corpus work, so missing selection
+    metadata cannot pass as zero expected and zero observed observations.
+    """
+    rows = [(section.get('name'), function['vram'], function['size'])
+            for section in sections for function in section['functions']
+            if function['name'] == BOOT_FCSR_HELPER]
+    if len(rows) != 1:
+        raise ValueError(f'expected one selected {BOOT_FCSR_HELPER} helper, found {len(rows)}')
+    if rows[0] != _BOOT_FCSR_HELPER_IDENTITY:
+        raise ValueError(f'selected {BOOT_FCSR_HELPER} identity changed: {rows[0]}')
+
+
+def _record_expected(counts, name, expected):
+    """Store counts['expected_<name>'] and require counts[name] to equal it."""
+    counts['expected_' + name] = expected
+    assert counts[name] == counts['expected_' + name], counts
+
 def instrument(directory, sections, *, guest_native_aspect=True):
     if guest_native_aspect is not True:
         raise ValueError('guest-native aspect composition is required; legacy writers are retired')
+    require_selected_boot_fcsr_helper(sections)
     addresses={f['name']: f['vram'] for s in sections for f in s['functions']}
     menu_indices=[i for i,s in enumerate(sections) if s.get('name')=='.chgameselect']
     if len(menu_indices)>1:raise ValueError('duplicate selected chgameselect section')
@@ -1284,7 +1313,7 @@ def instrument(directory, sections, *, guest_native_aspect=True):
     stubs={f['name']:f['vram'] for s in sections for f in s['functions'] if f['name'].startswith('_') and '_entrypoint_' in f['name'] and f['size']==8}
     counts={'entries':0,'labels':0,'observed_syscall_callsites':0,'si_completion_observations':0,
             'observed_indirect_jalr':0,'observed_indirect_tail_jr':0,'observed_direct_lookup':0,
-            'widescreen_profile_hooks':0,'graphics_observations':0,'title_observations':0,'map_actor_list_observations':0,'menu_observations':0,'save_progress_pause_hooks':0,'pause_snapshot_capture_hooks':0,'game_feature_hooks':0,'first_person_analog_hooks':0,'free_camera_hooks':0,'scene_observer_hooks':0,'guest_update_observers':0,'game_delta_observers':0,'replay_timing_hooks':0,'native_aspect_hooks':0,'actor_draw_distance_hooks':0,'hud_counter_layout_hooks':0,'hud_counter_rect_hooks':0,'egg_reticle_ortho_hooks':0,'cutscene_skip_input_hooks':0,'music_volume_hooks':0}
+            'widescreen_profile_hooks':0,'graphics_observations':0,'title_observations':0,'map_actor_list_observations':0,'menu_observations':0,'save_progress_pause_hooks':0,'pause_snapshot_capture_hooks':0,'game_feature_hooks':0,'first_person_analog_hooks':0,'scene_observer_hooks':0,'guest_update_observers':0,'game_delta_observers':0,'replay_timing_hooks':0,'native_aspect_hooks':0,'cutscene_skip_input_hooks':0,'music_volume_hooks':0}
     counts['practice_form_hooks']=0
     counts['model_interpolation_hooks']=0
     counts['nest_visibility_hooks']=0
@@ -1295,12 +1324,28 @@ def instrument(directory, sections, *, guest_native_aspect=True):
     counts['gpu_node_draw_hooks']=0
     counts['camera_early_update_hooks']=0
     counts['camera_pod_recreation_hooks']=0
+    counts['boot_fcsr_request_observations']=0
     overlay_counts={'capture':0,'publish':0,'free':0,'pi_status':0,'rom_key':0}
     overlay_companion_counts={'delta':0,'validate':0}
+    pause_snapshot_sources=0
     for path in sorted(Path(directory).glob('*.c')):
         text=path.read_text()
         if re.search(r'\btooie_observe_global_settings\b', text):
             raise ValueError(f'{path}: retired global settings observer remains')
+        if re.search(r'\btooie_actor_draw_distance_adjust\b', text):
+            raise ValueError(f'{path}: retired native actor-distance hook remains')
+        if re.search(r'\btooie_hud_(?:counter_adjust|counter_rect_begin|counter_rect_end|egg_reticle_ortho_restore)\b', text):
+            raise ValueError(f'{path}: retired native HUD hook remains')
+        if RETIRED_MUSIC_VOLUME_HOOKS.search(text):
+            raise ValueError(f'{path}: retired native music-volume hook remains')
+        if RETIRED_CAMERA_HOOKS.search(text):
+            raise ValueError(f'{path}: retired native camera hook remains')
+        if RETIRED_CUTSCENE_HOOKS.search(text):
+            raise ValueError(f'{path}: retired native cutscene command hook remains')
+        if re.search(r'\btooie_(?:camera_analog_apply_after_native_update|model_nest_child_(?:begin|end)|'
+                     r'model_backpack_body_draw_(?:begin|end)|model_gpu_node_(?:begin|end)|'
+                     r'model_nest_projection_emitted|pause_snapshot_capture)\b', text):
+            raise ValueError(f'{path}: retired native hook without a selected provider remains')
         widescreen_count=verify_widescreen_profile_source(text,str(path))
         counts['widescreen_profile_hooks']+=widescreen_count
         text,graphics_count=observe_graphics(text,str(path))
@@ -1313,30 +1358,20 @@ def instrument(directory, sections, *, guest_native_aspect=True):
         counts['save_progress_pause_hooks']+=save_progress_count
         text,game_feature_count=apply_game_feature_hooks(text,str(path))
         counts['game_feature_hooks']+=game_feature_count
-        text,camera_early_count=apply_camera_early_update_hook(text,str(path))
-        counts['camera_early_update_hooks']+=camera_early_count
         text,practice_form_count=apply_practice_form_hooks(text,str(path))
         counts['practice_form_hooks']+=practice_form_count
         text,first_person_analog_count=apply_first_person_analog_hooks(text,str(path))
         counts['first_person_analog_hooks']+=first_person_analog_count
-        text,free_camera_count=apply_free_camera_hooks(text,str(path))
-        counts['free_camera_hooks']+=free_camera_count
         text,camera_pod_recreation_count=apply_camera_pod_recreation_hook(text,str(path))
         counts['camera_pod_recreation_hooks']+=camera_pod_recreation_count
         text,model_interpolation_count=apply_model_interpolation_hooks(text,str(path))
         counts['model_interpolation_hooks']+=model_interpolation_count
         text,nest_visibility_count=apply_nest_visibility_hooks(text,str(path))
         counts['nest_visibility_hooks']+=nest_visibility_count
-        text,nest_projection_count=apply_nest_projection_hooks(text,str(path))
-        counts['nest_projection_hooks']+=nest_projection_count
         text,intro_model_draw_count=apply_intro_model_draw_hooks(text,str(path))
         counts['intro_model_draw_hooks']+=intro_model_draw_count
         text,backpack_model_draw_count=apply_backpack_model_draw_hooks(text,str(path))
         counts['backpack_model_draw_hooks']+=backpack_model_draw_count
-        text,backpack_body_draw_count=apply_backpack_body_draw_hooks(text,str(path))
-        counts['backpack_body_draw_hooks']+=backpack_body_draw_count
-        text,gpu_node_draw_count=apply_gpu_node_draw_hooks(text,str(path))
-        counts['gpu_node_draw_hooks']+=gpu_node_draw_count
         text,scene_observer_count=apply_scene_observer_hooks(text,str(path))
         counts['scene_observer_hooks']+=scene_observer_count
         game_delta_count=verify_game_delta_observer(text,str(path))
@@ -1344,18 +1379,8 @@ def instrument(directory, sections, *, guest_native_aspect=True):
         native_aspect_count=verify_guest_native_aspect_source(text,str(path))
         counts['native_aspect_hooks']+=native_aspect_count
         counts['replay_timing_hooks']+=verify_replay_timing_hooks(text,str(path))
-        text,actor_distance_count=apply_actor_draw_distance_hooks(text,str(path))
-        counts['actor_draw_distance_hooks']+=actor_distance_count
-        text,hud_counter_layout_count=apply_hud_counter_layout_hook(text,str(path))
-        counts['hud_counter_layout_hooks']+=hud_counter_layout_count
-        text,hud_counter_rect_count=apply_hud_counter_rect_hook(text,str(path))
-        counts['hud_counter_rect_hooks']+=hud_counter_rect_count
-        text,egg_reticle_ortho_count=apply_egg_reticle_ortho_hook(text,str(path))
-        counts['egg_reticle_ortho_hooks']+=egg_reticle_ortho_count
         text,cutscene_skip_count=apply_cutscene_skip_input_hook(text,str(path))
         counts['cutscene_skip_input_hooks']+=cutscene_skip_count
-        text,music_volume_count=apply_music_volume_hooks(text,str(path))
-        counts['music_volume_hooks']+=music_volume_count
         lines=text.splitlines(keepends=True)
         observations=callsite_observations(lines, stubs, str(path))
         starts={}
@@ -1409,74 +1434,62 @@ def instrument(directory, sections, *, guest_native_aspect=True):
                 result.append(f'    tooie_continuous_poll(rdram, ctx, 0x{pc:08X}u);\n')
                 counts['labels']+=1
         text = ''.join(result)
+        # After the generic pass: the helper's measured shape includes its entry poll.
+        text, boot_fcsr_count = observe_boot_fcsr_request(text, str(path))
+        counts['boot_fcsr_request_observations'] += boot_fcsr_count
         counts['guest_update_observers'] += verify_guest_update_observer(text, str(path))
-        counts['pause_snapshot_capture_hooks'] += verify_pause_snapshot_capture_hook(text, str(path))
+        pause_snapshot_sources += verify_pause_snapshot_capture_hook(text, str(path))
         verify_map_actor_list_hook(text, str(path))
         verify_menu_hooks(text, str(path))
         path.write_text(text)
-    expected_si=2*int('func_8001DEE8' in addresses)+int('func_8001E170' in addresses)
+    def present(name):
+        return int(name in addresses)
+
+    expected_si=2*present('func_8001DEE8')+present('func_8001E170')
     assert counts['si_completion_observations']==expected_si,counts
     # Canonical instructions replace both PI loads, including delay-slot copies.
     # Any remaining raw MMIO expression must fail generation.
     assert overlay_counts=={'capture':1,'publish':1,'free':1,'pi_status':0,'rom_key':1},overlay_counts
     assert overlay_companion_counts=={'delta':1,'validate':1},overlay_companion_counts
-    assert counts['widescreen_profile_hooks']==int('func_80800034_glglobalsettings' in addresses),counts
+    # Checks that do not record an expected_* key.
+    assert counts['widescreen_profile_hooks']==present('func_80800034_glglobalsettings'),counts
     expected_graphics=len(set(addresses)&{'func_80014A88','func_80013E34','func_80013EF0','func_80013FE4','func_800146D8'})
     assert counts['graphics_observations']==expected_graphics,counts
-    expected_title=6*int('func_808005AC_chintroticker' in addresses)+int('func_80800738_gcfrontend' in addresses)+int('gsworldDll_entrypoint_2' in addresses)+int('gsattract_entrypoint_1' in addresses)
+    expected_title=(6*present('func_808005AC_chintroticker')+present('func_80800738_gcfrontend')
+                    +present('gsworldDll_entrypoint_2')+present('gsattract_entrypoint_1'))
     assert counts['title_observations']==expected_title,counts
-    assert counts['map_actor_list_observations']==int('gspropsDll_entrypoint_1' in addresses),counts
+    assert counts['map_actor_list_observations']==present('gspropsDll_entrypoint_1'),counts
     assert counts['menu_observations']==sum(len(value[1]) for name,value in _MENU_BODIES.items() if name in addresses),counts
-    assert counts['save_progress_pause_hooks']==int('gcnewpause_entrypoint_2' in addresses),counts
-    assert counts['pause_snapshot_capture_hooks']==int('func_800C0F8C' in addresses),counts
-    counts['expected_game_feature_hooks']=sum(int(name in addresses) for name in (
-        'bainput_update','func_80800018_glcutDll','func_800DA0B4','func_800DA188','func_800DAC10','func_800A4878'))
-    assert counts['game_feature_hooks']==counts['expected_game_feature_hooks'],counts
-    counts['expected_practice_form_hooks']=int('func_800F8B94' in addresses)+2*int('basetup_entrypoint_2' in addresses)
-    assert counts['practice_form_hooks']==counts['expected_practice_form_hooks'],counts
-    counts['expected_first_person_analog_hooks']=2*int('func_808002A4_bafpctrl' in addresses)
-    assert counts['first_person_analog_hooks']==counts['expected_first_person_analog_hooks'],counts
-    counts['expected_free_camera_hooks']=2*int('func_800E9F20' in addresses)
-    assert counts['free_camera_hooks']==counts['expected_free_camera_hooks'],counts
-    counts['expected_model_interpolation_hooks']=6*int('func_800DE498' in addresses)
-    assert counts['model_interpolation_hooks']==counts['expected_model_interpolation_hooks'],counts
-    counts['expected_nest_visibility_hooks']=int('func_80800898_chnests' in addresses)
-    assert counts['nest_visibility_hooks']==counts['expected_nest_visibility_hooks'],counts
-    counts['expected_nest_projection_hooks']=6*int('func_80800D8C_chnests' in addresses)
-    assert counts['nest_projection_hooks']==counts['expected_nest_projection_hooks'],counts
-    counts['expected_backpack_body_draw_hooks']=2*int('func_80092444' in addresses)
-    assert counts['backpack_body_draw_hooks']==counts['expected_backpack_body_draw_hooks'],counts
-    counts['expected_gpu_node_draw_hooks']=2*int('func_800DE2A4' in addresses)
-    assert counts['gpu_node_draw_hooks']==counts['expected_gpu_node_draw_hooks'],counts
-    counts['expected_camera_early_update_hooks']=int('func_800A4878' in addresses)
-    assert counts['camera_early_update_hooks']==counts['expected_camera_early_update_hooks'],counts
-    counts['expected_intro_model_draw_hooks']=6*int('func_80803A78_chintrochar' in addresses)
-    assert counts['intro_model_draw_hooks']==counts['expected_intro_model_draw_hooks'],counts
-    counts['expected_scene_observer_hooks']=int('func_800EA05C' in addresses)+12*int('func_800A72A4' in addresses)
-    assert counts['scene_observer_hooks']==counts['expected_scene_observer_hooks'],counts
-    counts['expected_guest_update_observers']=int('func_800A73F4' in addresses)
-    assert counts['guest_update_observers']==counts['expected_guest_update_observers'],counts
-    counts['expected_game_delta_observers']=int('func_800123F4' in addresses)
-    assert counts['game_delta_observers']==counts['expected_game_delta_observers'],counts
-    counts['expected_replay_timing_hooks']=(
-        2*int('func_8001608C' in addresses)+2*int('func_800151BC' in addresses))
-    assert counts['replay_timing_hooks']==counts['expected_replay_timing_hooks'],counts
+    assert counts['save_progress_pause_hooks']==present('gcnewpause_entrypoint_2'),counts
+    # No selected native snapshot observer: zero hooks, and every present original body is verified.
+    assert counts['pause_snapshot_capture_hooks']==0,counts
+    assert pause_snapshot_sources==present('func_800C0F8C'),counts
+    # Checks that record counts['expected_<name>']; this order is the returned key order.
+    # func_800A4878 and func_80800018_glcutDll are the ordinary strict image's whole guest owners, never native hook
+    # targets: each original body is ignored and the native cutscene command hook is retired.
+    _record_expected(counts,'game_feature_hooks',sum(present(name) for name in (
+        'bainput_update','func_800DA0B4','func_800DA188','func_800DAC10')))
+    _record_expected(counts,'practice_form_hooks',present('func_800F8B94')+2*present('basetup_entrypoint_2'))
+    _record_expected(counts,'first_person_analog_hooks',2*present('func_808002A4_bafpctrl'))
+    _record_expected(counts,'model_interpolation_hooks',5*present('func_800DE498'))
+    _record_expected(counts,'nest_visibility_hooks',present('func_80800898_chnests'))
+    # The selected product supplies no native owner for these extra brackets/updates.
+    _record_expected(counts,'nest_projection_hooks',0)
+    _record_expected(counts,'backpack_body_draw_hooks',0)
+    _record_expected(counts,'gpu_node_draw_hooks',0)
+    _record_expected(counts,'camera_early_update_hooks',0)
+    _record_expected(counts,'intro_model_draw_hooks',6*present('func_80803A78_chintrochar'))
+    _record_expected(counts,'scene_observer_hooks',present('func_800EA05C')+12*present('func_800A72A4'))
+    _record_expected(counts,'guest_update_observers',present('func_800A73F4'))
+    _record_expected(counts,'game_delta_observers',present('func_800123F4'))
+    _record_expected(counts,'replay_timing_hooks',2*present('func_8001608C')+2*present('func_800151BC'))
     counts['guest_native_aspect']=True
-    counts['guest_native_aspect_replacement_required']=int('func_80015D14' in addresses)
-    counts['expected_native_aspect_hooks']=0
-    assert counts['native_aspect_hooks']==counts['expected_native_aspect_hooks'],counts
-    counts['expected_actor_draw_distance_hooks']=2*int('func_80101970' in addresses)
-    assert counts['actor_draw_distance_hooks']==counts['expected_actor_draw_distance_hooks'],counts
-    counts['expected_hud_counter_layout_hooks']=int('func_800FA508' in addresses)
-    assert counts['hud_counter_layout_hooks']==counts['expected_hud_counter_layout_hooks'],counts
-    counts['expected_hud_counter_rect_hooks']=2*int('scinfobar_entrypoint_24' in addresses)
-    assert counts['hud_counter_rect_hooks']==counts['expected_hud_counter_rect_hooks'],counts
-    counts['expected_egg_reticle_ortho_hooks']=int('baeggcursor_entrypoint_1' in addresses)
-    assert counts['egg_reticle_ortho_hooks']==counts['expected_egg_reticle_ortho_hooks'],counts
-    counts['expected_cutscene_skip_input_hooks']=int('func_808005AC_chintroticker' in addresses)
-    assert counts['cutscene_skip_input_hooks']==counts['expected_cutscene_skip_input_hooks'],counts
-    counts['expected_music_volume_hooks']=sum(int(name in addresses) for name in (
-        'func_800FB968','func_80017404'))
-    assert counts['music_volume_hooks']==counts['expected_music_volume_hooks'],counts
+    counts['guest_native_aspect_replacement_required']=present('func_80015D14')
+    _record_expected(counts,'native_aspect_hooks',0)
+    _record_expected(counts,'cutscene_skip_input_hooks',present('func_808005AC_chintroticker'))
+    # Retired: the ordinary image's whole guest providers own the music operation.
+    _record_expected(counts,'music_volume_hooks',0)
+    # The selected helper was required before corpus work; exactly one observation must exist.
+    _record_expected(counts,'boot_fcsr_request_observations',1)
     counts['overlay_hooks']=overlay_counts
     return counts

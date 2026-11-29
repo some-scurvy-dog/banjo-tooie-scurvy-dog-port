@@ -9,7 +9,7 @@ from elftools.elf.elffile import ELFFile
 
 HELPERS = ('tooie_baseline_widescreen_frame', 'tooie_baseline_cutscene_command',
            'tooie_baseline_cutscene_ticker_claim', 'tooie_baseline_cutscene_ticker_retire')
-STATE_BYTES = 12  # generation, glcut cause, ticker owner
+STATE_FIELD_BYTES = 12  # generation, glcut cause, ticker owner: the words the owners read and write
 IMPORTS = ('set_widescreen', 'func_800DA298',
            'tooie_baseline_presentation_settings', 'tooie_baseline_presentation_publish')
 
@@ -97,9 +97,14 @@ def main():
         symbols = {s.name: s for s in elf.get_section_by_name('.symtab').iter_symbols() if s.name}
         state = symbols['tooie_baseline_cutscene_state']
         section = elf.get_section(state['st_shndx'])
-        offset = state['st_value'] - section['sh_addr']
-        assert state['st_size'] == STATE_BYTES and section.data()[offset:offset + STATE_BYTES] == bytes(STATE_BYTES)
         assert section.name == '.baseline_host_state'
+        # Same-run named symbol and its actual initialized span; the runner loads exactly these bytes.
+        assert section['sh_type'] == 'SHT_PROGBITS' and section['sh_flags'] & 3 == 3
+        state_bytes = state['st_size']
+        offset = state['st_value'] - section['sh_addr']
+        assert state_bytes >= STATE_FIELD_BYTES and state['st_value'] % 4 == 0 and 0 <= offset
+        assert offset + state_bytes <= section['sh_size']
+        state_initial = section.data()[offset:offset + state_bytes]
         for name in HELPERS:
             assert elf.get_section(symbols[name]['st_shndx']).name == '.baseline_host_helpers'
         pc, cause, register = cause_predicate(elf, symbols[HELPERS[0]], state['st_value'] + 4, state['st_value'] + 8)
@@ -129,13 +134,16 @@ def main():
             f'void {name}(uint8_t*, recomp_context*);\n' for name in (*HELPERS, *IMPORTS)) + '}\n',
         'widescreen_owner_facts.h': ('#pragma once\n' +
             f'#define WIDE_OWNER_STATE 0x{state_address:08X}u\n' +
+            f'#define WIDE_OWNER_STATE_BYTES {state_bytes}u\n' +
+            '#define WIDE_OWNER_STATE_INITIAL {' + ', '.join(f'0x{b:02X}u' for b in state_initial) + '}\n' +
             f'#define WIDE_OWNER_HALFWORD 0x{wide:08X}u\n'),
     }
     for name, value in outputs.items():
         (out / name).write_text(value, encoding='utf-8', newline='\n')
     custody = dict(candidate_sha256=hashlib.sha256(args.candidate.read_bytes()).hexdigest(),
                    elf_sha256=hashlib.sha256(args.elf.read_bytes()).hexdigest(),
-                   state_address=state_address, state_bytes=STATE_BYTES, widescreen_halfword=wide,
+                   state_address=state_address, state_bytes=state_bytes,
+                   state_initial_sha256=hashlib.sha256(state_initial).hexdigest(), widescreen_halfword=wide,
                    mutant_predicate_pc=pc, mutant_predicate_register=register,
                    mutant_cause_register=cause,
                    data_symbols_sha256=hashlib.sha256(args.candidate.with_name('data.syms.toml').read_bytes()).hexdigest(),

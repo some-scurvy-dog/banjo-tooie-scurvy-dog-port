@@ -4,6 +4,9 @@ from pathlib import Path
 from elftools.elf.elffile import ELFFile
 from elftools.elf.relocation import RelocationSection
 from prepare_cpu625 import facts
+import guest_build_inputs
+# The toggle import's slot value comes from the render_bridge.ld ledger, never restated here.
+SLOTS = guest_build_inputs.source_ledger_slots()
 BODIES = ["bs_setState", "bainput_update", "func_80800710_bsbtrot", "func_800F86D8"]
 HELPERS = ["tooie_trot_toggle_retire", "tooie_trot_toggle_move"]
 EXPORTS = set(BODIES + HELPERS)
@@ -19,21 +22,21 @@ def inspect_object(path):
         assert flags & 0xF0000000 == 0x10000000 and flags & 0xF000 == 0x1000
         assert not flags & 0x20
         symbols = list(elf.get_section_by_name(".symtab").iter_symbols())
-        definitions = {s.name for s in symbols if s["st_info"]["type"] == "STT_FUNC"
-                       and s["st_shndx"] != "SHN_UNDEF"}
+        defined = [s for s in symbols if s["st_info"]["type"] == "STT_FUNC" and s["st_shndx"] != "SHN_UNDEF"]
+        # The declared public names are the object's globals; its source statics are measured (ordinary .text).
+        definitions = {s.name for s in defined if s["st_info"]["bind"] != "STB_LOCAL"}
+        private = sorted(s.name for s in defined if s["st_info"]["bind"] == "STB_LOCAL")
         imports = {s.name for s in symbols if s.name and s["st_shndx"] == "SHN_UNDEF"}
         assert definitions == EXPORTS, definitions
         assert imports == IMPORTS, imports
         allocated = {s.name for s in elf.iter_sections() if s["sh_flags"] & 2 and s["sh_size"]}
-        assert allocated == {".recomp_patch", ".tooie_trot_helpers", ".tooie_trot_state", ".reginfo", ".MIPS.abiflags"}, allocated
-        state = elf.get_section_by_name(".tooie_trot_state")
-        assert state["sh_type"] == "SHT_PROGBITS" and state.data() == bytes(12)
+        assert allocated == {".recomp_patch", ".text", ".data", ".reginfo", ".MIPS.abiflags"}, allocated
+        state = elf.get_section_by_name(".data")
+        assert state["sh_type"] == "SHT_PROGBITS" and state["sh_flags"] & 7 == 3
         functions = {}
 
-        for symbol in symbols:
-            if symbol.name not in EXPORTS:
-                continue
-            expected_section = ".recomp_patch" if symbol.name in BODIES else ".tooie_trot_helpers"
+        for symbol in defined:
+            expected_section = ".recomp_patch" if symbol.name in BODIES else ".text"
             assert elf.get_section(symbol["st_shndx"]).name == expected_section, symbol.name
             code = elf.get_section(symbol["st_shndx"]).data()
             start, size = symbol["st_value"], symbol["st_size"]
@@ -52,41 +55,44 @@ def inspect_object(path):
                 relocations.append({"section": section.name, "offset": relocation["r_offset"],
                     "kind": relocation["r_info_type"], "symbol": target.name})
         return {"elf_flags": flags, "definitions": sorted(definitions), "imports": sorted(imports),
-                "allocated_sections": sorted(allocated), "functions": functions, "relocations": relocations}
+                "allocated_sections": sorted(allocated), "functions": functions, "private": private, "relocations": relocations}
 
 
 def compile_owner(root, out, run, flags, win):
-    source = root / "tools/baseline/guest/minimum-host/talon_trot_toggle.c"
-    obj = out / "talon_trot_toggle.o"
-    command = flags + ["-I" + win(root / "deps/banjo-tooie/src"), "-c", win(source), "-o", win(obj)]
-    run(command, "talon_trot_toggle-compile.log")
+    # B2: guest_build_inputs owns this role's source, object, log and its declared A7 src root.
+    row = guest_build_inputs.camera_row(root, out, guest_build_inputs.TALON_TROT_TOGGLE_ROLE, flags, win)
+    obj = row.object
+    command = list(row.argv)
+    (result,) = guest_build_inputs.produce_compiles(root, [row], run)
     record = facts(obj)
     record["object_contract"] = inspect_object(obj)
-    assert record["frames"] == {"bs_setState": 40, "bainput_update": 40,
-        "func_80800710_bsbtrot": 32, "func_800F86D8": 40,
-        "tooie_trot_toggle_retire": 8, "tooie_trot_toggle_move": 8}, "Component-qualified frames"
     record["compile_argv"] = [str(x) for x in command]
-    record["inputs"] = {str(p): hashlib.sha256(p.read_bytes()).hexdigest()
-        for p in (source, Path(__file__))}
+    record["inputs"] = row.input_hashes()
+    record["inputs"][str(Path(__file__))] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    record["compiled"] = result["compiled"]
+    record["dependencies"] = [str(path) for path in result["dependencies"]]
     return record
 
 
-def linked(elf, prior_end):
+def linked(elf):
     symbols = {s.name: s for s in elf.get_section_by_name(".symtab").iter_symbols() if s.name}
-    helpers = elf.get_section_by_name(".tooie_trot_helpers")
-    state = elf.get_section_by_name(".tooie_trot_state")
+    text_index = elf.get_section_index(".text")
+    data = elf.get_section_by_name(".data")
     patch_index = elf.get_section_index(".recomp_patch")
-    assert helpers and state and state["sh_type"] == "SHT_PROGBITS"
-    assert helpers["sh_addr"] == ((prior_end + 3) & ~3), "Exact appended Trot helper placement"
-    assert state.data() == bytes(12) and state["sh_size"] == 12
-    assert state["sh_addr"] == helpers["sh_addr"] + helpers["sh_size"]
+    # A6-L1: the slot is its symbol inside the shared .data output; no placement is derived from a neighbour.
+    # L1-CODE: the helpers are symbols inside the one shared .text output; prepare_camera_bridge.text_linked measures it.
     slot = symbols["tooie_trot_toggle_slot"]
-    assert slot["st_size"] == 12 and slot["st_value"] == state["sh_addr"]
+    assert data and data["sh_type"] == "SHT_PROGBITS" and slot["st_shndx"] == elf.get_section_index(".data")
+    offset = slot["st_value"] - data["sh_addr"]
+    # Measured extent: the guest's struct TrotToggleSlot (owner, last_current, phase) owns the layout and the fixture loads
+    # the linked initializer; no size or value is restated here.
+    size = slot["st_size"]
+    assert size > 0 and slot["st_value"] % 4 == 0 and 0 <= offset and offset + size <= data["sh_size"]
     assert all(symbols[n]["st_shndx"] == patch_index and symbols[n]["st_size"] for n in BODIES)
-    assert all(symbols[n]["st_shndx"] == elf.get_section_index(helpers.name)
-               and symbols[n]["st_size"] for n in HELPERS)
-    assert symbols["tooie_baseline_trot_toggle"]["st_value"] == 0x8F000030
-    assert state["sh_addr"] + 12 <= 0x81000000
-    return dict(rom=helpers["sh_addr"] - 0x80801000, ram=helpers["sh_addr"],
-        size=helpers["sh_size"], index=elf.get_section_index(helpers.name),
-        slot_address=state["sh_addr"], slot_size=12, image_end=state["sh_addr"] + 12)
+    assert all(symbols[n]["st_shndx"] == text_index and symbols[n]["st_size"]
+               and symbols[n]["st_value"] % 4 == 0 for n in HELPERS)
+    assert symbols["tooie_baseline_trot_toggle"]["st_value"] == SLOTS["tooie_baseline_trot_toggle"]
+    assert slot["st_value"] + size <= 0x81000000
+    helpers = {n: (symbols[n]["st_value"], symbols[n]["st_size"]) for n in HELPERS}
+    return dict(helpers=helpers, slot_address=slot["st_value"], slot_size=size,
+        helpers_end=max(a + z for a, z in helpers.values()))

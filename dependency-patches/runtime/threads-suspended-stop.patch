@@ -1,0 +1,50 @@
+--- a/ultramodern/src/threads.cpp
++++ b/ultramodern/src/threads.cpp
+@@ -233,7 +233,17 @@
+ 
+     // If this is a game thread, insert the new thread into the running queue and then check the running queue.
+     if (thread_self) {
+-        ultramodern::schedule_running_thread(PASS_RDRAM t_);
++        // A stopped message waiter keeps its former queue. Reinsert it before selecting that queue's head,
++        // matching libultra's stopped-thread restart: priority/FIFO selection may wake a different waiter.
++        // Its receive/send loop rechecks the condition; no message or free slot is manufactured here.
++        if (t->state == OSThreadState::STOPPED && t->queue != NULLPTR && t->queue != ultramodern::running_queue) {
++            const auto wait_queue = t->queue;
++            t->state = OSThreadState::BLOCKED;
++            ultramodern::thread_queue_insert(PASS_RDRAM wait_queue, t_);
++            ultramodern::schedule_running_thread(PASS_RDRAM ultramodern::thread_queue_pop(PASS_RDRAM wait_queue));
++        } else {
++            ultramodern::schedule_running_thread(PASS_RDRAM t_);
++        }
+         ultramodern::check_running_queue(PASS_RDRAM1);
+     }
+     // Otherwise, immediately start the thread and terminate this one.
+@@ -272,10 +282,27 @@
+     }
+     // Check if the thread is stopping itself (arg is null or thread_self).
+     if (t_ == thread_self) {
++        OSThread* t = TO_PTR(OSThread, t_);
++        t->state = OSThreadState::STOPPED;
++        t->queue = NULLPTR;
+         ultramodern::run_next_thread_and_wait(PASS_RDRAM1);
+     }
+     else {
+-        assert(false);
++        if (!ultramodern::is_game_thread()) {
++            fprintf(stderr, "osStopThread nonself requires a guest caller\n");
++            fflush(stderr);
++            throw std::runtime_error("osStopThread nonself requires a guest caller");
++        }
++        OSThread* t = TO_PTR(OSThread, t_);
++        if (t->state == OSThreadState::STOPPED) return;
++        if ((t->state != OSThreadState::QUEUED && t->state != OSThreadState::BLOCKED)
++            || t->queue == NULLPTR || t->context == nullptr
++            || !ultramodern::thread_queue_remove(PASS_RDRAM t->queue, t_)) {
++            fprintf(stderr, "osStopThread target is not in a suspended queue\n");
++            fflush(stderr);
++            throw std::runtime_error("osStopThread target is not in a suspended queue");
++        }
++        t->state = OSThreadState::STOPPED;
+     }
+ }
+ 

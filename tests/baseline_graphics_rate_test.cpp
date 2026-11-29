@@ -96,8 +96,18 @@ int main() try {
     const std::array<uint32_t,13> rates={30,20,60,0xFFFF,0xFFFF,0xFFFF,30,30, 20,60,4,30,30};
     for(unsigned i=0;i<samples.size();++i) {
         // Calls 6 and 7 deliberately reuse the same slot and equal sample.
-        const unsigned index=i==7?0:i%2;const uint32_t selected=tail+24*index,other=tail+24*(1-index);
-        std::array<uint32_t,6> untouched{};for(unsigned k=0;k<6;++k)untouched[k]=word(rdram,other+4*k);
+        unsigned index;
+        if(i==7) {
+            index=0;   // repeats slot 0 after i==6: selection must come from the halfword, not alternation
+        } else {
+            index=i%2;
+        }
+        const uint32_t selected=tail+24*index;
+        const uint32_t other=tail+24*(1-index);
+        std::array<uint32_t,6> untouched{};
+        for(unsigned k=0;k<6;++k) {
+            untouched[k]=word(rdram,other+4*k);
+        }
         put(rdram,demo,pendings[i]);put(rdram,demo+4,actives[i]);
         MEM_H(0,guest(measured))=int16_t(53); // A long completed period must not reach the hint.
         sample=samples[i];reads=resets=0;put(rdram,store,root);MEM_H(0,guest(0x8007BEDA))=int16_t(index);

@@ -1,0 +1,296 @@
+{
+  "status": "MEASURED_CULL_CLOSURE_NOT_OPERATION_PASS",
+  "pins": {
+    "boot.c": "1141b02b56611bf9e8c1d18332f55065d344cc2b52230c1ca8ad8f2cc3d834ab",
+    "boot.bin": "ad3946cd05437b711a75f761317b5b842d1d2fa44adbd46a0c56e9f9c91e69ee",
+    "boot.elf": "cdb6e01bd5469f78e238b2e0f146123e81e514bd5da7eee6343523087b345e00"
+  },
+  "source_inputs": {
+    "patches/model_cull_lod.c": "7a49f491127cf7b5db3a3a8d27e6761e2119a84ff2aa8984775688b0b58f3e22",
+    "patches/model_cull_lod.h": "0214e1787193eefa01858d8ab732af680c072082562ca8ff8f7b020398024017"
+  },
+  "cull_object_sha256": "8c0e835a61389672a1cdb15ad9db0febe183b8be0ed66d9ea4d7002c5775a0fa",
+  "profile": {
+    "TOOIE_BK_PIPELINE": 1,
+    "TOOIE_ACTOR_PALETTE": 1,
+    "TOOIE_PRE_BACKGROUND": 1
+  },
+  "image_origin": 2155876352,
+  "image_bytes": 2198000,
+  "roots": [
+    "func_800DD214",
+    "func_800DD2E8",
+    "func_800DD37C",
+    "func_800DDC28",
+    "func_800DDD14",
+    "func_800DDDC4",
+    "func_800DDF14",
+    "func_800DDFA0",
+    "tooie_bk_lod_distance",
+    "tooie_bk_bbox_visible"
+  ],
+  "functions": {
+    "func_800DD214": {
+      "elf_symbol": "func_800DD214",
+      "address": 2158053528,
+      "bytes": 256,
+      "section": ".recomp_force_patch",
+      "frame_bytes": 40,
+      "direct_calls": [
+        "func_800DE2A4",
+        "func_800193C4",
+        "func_800EEB40",
+        "tooie_bk_lod_distance",
+        "func_800DE2A4"
+      ],
+      "indirect_calls": [],
+      "body_sha256": "fd375edf16b2c86b4846eb166ec83fdf60ed9c6eb7357e59d77ae58b8b8a4523"
+    },
+    "func_800DD2E8": {
+      "elf_symbol": "func_800DD2E8",
+      "address": 2158053784,
+      "bytes": 196,
+      "section": ".recomp_force_patch",
+      "frame_bytes": 40,
+      "direct_calls": [
+        "func_800DC580",
+        "func_800EEB40",
+        "tooie_bk_lod_distance",
+        "func_800DE2A4"
+      ],
+      "indirect_calls": [],
+      "body_sha256": "523c12e9c5c7733eabed9ec0bad625831249dfa4f2593961da62ca31a924c620"
+    },
+    "func_800DD37C": {
+      "elf_symbol": "func_800DD37C",
+      "address": 2158053980,
+      "bytes": 196,
+      "section": ".recomp_force_patch",
+      "frame_bytes": 40,
+      "direct_calls": [
+        "func_800DC5BC",
+        "func_800EEB40",
+        "tooie_bk_lod_distance",
+        "func_800DE2A4"
+      ],
+      "indirect_calls": [],
+      "body_sha256": "fe084ac318678001c68d2bc7dfe1e6061b4ce434ff42f4c69f899314632c8f1d"
+    },
+    "func_800DDC28": {
+      "elf_symbol": "func_800DDC28",
+      "address": 2158054176,
+      "bytes": 272,
+      "section": ".recomp_force_patch",
+      "frame_bytes": 56,
+      "direct_calls": [
+        "func_800E3D0C",
+        "tooie_bk_bbox_visible",
+        "func_800DE2A4"
+      ],
+      "indirect_calls": [],
+      "body_sha256": "a3b7be68faf7b79c60f5b85f4ced968c201a27db895b33881cff6a04be3e1836"
+    },
+    "func_800DDD14": {
+      "elf_symbol": "func_800DDD14",
+      "address": 2158054448,
+      "bytes": 232,
+      "section": ".recomp_force_patch",
+      "frame_bytes": 72,
+      "direct_calls": [
+        "func_800EE88C",
+        "func_800EE88C",
+        "func_800EF334",
+        "func_800EF334",
+        "func_800EF04C",
+        "func_800EF04C",
+        "func_800E3D0C",
+        "tooie_bk_bbox_visible",
+        "func_800DE2A4"
+      ],
+      "indirect_calls": [],
+      "body_sha256": "2d7f64118bebeac2d9e05065dad6b2ce873715f38b56a3630409ed4286e211c3"
+    },
+    "func_800DDDC4": {
+      "elf_symbol": "func_800DDDC4",
+      "address": 2158054680,
+      "bytes": 312,
+      "section": ".recomp_force_patch",
+      "frame_bytes": 56,
+      "direct_calls": [
+        "func_800EE88C",
+        "func_800ADE2C",
+        "func_80019AA0",
+        "func_80019224",
+        "mlMtxPop",
+        "func_800EF334",
+        "func_80019224",
+        "func_800E3E8C",
+        "tooie_bk_bbox_visible",
+        "func_800DE2A4"
+      ],
+      "indirect_calls": [],
+      "body_sha256": "902e33cd6912e20fe3ac8f9480db846766cc59fcc07c7ed083e46639e4ca3f14"
+    },
+    "func_800DDF14": {
+      "elf_symbol": "func_800DDF14",
+      "address": 2158054992,
+      "bytes": 188,
+      "section": ".recomp_force_patch",
+      "frame_bytes": 56,
+      "direct_calls": [
+        "func_800EE88C",
+        "func_800EF334",
+        "func_800E3E8C",
+        "tooie_bk_bbox_visible",
+        "func_800DE2A4"
+      ],
+      "indirect_calls": [],
+      "body_sha256": "4cc4c8df79d9edd18d8c0fb5620c68198cb00660ad1f1d84c03087b324453956"
+    },
+    "func_800DDFA0": {
+      "elf_symbol": "func_800DDFA0",
+      "address": 2158055180,
+      "bytes": 204,
+      "section": ".recomp_force_patch",
+      "frame_bytes": 56,
+      "direct_calls": [
+        "func_800EE88C",
+        "func_800EF334",
+        "func_800EF04C",
+        "func_800E3E8C",
+        "tooie_bk_bbox_visible",
+        "func_800DE2A4"
+      ],
+      "indirect_calls": [],
+      "body_sha256": "29ecc2e51057f4fa863086a1ce61e12365c2da578349b4b5522eb6e51f811540"
+    },
+    "tooie_bk_lod_distance": {
+      "elf_symbol": "tooie_bk_lod_distance",
+      "address": 2155973644,
+      "bytes": 44,
+      "section": ".player_helper",
+      "frame_bytes": 8,
+      "direct_calls": [],
+      "indirect_calls": [],
+      "body_sha256": "e38b07496574140b6f6a24edef8bc1800ec2cb5ee65e0d59fd75c0f07d15c8f6"
+    },
+    "tooie_bk_bbox_visible": {
+      "elf_symbol": "tooie_bk_bbox_visible",
+      "address": 2155974076,
+      "bytes": 40,
+      "section": ".player_helper",
+      "frame_bytes": 8,
+      "direct_calls": [],
+      "indirect_calls": [],
+      "body_sha256": "c3493b6e86f959f53e9dc1517b5d730d2be6eedd90548d21ae842895a809ca3a"
+    }
+  },
+  "original_services": [
+    "func_80019224",
+    "func_800193C4",
+    "func_80019AA0",
+    "func_800ADE2C",
+    "func_800DC580",
+    "func_800DC5BC",
+    "func_800E3D0C",
+    "func_800E3E8C",
+    "func_800EE88C",
+    "func_800EEB40",
+    "func_800EF04C",
+    "func_800EF334",
+    "mlMtxPop"
+  ],
+  "component_boundaries": {
+    "func_800DE2A4": {
+      "role": "Same-image graph component boundary; deliberately doubled in finite cull fixture",
+      "original_vram": 2148393636,
+      "linked_address": 2158050532,
+      "section": ".recomp_force_patch",
+      "body_extracted": false
+    }
+  },
+  "original_data_views": [
+    {
+      "name": "D_8012C948",
+      "address": 2148714824,
+      "source_view": "render_context",
+      "source_view_bytes": 60,
+      "symbol_size": 0,
+      "section": "original_absolute_reference",
+      "whole_allocation_claim": false,
+      "provenance": "Current data.syms.toml exact single original identity; qualified C/H prefix and SOURCE_FACTS original BSS facts; no allocation size claim."
+    },
+    {
+      "name": "D_8012CA38",
+      "address": 2148715064,
+      "source_view": "ordinal_pair",
+      "source_view_bytes": 4,
+      "symbol_size": 0,
+      "section": ".core2_bss",
+      "whole_allocation_claim": false,
+      "provenance": "Current data.syms.toml exact single original identity; qualified C/H prefix and SOURCE_FACTS original BSS facts; no allocation size claim."
+    },
+    {
+      "name": "D_8012CE58",
+      "address": 2148716120,
+      "source_view": "address_only",
+      "source_view_bytes": 0,
+      "symbol_size": 0,
+      "section": "original_absolute_reference",
+      "whole_allocation_claim": false,
+      "provenance": "Current data.syms.toml exact single original identity; qualified C/H prefix and SOURCE_FACTS original BSS facts; no allocation size claim."
+    },
+    {
+      "name": "D_8012CE98",
+      "address": 2148716184,
+      "source_view": "vector3",
+      "source_view_bytes": 12,
+      "symbol_size": 0,
+      "section": ".core2_bss",
+      "whole_allocation_claim": false,
+      "provenance": "Current data.syms.toml exact single original identity; qualified C/H prefix and SOURCE_FACTS original BSS facts; no allocation size claim."
+    },
+    {
+      "name": "D_8012CF60",
+      "address": 2148716384,
+      "source_view": "vector3",
+      "source_view_bytes": 12,
+      "symbol_size": 0,
+      "section": ".core2_bss",
+      "whole_allocation_claim": false,
+      "provenance": "Current data.syms.toml exact single original identity; qualified C/H prefix and SOURCE_FACTS original BSS facts; no allocation size claim."
+    },
+    {
+      "name": "D_8012CF70",
+      "address": 2148716400,
+      "source_view": "vector3",
+      "source_view_bytes": 12,
+      "symbol_size": 0,
+      "section": ".core2_bss",
+      "whole_allocation_claim": false,
+      "provenance": "Current data.syms.toml exact single original identity; qualified C/H prefix and SOURCE_FACTS original BSS facts; no allocation size claim."
+    },
+    {
+      "name": "D_8012CF80",
+      "address": 2148716416,
+      "source_view": "vector3",
+      "source_view_bytes": 12,
+      "symbol_size": 0,
+      "section": ".core2_bss",
+      "whole_allocation_claim": false,
+      "provenance": "Current data.syms.toml exact single original identity; qualified C/H prefix and SOURCE_FACTS original BSS facts; no allocation size claim."
+    }
+  ],
+  "relocation_sections": [],
+  "direct_stack_bound": 80,
+  "direct_deepest_chain": [
+    "func_800DDD14",
+    "tooie_bk_bbox_visible"
+  ],
+  "fixture_shape": {
+    "max_active_owners": 2,
+    "incoming_home_bytes": 16,
+    "stack_bytes": 160
+  },
+  "limits": "Measured actual current61 image closure only. Original services and DE2A4 component are declared doubles; no whole graph, arbitrary recursion, original math, renderer or player acceptance."
+}

@@ -6,6 +6,10 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <thread>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace {
 std::string read_file(const std::filesystem::path& file) {
@@ -92,6 +96,75 @@ int main() {
     assert(config::recovery_notice().empty());
     config::initialize(fresh);
     assert(config::get_int("main_volume", 0) == 23);
+
+    // The automatic per-frame path (menu::tick -> flush(true)) honours the retry backoff:
+    // after one failed write, repeated ticks perform no write until the window ends, then
+    // the same automatic call retries and succeeds.
+    {
+        config::initialize(fresh);
+        const auto primary = fresh / "tooie_imgui.json";
+        const auto before_ticks = read_file(primary);
+        std::filesystem::create_directory(blocked_temp);
+        config::set_int("main_volume", 24);
+        assert(!config::flush(true));
+        std::filesystem::remove(blocked_temp);
+        for (int tick = 0; tick < 240; ++tick) assert(!config::flush(true));
+        assert(read_file(primary) == before_ticks);
+        assert(!config::recovery_notice().empty());
+        std::this_thread::sleep_for(std::chrono::milliseconds(5200));
+        assert(config::flush(true));
+        assert(config::recovery_notice().empty());
+        config::initialize(fresh);
+        assert(config::get_int("main_volume", 0) == 24);
+    }
+#ifdef _WIN32
+    // Backup custody in the rename fallback. Handles opened without FILE_SHARE_DELETE make
+    // the direct replace fail, which is the only way to reach the fallback on Windows.
+    {
+        // Locked primary: the prior backup and the primary both survive the refused write.
+        const auto locked = root / "locked-primary";
+        config::initialize(locked);
+        config::set_int("main_volume", 31);
+        assert(config::flush());
+        const auto primary = locked / "tooie_imgui.json";
+        const auto backup = locked / "tooie_imgui.json.bak";
+        write_file(backup, R"({"main_volume":7})");
+        const auto prior_primary = read_file(primary);
+        const auto prior_backup = read_file(backup);
+        const HANDLE hold = CreateFileW(primary.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        assert(hold != INVALID_HANDLE_VALUE);
+        config::set_int("main_volume", 32);
+        const bool saved_while_locked = config::flush();
+        CloseHandle(hold);
+        assert(!saved_while_locked);
+        assert(read_file(primary) == prior_primary);
+        assert(read_file(backup) == prior_backup);
+        assert(config::flush());
+    }
+    {
+        // Retry after a failed restore: the primary is absent and the backup is the last
+        // good copy. A temporary that can be written but not renamed keeps the fallback
+        // failing; the backup must remain.
+        const auto absent = root / "absent-primary";
+        std::filesystem::create_directories(absent);
+        const auto backup = absent / "tooie_imgui.json.bak";
+        const auto temporary = absent / "tooie_imgui.json.tmp";
+        write_file(backup, R"({"main_volume":9})");
+        write_file(temporary, "");
+        const auto last_copy = read_file(backup);
+        config::initialize(absent);
+        config::set_int("main_volume", 33);
+        const HANDLE hold = CreateFileW(temporary.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        assert(hold != INVALID_HANDLE_VALUE);
+        const bool saved_without_primary = config::flush();
+        CloseHandle(hold);
+        assert(!saved_without_primary);
+        assert(!std::filesystem::exists(absent / "tooie_imgui.json"));
+        assert(read_file(backup) == last_copy);
+    }
+#endif
 
     write_file(damaged / "tooie_imgui.json", "{ damaged canonical settings");
     write_file(damaged / "tooie_imgui.json.bak", R"({"main_volume":41})");

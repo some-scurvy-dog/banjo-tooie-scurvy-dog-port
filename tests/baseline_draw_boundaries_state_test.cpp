@@ -1,5 +1,6 @@
 // Unmodified extracted original and compiled candidate bodies; no DE448 stub.
 #include "recomp.h"
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -15,26 +16,23 @@
 #endif
 #ifdef TOOIE_ACTOR_PALETTE_FIXTURE
 #include "camera_identity_layout.h"
-#include "../tools/baseline/guest/camera-candidate/camera_identity.h"
+#include "../patches/camera/camera_identity.h"
 #ifdef TOOIE_CAMERA_PRODUCTION_FIXTURE
-#include "../tools/baseline/guest/camera-candidate/camera_float.h"
+#include "../patches/camera/camera_float.h"
+#include "pre_background_layout.h"
 #endif
 #ifdef TOOIE_REQUIRED_STOP_FIXTURE
 #include "shadow_projection_layout.h"
 #endif
-#ifdef TOOIE_CKCOPY_FIXTURE
-#include "ckcopy_selection_layout.h"
-#include "cpu625_selection_layout.h"
-#endif
 #endif
 #ifdef TOOIE_PLAYER_STATE_ADDRESS
-#include "../tools/baseline/guest/silo-candidate/render_bridge.h"
+#include "../patches/silo/render_bridge.h"
 #include <cstddef>
 #endif
 #ifdef TOOIE_BK_DRAW_FIXTURE
 #include "bk_pipeline_selection_layout.h"
 #include "ckcopy_selection_layout.h"
-#include "../tools/baseline/guest/silo-candidate/bk_pipeline.h"
+#include "../patches/silo/bk_pipeline.h"
 static_assert(TOOIE_BK_PIPELINE_SELECTED==1u && TOOIE_CKCOPY_SELECTED==0u,
     "BK draw fixture follows the actual retired CKCOPY selection");
 #endif
@@ -110,6 +108,14 @@ void func_800A8AD4(uint8_t*, recomp_context*);
 void func_800A8AF0(uint8_t*, recomp_context*);
 void func_80015D14(uint8_t*, recomp_context*);
 void guOrtho(uint8_t*, recomp_context*);
+#ifdef TOOIE_CAMERA_POOLS_FIXTURE
+// CAMERA-HEAP-RESIDENCY T1: the original callees of the translated func_8001A3A0/func_8001A324 (doubles below;
+// heap_free is the lifecycle double above, recording while the camera-pools case is armed).
+void heap_alloc(uint8_t*, recomp_context*);
+void func_8001A570(uint8_t*, recomp_context*);
+void func_800A9800(uint8_t*, recomp_context*);
+void func_8001A63C(uint8_t*, recomp_context*);
+#endif
 #endif
 }
 #ifdef TOOIE_REQUIRED_STOP_FIXTURE
@@ -153,26 +159,12 @@ void tooie_backpack621_retire(uint8_t*, recomp_context*);
 // Trot is outside this drawing fixture's state. Its dedicated production-MIPS
 // fixture checks retirement behavior; the lifecycle fixture checks call order.
 void tooie_trot_toggle_retire(uint8_t*, recomp_context*) {}
-#ifdef TOOIE_NPC665_FIXTURE
-// Preserve the native checked-end contract using the exact selected guest body.
-void baseline_npc665_end_checked(uint8_t* rdram, recomp_context* ctx) {
-    tooie_npc665_end(rdram, ctx);
-    if(ctx->r2) throw std::runtime_error("NPC665 guest paid-close ownership tripwire");
-}
-#endif
 void tooie_player_begin(uint8_t*, recomp_context*);
 void tooie_player_bone_push(uint8_t*, recomp_context*);
 void tooie_player_bone_pop(uint8_t*, recomp_context*);
 void tooie_player_end(uint8_t*, recomp_context*);
 void tooie_player_leaf_begin(uint8_t*, recomp_context*);
 void tooie_player_leaf_end(uint8_t*, recomp_context*);
-#ifdef TOOIE_PLAYER_SECONDARY_FIXTURE
-void tooie_secondary_route_begin(uint8_t*, recomp_context*);
-void tooie_secondary_route_end(uint8_t*, recomp_context*);
-void tooie_secondary_route_arm(uint8_t*, recomp_context*);
-void tooie_secondary_route_disarm(uint8_t*, recomp_context*);
-void tooie_player_secondary_begin(uint8_t*, recomp_context*);
-#endif
 void tooie_actor_palette_end(uint8_t*, recomp_context*);
 #ifdef TOOIE_ACTOR_PALETTE_FIXTURE
 void tooie_camera_construction_begin(uint8_t*, recomp_context*);
@@ -197,23 +189,23 @@ void func_800E44FC(uint8_t*, recomp_context*);
 void func_800E42F0(uint8_t*, recomp_context*);
 void func_800E4640(uint8_t*, recomp_context*);
 void func_800E4628(uint8_t*, recomp_context*);
-#endif
-#ifdef TOOIE_CKCOPY_FIXTURE
-void tooie_ckcopy_root_begin(uint8_t*, recomp_context*);
-void tooie_ckcopy_segment(uint8_t*, recomp_context*);
-void tooie_ckcopy_root_end(uint8_t*, recomp_context*);
-void tooie_ckcopy_release(uint8_t*, recomp_context*);
-void tooie_cpu625_begin(uint8_t*, recomp_context*);
-void tooie_cpu625_admit(uint8_t*, recomp_context*);
-void tooie_cpu625_end(uint8_t*, recomp_context*);
-void tooie_cpu625_attach_begin(uint8_t*, recomp_context*);
-void tooie_cpu625_attach_end(uint8_t*, recomp_context*);
-void tooie_shadow_prepare(uint8_t*, recomp_context*);
-// The extracted CPU625 admit's original copy-manager getters: C-linkage doubles defined below.
-extern "C" void func_80100A74(uint8_t*, recomp_context*);
-extern "C" void func_80100AC4(uint8_t*, recomp_context*);
+void tooie_pre_background_begin(uint8_t*, recomp_context*);
+void tooie_pre_background_end(uint8_t*, recomp_context*);
+void tooie_pre_background_reset(uint8_t*, recomp_context*);
 #endif
 #include "candidate_draw_boundaries_fixture.inc"
+#ifdef TOOIE_CAMERA_POOLS_FIXTURE
+void func_8001A3A0(uint8_t*, recomp_context*);
+void func_8001A324(uint8_t*, recomp_context*);
+void func_800EA05C(uint8_t*, recomp_context*);
+void func_800B5680(uint8_t*, recomp_context*);
+void func_800EF410(uint8_t*, recomp_context*);
+void func_800EEAA4(uint8_t*, recomp_context*);
+void func_800EFA20(uint8_t*, recomp_context*);
+void guMtxF2L(uint8_t*, recomp_context*);
+void func_800EE7F8(uint8_t*, recomp_context*);
+#include "candidate_camera_pools_fixture.inc"
+#endif
 #ifdef TOOIE_HONEY_RAW_FIXTURE
 // L08b (BK): the original Honey body from the selected raw corpus; the BK image builds no replacement.
 #include TOOIE_HONEY_RAW_FIXTURE
@@ -767,70 +759,128 @@ unsigned player_census_fixtures() {
 // no longer gates admission; each owner keeps its own (slot, view) entry and ID across control
 // switches. DE498 is the existing double.
 unsigned player_noncontrolled_fixtures() {
-    constexpr uint32_t second_owner=0x80228000u,second_component=0x80229000u;
-    unsigned cases=0;player_case=0;events.clear();
-    std::vector<uint8_t> ram(16*1024*1024);auto* rdram=ram.data();
-    put(rdram,state,TOOIE_BRIDGE_MAGIC);put(rdram,state+4,TOOIE_BRIDGE_LAYOUT);put(rdram,pc,1);
+    constexpr uint32_t second_owner=0x80228000u;
+    constexpr uint32_t second_component=0x80229000u;
+    unsigned cases=0;
+    player_case=0;
+    events.clear();
+    std::vector<uint8_t> ram(16*1024*1024);
+    auto* rdram=ram.data();
+    put(rdram,state,TOOIE_BRIDGE_MAGIC);
+    put(rdram,state+4,TOOIE_BRIDGE_LAYOUT);
+    put(rdram,pc,1);
     put(rdram,0x8012C9A8,0x80092234);
+
     for(uint32_t slot=0;slot<2;++slot){
-        const uint32_t owner=slot?second_owner:player_owner,component=slot?second_component:player_component;
-        put(rdram,owner+0x50,component);put(rdram,owner+0x184,slot);put(rdram,0x80135490+slot*4,owner);
-        MEM_H(0,guest(component))=1;MEM_H(0,guest(component+0xC))=0x62A;
+        const uint32_t owner=slot?second_owner:player_owner;
+        const uint32_t component=slot?second_component:player_component;
+        put(rdram,owner+0x50,component);
+        put(rdram,owner+0x184,slot);
+        put(rdram,0x80135490+slot*4,owner);
+        MEM_H(0,guest(component))=1;
+        MEM_H(0,guest(component+0xC))=0x62A;
     }
-    put(rdram,player_pose,68);put(rdram,player_pose+4,68);put(rdram,0x8012C968,player_pose);
-    put(rdram,0x8012CF8C,player_dispatch);put(rdram,0x80123198,player_dispatch);
-    put(rdram,player_dispatch+2*4,0x800DCF48);put(rdram,player_dispatch+10*4,0x800DD410);
-    put(rdram,player_dispatch+12*4,0x800DD56C);put(rdram,player_dispatch+17*4,0x800DD65C);
+
+    put(rdram,player_pose,68);
+    put(rdram,player_pose+4,68);
+    put(rdram,0x8012C968,player_pose);
+    put(rdram,0x8012CF8C,player_dispatch);
+    put(rdram,0x80123198,player_dispatch);
+    put(rdram,player_dispatch+2*4,0x800DCF48);
+    put(rdram,player_dispatch+10*4,0x800DD410);
+    put(rdram,player_dispatch+12*4,0x800DD56C);
+    put(rdram,player_dispatch+17*4,0x800DD65C);
     put(rdram,player_dispatch+24*4,0x800DD998);
-    put(rdram,0x8007BCD0,player_pool);MEM_H(0,guest(0x8007BEDA))=0;
+    put(rdram,0x8007BCD0,player_pool);
+    MEM_H(0,guest(0x8007BEDA))=0;
+
     uint32_t cursor=player_cursor;
     const auto draw=[&](uint32_t epoch,uint32_t control,uint32_t owner){
-        put(rdram,state+8,epoch);put(rdram,0x801354DC,control);put(rdram,0x8012C9AC,owner);
-        put(rdram,player_buffers,cursor);events.clear();
-        auto c=context();c.r4=guest(actor+4);c.r5=guest(rotation);c.r6=0;c.r7=guest(extra);
-        put(rdram,stack+0x10,player_model);const auto before=c;
-        candidate::func_800DE448(rdram,&c);saved(c,before);
-        require(low(c.r2)==returned && events.size()==2 && events[0].kind==Buffers && events[1].kind==Draw,
+        put(rdram,state+8,epoch);
+        put(rdram,0x801354DC,control);
+        put(rdram,0x8012C9AC,owner);
+        put(rdram,player_buffers,cursor);
+        events.clear();
+        auto c=context();
+        c.r4=guest(actor+4);
+        c.r5=guest(rotation);
+        c.r6=0;
+        c.r7=guest(extra);
+        put(rdram,stack+0x10,player_model);
+        const auto before=c;
+        candidate::func_800DE448(rdram,&c);
+        saved(c,before);
+        require(low(c.r2)==returned &&
+                events.size()==2 &&
+                events[0].kind==Buffers &&
+                events[1].kind==Draw,
             "both owners keep the original return and call chain");
-        const uint32_t start=cursor;cursor=word(rdram,player_buffers);return start;
+        const uint32_t draw_start=cursor;
+        cursor=word(rdram,player_buffers);
+        return draw_start;
     };
-    const auto field=[&](size_t offset){return word(rdram,pc+uint32_t(offset));};
+    const auto boundary=[&](size_t offset){return word(rdram,pc+uint32_t(offset));};
     const auto bridge=[&](size_t offset){return word(rdram,state+uint32_t(offset));};
+
     // Two control-class bodies fit only the protected PRIMARY partition (player_cap); the
     // standalone shared 6400 refuses the second for CAPACITY.
-    const bool both=player_cap>=2u*3792u;
-    const uint32_t entries=offsetof(TooieRenderBridgeState,primary);
+    const bool cap_fits_both_draws=player_cap>=2u*3792u;
+    const uint32_t primary_entries=offsetof(TooieRenderBridgeState,primary);
+
     // Q1: epoch1, control slot0. The valid slot1 owner admits under its own entry [1][0].
-    uint32_t at=draw(1,0,second_owner);
-    const uint32_t first=field(offsetof(TooiePlayerBoundary,idbase));
-    require(field(offsetof(TooiePlayerBoundary,calls))==1 && field(offsetof(TooiePlayerBoundary,admissions))==1 &&
-        field(offsetof(TooiePlayerBoundary,owner))==second_owner && field(offsetof(TooiePlayerBoundary,slot))==1 &&
-        word(rdram,at+8)==0x6400000Cu && word(rdram,at+12)==first+129u && bridge(player_ledger)==3792 &&
-        bridge(entries+(1u*4u+0u)*32u+24u)==first && !bridge(offsetof(TooieRenderBridgeState,active)),
+    uint32_t draw_start=draw(1,0,second_owner);
+    const uint32_t second_owner_idbase=boundary(offsetof(TooiePlayerBoundary,idbase));
+    require(boundary(offsetof(TooiePlayerBoundary,calls))==1 &&
+            boundary(offsetof(TooiePlayerBoundary,admissions))==1 &&
+            boundary(offsetof(TooiePlayerBoundary,owner))==second_owner &&
+            boundary(offsetof(TooiePlayerBoundary,slot))==1 &&
+            word(rdram,draw_start+8)==0x6400000Cu &&
+            word(rdram,draw_start+12)==second_owner_idbase+129u &&
+            bridge(player_ledger)==3792 &&
+            bridge(primary_entries+(1u*4u+0u)*32u+24u)==second_owner_idbase &&
+            !bridge(offsetof(TooieRenderBridgeState,active)),
         "a noncontrolled valid owner admits under its own slot/view entry");
     ++cases;
+
     // Q2: the controlled owner in the same epoch: a distinct entry and block when both fit.
-    at=draw(1,0,player_owner);
-    const uint32_t second=bridge(entries+24u);
-    if(both)require(field(offsetof(TooiePlayerBoundary,admissions))==2 && second && second!=first &&
-        word(rdram,at+12)==second+129u && bridge(player_ledger)==2u*3792u &&
-        bridge(offsetof(TooieRenderBridgeState,next_block))==2,"both bodies admit in one epoch with distinct IDs");
-    else require(field(offsetof(TooiePlayerBoundary,last_reason))==TOOIE_BRIDGE_CAPACITY && !second &&
-        word(rdram,at)==0xDF123456u,"the standalone shared ledger refuses the second control-class body");
+    draw_start=draw(1,0,player_owner);
+    const uint32_t player_owner_entry=bridge(primary_entries+24u);
+    if(cap_fits_both_draws)
+        require(boundary(offsetof(TooiePlayerBoundary,admissions))==2 &&
+                player_owner_entry &&
+                player_owner_entry!=second_owner_idbase &&
+                word(rdram,draw_start+12)==player_owner_entry+129u &&
+                bridge(player_ledger)==2u*3792u &&
+                bridge(offsetof(TooieRenderBridgeState,next_block))==2,
+            "both bodies admit in one epoch with distinct IDs");
+    else
+        require(boundary(offsetof(TooiePlayerBoundary,last_reason))==TOOIE_BRIDGE_CAPACITY &&
+                !player_owner_entry &&
+                word(rdram,draw_start)==0xDF123456u,
+            "the standalone shared ledger refuses the second control-class body");
     ++cases;
+
     // Q3: a control switch changes no entry: both owners keep their IDs in the next epoch.
-    at=draw(2,1,second_owner);
-    require(word(rdram,at+12)==first+129u && !field(offsetof(TooiePlayerBoundary,changes)) &&
-        !field(offsetof(TooiePlayerBoundary,reissues)),"the slot1 owner keeps its ID across a control switch");
-    at=draw(2,1,player_owner);
-    if(both)require(word(rdram,at+12)==second+129u,"the slot0 owner keeps its ID across the switch");
+    draw_start=draw(2,1,second_owner);
+    require(word(rdram,draw_start+12)==second_owner_idbase+129u &&
+            !boundary(offsetof(TooiePlayerBoundary,changes)) &&
+            !boundary(offsetof(TooiePlayerBoundary,reissues)),
+        "the slot1 owner keeps its ID across a control switch");
+    draw_start=draw(2,1,player_owner);
+    if(cap_fits_both_draws)
+        require(word(rdram,draw_start+12)==player_owner_entry+129u,
+            "the slot0 owner keeps its ID across the switch");
     ++cases;
+
     // Q4: switching back again consumes no block.
-    at=draw(3,0,second_owner);
-    require(word(rdram,at+12)==first+129u && bridge(offsetof(TooieRenderBridgeState,next_block))==(both?2u:1u) &&
-        !field(offsetof(TooiePlayerBoundary,changes)),"no re-identification on control switches");
+    draw_start=draw(3,0,second_owner);
+    require(word(rdram,draw_start+12)==second_owner_idbase+129u &&
+            bridge(offsetof(TooieRenderBridgeState,next_block))==(cap_fits_both_draws?2u:1u) &&
+            !boundary(offsetof(TooiePlayerBoundary,changes)),
+        "no re-identification on control switches");
     ++cases;
-    player_case=-1;return cases;
+    player_case=-1;
+    return cases;
 }
 // PC[8] full view: the actual DE448 and tooie_player_begin over all 8 roster slots x 4 view
 // indices of one epoch. Each (slot, view) entry takes its own block and ID, the protected
@@ -971,241 +1021,6 @@ unsigned player_fullview_fixtures() {
 #endif
     return cases;
 }
-#ifdef TOOIE_PLAYER_SECONDARY_FIXTURE
-// player_secondary.c admits only with the selected boolean over partitioned storage.
-#if TOOIE_PLAYER_SECONDARY_ADMIT && defined(TOOIE_ACTOR_PALETTE_FIXTURE)
-#define TOOIE_SECONDARY_FIXTURE_ADMIT 1
-#else
-#define TOOIE_SECONDARY_FIXTURE_ADMIT 0
-#endif
-// The measured admission frame runs nested in DE448 and stays inside the fixture stack guard.
-static_assert(TOOIE_DRAW_DE448_FRAME_BYTES+TOOIE_PLAYER_SECONDARY_BEGIN_FRAME_BYTES<guard,"secondary nested frame guard");
-// PC[8] secondary shared envelope. Exercised as compiled: the DE448 wrapper and its 92224 gateway,
-// the five secondary helpers (route token, authentication, admission), the shared player bone/leaf
-// emitters and tooie_player_end. Modeled, not executed: the original DE498 body. Its double writes
-// one original command, then player_draw_body makes the emitter calls DCF48/DD998 would make, with
-// explicit original-reload stand-ins. Helper evidence only; no runtime, RT64 or visual claim.
-[[maybe_unused]] unsigned player_secondary_envelope_fixtures() {
-    constexpr uint32_t sowner=0x80228000u,scomponent=0x8022A000u,other=0x8022C000u,smodel=0x80630000u;
-    constexpr uint32_t freelist=0x80232000u,mtxpool=0x80400000u,parent=0x807F0000u,inner=parent-0x68u;
-    constexpr uint32_t slot=3,manager=5,epoch=1,view=1;
-    constexpr uint32_t sr=state+offsetof(TooieRenderBridgeState,secondary_route);
-    constexpr uint32_t sl=state+offsetof(TooieRenderBridgeState,secondary_ledger);
-    constexpr uint32_t secondaries=state+offsetof(TooieRenderBridgeState,secondary);
-    constexpr uint32_t primaries=state+offsetof(TooieRenderBridgeState,primary); // 32-byte entries: owner +0, idbase +24, stamp +28
-    struct Row { uint32_t resource,graph,lists,vertices,attributes,poses; };
-    constexpr Row row83A{0x83A,53864,4160,23256,22496,47},row61C{0x61C,62200,4920,26232,25296,58};
-    unsigned cases=0;
-    std::vector<uint8_t> ram;uint8_t* rdram=nullptr;
-    const auto field=[&](size_t o){return word(rdram,pc+uint32_t(o));};
-    const auto ledger=[&](size_t o){return word(rdram,sl+uint32_t(o));};
-    const auto bridge=[&](size_t o){return word(rdram,state+uint32_t(o));};
-    const auto entry=[&](uint32_t v,uint32_t route){return secondaries+((slot*4u+v)*2u+route-1u)*48u;};
-    const auto call=[&](recomp_func_t* fn,uint32_t a0,uint32_t a1=0,uint32_t a2=0,uint32_t sp=stack){
-        auto c=context();c.r29=guest(sp);c.r4=guest(a0);c.r5=guest(a1);c.r6=guest(a2);fn(rdram,&c);return low(c.r2);};
-    const auto emit=[&](recomp_func_t* fn,uint32_t sp,uint32_t a1=0){return call(fn,player_buffers,a1,0,sp-0x100u);};
-    // 083A/061C structural rows, owner/component/body fields (signed16 +90/+9C, word +94, u8 +A0),
-    // the filled zero-copy manager record, staged pose/export/table and the 92224 staging.
-    const auto setup=[&](const Row& row){
-        ram.assign(16*1024*1024,0);rdram=ram.data();player_case=0;player_view=view;events.clear();
-        put(rdram,state,TOOIE_BRIDGE_MAGIC);put(rdram,state+4,TOOIE_BRIDGE_LAYOUT);put(rdram,state+8,epoch);put(rdram,pc,1);
-        put(rdram,sowner+0x50,scomponent);put(rdram,sowner+0x184,slot);put(rdram,0x80135490+slot*4,sowner);
-        put(rdram,other+0x50,scomponent);put(rdram,other+0x184,slot+1);put(rdram,0x80135490+(slot+1)*4,other);
-        MEM_H(0x90,guest(scomponent))=1;put(rdram,scomponent+0x94,mtxpool+64);
-        MEM_H(0x9C,guest(scomponent))=int16_t(row.resource);put_byte(rdram,scomponent+0xA0,manager);
-        put(rdram,0x80135A60,freelist);MEM_H(0,guest(freelist))=12;MEM_H(2,guest(freelist))=16;
-        put_byte(rdram,freelist+4+12*manager+9,1);
-        put(rdram,smodel+4,row.graph);put(rdram,smodel+12,row.lists);put(rdram,smodel+16,row.vertices);
-        put(rdram,smodel+0x18,row.attributes);MEM_H(4,guest(smodel+row.attributes))=int16_t(row.poses);
-        put(rdram,player_pose,row.poses);put(rdram,player_pose+4,row.poses);put(rdram,0x8012C968,player_pose);
-        put(rdram,0x8012CF8C,player_dispatch);put(rdram,0x80123198,player_dispatch);
-        put(rdram,player_dispatch+2*4,0x800DCF48);put(rdram,player_dispatch+10*4,0x800DD410);
-        put(rdram,player_dispatch+12*4,0x800DD56C);put(rdram,player_dispatch+17*4,0x800DD65C);
-        put(rdram,player_dispatch+24*4,0x800DD998);
-        MEM_H(0,guest(0x8007BEDA))=0;put(rdram,0x8007BCD0,player_pool);put(rdram,0x8007BCD8,mtxpool);
-        put(rdram,player_buffers,player_cursor);put(rdram,player_buffers+4,mtxpool+64+64*row.poses);
-        put(rdram,0x8012C948+14*4,mtxpool+64);put(rdram,0x8012C948+24*4,0x80092224);put(rdram,0x8012C948+25*4,sowner);
-    };
-    // The actual compiled DE448 wrapper; DE498 stays the double (one original command + player_draw_body).
-    const auto de448=[&](uint32_t model){
-        events.clear();const uint32_t start=word(rdram,player_buffers);
-        auto c=context();c.r4=guest(actor+4);c.r5=guest(rotation);c.r6=0;c.r7=guest(extra);
-        put(rdram,stack+0x10,model);const auto before=c;
-        candidate::func_800DE448(rdram,&c);saved(c,before);
-        require(low(c.r2)==returned && events.size()==2 && events[0].kind==Buffers && events[1].kind==Draw,
-            "the secondary gateway keeps the original return and call chain");
-        return start;
-    };
-    // The original order of one occurrence: parent begin, 93A9C arm, DE448, 93AA4 disarm, parent end.
-    const auto occurrence=[&](uint32_t route,bool arm=true){
-        call(candidate::tooie_secondary_route_begin,route,sowner,parent);
-        if(arm)call(candidate::tooie_secondary_route_arm,sowner,inner,1);
-        const uint32_t start=de448(smodel);
-        call(candidate::tooie_secondary_route_disarm,sowner,inner);
-        call(candidate::tooie_secondary_route_end,route,sowner,parent);
-        return start;
-    };
-    // One DCF48 bone, optionally with a single-list DD998 hybrid, as the handlers call the emitters.
-    const auto bone=[&](uint32_t sp,uint32_t index,bool hybrid,uint32_t id){
-        uint32_t at=word(rdram,player_buffers);
-        const uint32_t token=emit(candidate::tooie_player_bone_push,sp,index);
-        require(token==1 && word(rdram,at)==0x6400000Cu && word(rdram,at+4)==id+index+1u &&
-            word(rdram,at+8)==0x02010AA9u && !word(rdram,at+12),"shared bone group in the admitted ID page");
-        if(hybrid){
-            at=word(rdram,player_buffers);
-            require(emit(candidate::tooie_player_leaf_begin,sp)==1 && word(rdram,at)==0x6400000Cu &&
-                word(rdram,at+4)==id+256u+index+1u && word(rdram,at+16)==0xDA380003u &&
-                word(rdram,at+20)==word(rdram,player_buffers+4),"shared hybrid group and LOAD NOPUSH");
-            const uint32_t tail=word(rdram,player_buffers);
-            put(rdram,tail,0xDA380003u);put(rdram,tail+4,word(rdram,player_buffers+4));put(rdram,player_buffers,tail+8);
-            emit(candidate::tooie_player_leaf_end,sp);
-            require(word(rdram,tail+8)==0x6400000Du && word(rdram,tail+12)==1,"hybrid pop after the original reload");
-        }
-        at=word(rdram,player_buffers);emit(candidate::tooie_player_bone_pop,sp,token);
-        require(word(rdram,at)==0x6400000Du && word(rdram,at+4)==1,"bone pop balances");
-    };
-    // An unadmitted occurrence: the original command stands alone and the shared emitters stay inert.
-    const auto unlabelled=[&](uint32_t start,const char* why){
-        require(word(rdram,start)==0xDF123456u && word(rdram,start+4)==0x789ABCDEu &&
-            word(rdram,player_buffers)==start+8 && !word(rdram,start+8) && !field(offsetof(TooiePlayerBoundary,tripwires)),why);
-    };
-    const auto inert=[&](uint8_t*,uint32_t sp){
-        const uint32_t at=word(rdram,player_buffers);
-        require(!emit(candidate::tooie_player_bone_push,sp,0) && word(rdram,player_buffers)==at,"emitters inert without a paid scope");
-    };
-#if TOOIE_SECONDARY_FIXTURE_ADMIT
-    const uint32_t md=TOOIE_BRIDGE_MODEL_DATA;
-    // E1: 083A main occurrence through the real gateway: root envelope, original command, one bone
-    // with a hybrid in the secondary ID page, the shared close and the released secondary scope.
-    {   setup(row83A);uint32_t id=0;
-        player_draw_body=[&](uint8_t*,uint32_t sp){id=word(rdram,entry(view,1)+offsetof(TooieSecondaryEntry,idbase));bone(sp,4,true,id);};
-        const uint32_t start=occurrence(1);player_draw_body=nullptr;
-        const uint32_t end=word(rdram,player_buffers);
-        require(id==TOOIE_BRIDGE_ID_BASE && word(rdram,start)==0xE0525464u && word(rdram,start+4)==0x10000064u &&
-            word(rdram,start+8)==0x6400000Cu && word(rdram,start+12)==id+129u && word(rdram,start+16)==1 &&
-            !word(rdram,start+20) && word(rdram,start+24)==0xDF123456u && word(rdram,start+28)==0x789ABCDEu,
-            "secondary root envelope, then the original command");
-        require(word(rdram,end-8)==0x6400000Du && word(rdram,end-4)==1 && field(offsetof(TooiePlayerBoundary,end))==end &&
-            !ledger(offsetof(TooieSecondaryLedger,paid)) && !bridge(offsetof(TooieRenderBridgeState,active)) &&
-            ledger(offsetof(TooieSecondaryLedger,bytes))==2824 && ledger(offsetof(TooieSecondaryLedger,admissions))==1 &&
-            ledger(offsetof(TooieSecondaryLedger,seen_main))==1 && !bridge(offsetof(TooieRenderBridgeState,primary_bytes)) &&
-            !field(offsetof(TooiePlayerBoundary,calls)) && !field(offsetof(TooiePlayerBoundary,tripwires)) &&
-            !word(rdram,sr+offsetof(TooieSecondaryRoute,state)),"the shared close pays the root pop and releases the scope");
-        ++cases;
-    }
-    // E2/E3/E4: while the secondary scope is paid the emitters are bounded by 083A's row only:
-    // 59 bones, poses 0..46, 43 list calls. Each excess trips the unchanged global fatal word.
-    for(int which=0;which<3;++which) {
-        setup(row83A);
-        player_draw_body=[&](uint8_t*,uint32_t sp){
-            const uint32_t id=word(rdram,entry(view,1)+offsetof(TooieSecondaryEntry,idbase));
-            if(which==0){for(uint32_t i=0;i<59u;++i)bone(sp,i%47u,false,id);
-                require(!emit(candidate::tooie_player_bone_push,sp,0),"the 60th bone exceeds 083A's 59");}
-            if(which==1)require(!emit(candidate::tooie_player_bone_push,sp,47),"bone index 47 is beyond 083A's 47 poses");
-            if(which==2){const uint32_t token=emit(candidate::tooie_player_bone_push,sp,0);require(token==1,"bone 0");
-                for(uint32_t i=0;i<43u;++i){require(emit(candidate::tooie_player_leaf_begin,sp)==1,"43 list calls admit");
-                    const uint32_t tail=word(rdram,player_buffers);put(rdram,tail,0xDA380003u);
-                    put(rdram,tail+4,word(rdram,player_buffers+4));put(rdram,player_buffers,tail+8);
-                    emit(candidate::tooie_player_leaf_end,sp);}
-                require(!emit(candidate::tooie_player_leaf_begin,sp),"the 44th list call exceeds 083A's 43");
-                emit(candidate::tooie_player_bone_pop,sp,token);}
-        };
-        occurrence(1);player_draw_body=nullptr;
-        require(field(offsetof(TooiePlayerBoundary,tripwires))==1 && bridge(offsetof(TooieRenderBridgeState,poisoned))==1 &&
-            !ledger(offsetof(TooieSecondaryLedger,paid)),"the secondary row bound reaches the global fatal word");
-        ++cases;
-    }
-    // E5/E6/E7: main and late are separate histories; a consecutive epoch keeps both IDs; a repeat of
-    // an entry in its epoch is DUPLICATE, leaving the original command alone and the emitters inert.
-    {   setup(row83A);occurrence(1);occurrence(2);
-        require(word(rdram,entry(view,1)+offsetof(TooieSecondaryEntry,idbase))==TOOIE_BRIDGE_ID_BASE &&
-            word(rdram,entry(view,2)+offsetof(TooieSecondaryEntry,idbase))==TOOIE_BRIDGE_ID_BASE+512u &&
-            ledger(offsetof(TooieSecondaryLedger,bytes))==2*2824,"main and late are separate entries and charges");
-        ++cases;
-        put(rdram,state+8,epoch+1);occurrence(1);occurrence(2);
-        require(word(rdram,entry(view,1)+offsetof(TooieSecondaryEntry,idbase))==TOOIE_BRIDGE_ID_BASE &&
-            word(rdram,entry(view,2)+offsetof(TooieSecondaryEntry,idbase))==TOOIE_BRIDGE_ID_BASE+512u &&
-            bridge(offsetof(TooieRenderBridgeState,next_block))==2 && ledger(offsetof(TooieSecondaryLedger,bytes))==2*2824,
-            "a consecutive epoch renews nothing");
-        ++cases;
-        player_draw_body=inert;const uint32_t start=occurrence(1);player_draw_body=nullptr;
-        unlabelled(start,"a repeated entry occurrence is DUPLICATE and unlabelled");
-        require(ledger(offsetof(TooieSecondaryLedger,last_reason))==TOOIE_BRIDGE_DUPLICATE &&
-            ledger(offsetof(TooieSecondaryLedger,bytes))==2*2824,"DUPLICATE charges nothing");
-        ++cases;
-    }
-    // E8/E9: an unarmed occurrence (any DE448 before 93A9C) and a foreign staged owner after the arm
-    // are unauthenticated: no admission work, no label, no charge.
-    for(int which=0;which<2;++which) {
-        setup(row83A);player_draw_body=inert;uint32_t start=0;
-        if(which==0)start=occurrence(1,false);
-        else{call(candidate::tooie_secondary_route_begin,1,sowner,parent);call(candidate::tooie_secondary_route_arm,sowner,inner,1);
-            put(rdram,0x8012C948+25*4,other);start=de448(smodel);put(rdram,0x8012C948+25*4,sowner);
-            call(candidate::tooie_secondary_route_disarm,sowner,inner);call(candidate::tooie_secondary_route_end,1,sowner,parent);}
-        player_draw_body=nullptr;unlabelled(start,"an unauthenticated occurrence stays unlabelled");
-        require(ledger(offsetof(TooieSecondaryLedger,unauthenticated))==1 && !ledger(offsetof(TooieSecondaryLedger,seen_main)) &&
-            !ledger(offsetof(TooieSecondaryLedger,bytes)) && !bridge(offsetof(TooieRenderBridgeState,next_block)),
-            "only the armed actual occurrence authenticates");
-        ++cases;
-    }
-    // E10..E15: retained tombstones of either family, pending freshness of both families, the
-    // protected SECONDARY quota, the segment7-gated 061C row and an unqualified tuple all refuse
-    // through the real gateway with the original command alone.
-    for(int which=0;which<6;++which) {
-        setup(which==4?row61C:row83A);uint32_t reason=TOOIE_BRIDGE_BIRTH;
-        const uint32_t p32=primaries+(slot*4u+2u)*32u;
-        if(which==0){put(rdram,p32,sowner);put(rdram,p32+28,0xFFFFFFFFu);}
-        if(which==1){put(rdram,entry(3,2)+offsetof(TooieSecondaryEntry,owner),sowner);
-            put(rdram,entry(3,2)+offsetof(TooieSecondaryEntry,stamp),0xFFFFFFFFu);}
-        if(which==2){put(rdram,p32+24,0x90000400u);
-            put(rdram,entry(3,2)+offsetof(TooieSecondaryEntry,idbase),0x90000600u);put_byte(rdram,0x801354B0+slot,1);}
-        if(which==3){put(rdram,state+offsetof(TooieRenderBridgeState,seen_epoch),epoch);
-            put(rdram,sl+offsetof(TooieSecondaryLedger,bytes),TOOIE_BRIDGE_SECONDARY_BYTES-2824u+1u);reason=TOOIE_BRIDGE_CAPACITY;}
-        if(which==4)reason=md|0x200u|(0x61Cu<<16);
-        if(which==5){put(rdram,smodel+4,0);reason=md|0x100u;}
-        player_draw_body=inert;const uint32_t start=occurrence(1);player_draw_body=nullptr;
-        unlabelled(start,"a refused secondary occurrence stays unlabelled");
-        require(ledger(offsetof(TooieSecondaryLedger,last_reason))==reason && !ledger(offsetof(TooieSecondaryLedger,paid)) &&
-            !bridge(offsetof(TooieRenderBridgeState,next_block)),"exact refusal with no identity or charge");
-        if(which==2)require(!word(rdram,p32+24) && !word(rdram,entry(3,2)+offsetof(TooieSecondaryEntry,idbase)),
-            "pending clears both families of the slot");
-        if(which==3)require(ledger(offsetof(TooieSecondaryLedger,bytes))==TOOIE_BRIDGE_SECONDARY_BYTES-2824u+1u,
-            "the protected quota is unchanged by the refusal");
-        ++cases;
-    }
-    // E16: after a secondary scope closes, a 62A primary through the same gateway uses the primary
-    // rows again (60 bones within its 78), charges PRIMARY only, and leaves SECONDARY alone.
-    {   setup(row83A);occurrence(1);
-        put(rdram,player_owner+0x50,player_component);put(rdram,player_owner+0x184,0);put(rdram,0x80135490,player_owner);
-        MEM_H(0,guest(player_component))=1;MEM_H(0xC,guest(player_component))=0x62A;
-        put(rdram,player_pose,68);put(rdram,player_pose+4,68);
-        put(rdram,0x8012C948+24*4,0x80092234);put(rdram,0x8012C948+25*4,player_owner);
-        player_draw_body=[&](uint8_t*,uint32_t sp){
-            const uint32_t id=word(rdram,primaries+(0u*4u+view)*32u+24u);
-            for(uint32_t i=0;i<60u;++i)bone(sp,i%68u,false,id);};
-        de448(player_model);player_draw_body=nullptr;
-        require(!field(offsetof(TooiePlayerBoundary,tripwires)) && bridge(offsetof(TooieRenderBridgeState,primary_bytes))==3792 &&
-            ledger(offsetof(TooieSecondaryLedger,bytes))==2824 && !bridge(offsetof(TooieRenderBridgeState,primary_paid)),
-            "primary bounds and ledger return after the secondary close");
-        ++cases;
-    }
-#else
-    // S-A (admission compiled out): the armed occurrence is authenticated, counted and spent through
-    // the real gateway with no label; an unarmed one is unauthenticated.
-    (void)row61C;(void)primaries;(void)bridge;(void)entry;(void)bone;
-    for(int which=0;which<2;++which) {
-        setup(row83A);player_draw_body=inert;const uint32_t start=occurrence(1,which==0);player_draw_body=nullptr;
-        unlabelled(start,"S-A never labels a secondary occurrence");
-        require(ledger(offsetof(TooieSecondaryLedger,seen_main))==(which==0?1u:0u) &&
-            ledger(offsetof(TooieSecondaryLedger,unauthenticated))==(which==0?0u:1u) &&
-            !ledger(offsetof(TooieSecondaryLedger,admissions)) && !word(rdram,sr+offsetof(TooieSecondaryRoute,state)),
-            "S-A route provenance only");
-        ++cases;
-    }
-#endif
-    player_case=-1;player_view=0;return cases;
-}
-#endif
 #endif
 #ifdef TOOIE_ACTOR_PALETTE_FIXTURE
 // Real generated camera begin/end bodies; bridge epoch is the only bridge write.
@@ -1258,6 +1073,22 @@ void camera_epoch_fixtures() {
         }
     }
 }
+#if defined(TOOIE_BK_SHADOW_FIXTURE) && !defined(TOOIE_CAMERA_FIXTURE_BOOT_IMAGE)
+#error The BK PaletteFixture starts from the selected linked image
+#endif
+#ifdef TOOIE_CAMERA_FIXTURE_BOOT_IMAGE
+// The actual selected boot image, read once (the float route's reader and checks), disjoint from the stack/canaries.
+const std::vector<uint8_t>& selected_boot_image() {
+    static const std::vector<uint8_t> image=[](){
+        std::ifstream file(TOOIE_CAMERA_FIXTURE_BOOT_IMAGE,std::ios::binary);
+        require(bool(file),"selected camera boot image opens");
+        return std::vector<uint8_t>((std::istreambuf_iterator<char>(file)),std::istreambuf_iterator<char>());
+    }();
+    require(!image.empty() && image.size()<=0x7FF000u && !(image.size()&3u) && 0x80801000u+image.size()<=stack-guard,
+        "selected boot image extent, word alignment and stack disjointness");
+    return image;
+}
+#endif
 // Real translated actor helpers and reset setters; the original getter boundaries
 // below are explicit doubles. This synthetic immutable asset is not a ROM dump.
 struct PaletteFixture {
@@ -1267,6 +1098,15 @@ struct PaletteFixture {
     PaletteFixture() {
         palette_case=true; palette_controller_getters=palette_pose_getters=0;
         palette_pose_result=palette_pose;
+#ifdef TOOIE_CAMERA_FIXTURE_BOOT_IMAGE
+        // The actual linked image first (the Honey-owned bridge state, BK state and the resident camera matrix rows at
+        // their linked addresses); the synthetic draw below writes only its own words.
+        const auto& image=selected_boot_image();
+        for(size_t i=0;i<image.size();i+=4)put(rdram,0x80801000u+uint32_t(i),
+            (uint32_t(image[i])<<24)|(uint32_t(image[i+1])<<16)|(uint32_t(image[i+2])<<8)|image[i+3]);
+        require(word(rdram,state)==TOOIE_BRIDGE_MAGIC && word(rdram,state+4)==TOOIE_BRIDGE_LAYOUT,
+            "the receipt's bridge state address holds the loaded image's bridge header");
+#endif
         put(rdram,state,TOOIE_BRIDGE_MAGIC); put(rdram,state+4,TOOIE_BRIDGE_LAYOUT);
         put(rdram,0x8007BCD0,player_pool); put(rdram,0x8007BCD8,palette_mtx_pool);
         put(rdram,0x80136EE0,palette_vector);
@@ -1356,7 +1196,7 @@ struct PaletteFixture {
     uint32_t begin(uint32_t camera=0x50000001) {
         return invoke(candidate::tooie_actor_palette_begin,player_buffers,palette_cursor_slot,palette_model,camera);
     }
-    void admitted(uint32_t root,uint32_t role) {
+    void admitted(uint32_t root,uint32_t role,uint32_t pool=0) {
         require(root!=0 && word(rdram,palette_cursor_slot)==cursor+24,"actor begin returns root and advances local cursor24");
         require(word(rdram,player_buffers)==cursor-64,"begin does not consume stale b->gfx");
         const std::array<uint32_t,6> expected={0xE0525464,0x10000064,0x6400000C,root+role,0x02010AA9,0};
@@ -1364,7 +1204,7 @@ struct PaletteFixture {
         require(word(rdram,ac+offsetof(TooieActorPaletteContext,admitted))==TOOIE_BRIDGE_PALETTE_ADMITTED,
             "palette occurrence is disjoint from Silo admitted1");
         require(word(rdram,ac+offsetof(TooieActorPaletteContext,gfx_base))==player_pool &&
-            word(rdram,ac+offsetof(TooieActorPaletteContext,pool_index))==0,"captured pool ownership");
+            word(rdram,ac+offsetof(TooieActorPaletteContext,pool_index))==pool,"captured pool ownership");
     }
     // A model of the source-closed original suffix and camera policies, NOT an
     // execution of DE498 or camera_de498_ignore. Only actor begin/end are compiled here.
@@ -1701,6 +1541,30 @@ unsigned palette_fixtures() {
         f.refused(TOOIE_BRIDGE_CAPACITY);
     }
     ++groups;
+#ifdef TOOIE_BK_SHADOW_FIXTURE
+    // P2 (BK): the current index's published resident row (tooie_camera_matrix, TOOIE_CAMERA_MATRIX_VRAM) gets its real
+    // extent; any other base keeps the original 0x12C00 allowance. The default pose fixes demand at (2+2)*64 = 256.
+    for (uint32_t index=0;index<2;++index) {
+        const uint32_t row=TOOIE_CAMERA_MATRIX_VRAM+index*TOOIE_CAMERA_MAIN_MATRIX_BYTES;
+        PaletteFixture f; auto* rdram=f.rdram;
+        if (index) { put(rdram,0x8007BCD4,player_pool); MEM_H(0,guest(0x8007BEDA))=1; }
+        put(rdram,0x8007BCD8+4*index,row); put(rdram,player_buffers+4,row+0x12C40);
+        const uint32_t root=f.begin(); f.admitted(root,1,index);
+        require(word(rdram,player_buffers+4)==row+0x12C40,"a whole matrix past the old ceiling admits on its resident row; begin leaves the Mtx cursor");
+    }
+    ++groups;
+    {
+        constexpr uint32_t row0=TOOIE_CAMERA_MATRIX_VRAM,row1=row0+TOOIE_CAMERA_MAIN_MATRIX_BYTES;
+        // 192 < 256 on its own row; the other row published under index 0; an 8-aligned non-matrix step on its own row.
+        const std::array<std::array<uint32_t,2>,3> refusals={{{row0,row0+TOOIE_CAMERA_MAIN_MATRIX_BYTES-192},
+            {row1,row1+0x12C40},{row0,row0+0x12C48}}};
+        for (const auto& k:refusals) {
+            PaletteFixture f; put(f.rdram,0x8007BCD8,k[0]); put(f.rdram,player_buffers+4,k[1]);
+            f.refused(TOOIE_BRIDGE_CAPACITY);
+        }
+        ++groups;
+    }
+#endif
     {
         PaletteFixture f; const uint32_t root=f.begin(); f.finish(root);
         put(f.rdram,state+offsetof(TooieRenderBridgeState,next_block),TOOIE_BRIDGE_BLOCK_COUNT);
@@ -1812,40 +1676,77 @@ unsigned honey_close_fixtures() {
 // carrier like any other actor. The selected Honey body is the original: draw, then the optional show. In every
 // former Honey case it writes no bridge or camera state, no group command and no required stop.
 unsigned honey_bk_passthrough_fixtures() {
-    constexpr uint32_t cs=TOOIE_CAMERA_STATE_VRAM;
-    constexpr uint32_t base=TOOIE_CAMERA_MAIN_VRAM,start=base+0x100;
+    constexpr uint32_t camera_state=TOOIE_CAMERA_STATE_VRAM;
+    constexpr uint32_t camera_main=TOOIE_CAMERA_MAIN_VRAM;
+    constexpr uint32_t start=camera_main+0x100;
     unsigned cases=0;
-    for(int which=0;which<4;++which) for(const uint32_t show:{0u,0x1000u}) {
-        std::vector<uint8_t> ram(16*1024*1024);auto* rdram=ram.data();
-        const auto words=[&](uint32_t at,uint32_t bytes){std::vector<uint32_t> out;for(uint32_t i=0;i<bytes;i+=4)out.push_back(word(rdram,at+i));return out;};
-        honey_case=which;honey_draws=0;honey_shows=0;
+    for(int which=0;which<4;++which)
+    for(const uint32_t show:{0u,0x1000u}) {
+        // Same indices as honey_close_fixtures, but this branch asserts different outcomes:
+        // last_end_preset has no distinct expectation beyond the unchanged bridge snapshot.
+        const bool last_end_preset=which==1;
+        const bool start_untouched=which==3;
+
+        std::vector<uint8_t> ram(16*1024*1024);
+        auto* rdram=ram.data();
+        const auto words=[&](uint32_t at,uint32_t bytes){
+            std::vector<uint32_t> out;
+            for(uint32_t i=0;i<bytes;i+=4)out.push_back(word(rdram,at+i));
+            return out;
+        };
+        honey_case=which;
+        honey_draws=0;
+        honey_shows=0;
         const unsigned stops=close_stop::calls;
-        put(rdram,state,TOOIE_BRIDGE_MAGIC);put(rdram,state+4,TOOIE_BRIDGE_LAYOUT);
+
+        put(rdram,state,TOOIE_BRIDGE_MAGIC);
+        put(rdram,state+4,TOOIE_BRIDGE_LAYOUT);
         put(rdram,state+offsetof(TooieRenderBridgeState,epoch),1);
         put(rdram,state+offsetof(TooieRenderBridgeState,births),1);
-        if(which==1)put(rdram,state+offsetof(TooieRenderBridgeState,last_end),start+8);
-        put(rdram,palette_actor,palette_descriptor);put(rdram,palette_actor+0x7C,show);
-        MEM_H(0x14,guest(palette_descriptor))=0x612;MEM_H(0x16,guest(palette_descriptor))=0x1234;
+        if(last_end_preset)put(rdram,state+offsetof(TooieRenderBridgeState,last_end),start+8);
+
+        put(rdram,palette_actor,palette_descriptor);
+        put(rdram,palette_actor+0x7C,show);
+        MEM_H(0x14,guest(palette_descriptor))=0x612;
+        MEM_H(0x16,guest(palette_descriptor))=0x1234;
         MEM_H(0,guest(0x8007BEDA))=0;
-        put(rdram,0x8007BCD0,base);put(rdram,palette_cursor_slot,start);
-        put(rdram,cs+offsetof(TooieCameraState,owner_frame),stack);
-        put(rdram,cs+offsetof(TooieCameraState,control)+offsetof(TooieCameraControl,active),1);
-        for(uint32_t at=start;at<start+64;at+=4)put(rdram,at,0xA5A5A5A5);
+        put(rdram,0x8007BCD0,camera_main);
+        put(rdram,palette_cursor_slot,start);
+
+        put(rdram,camera_state+offsetof(TooieCameraState,owner_frame),stack);
+        put(rdram,camera_state+offsetof(TooieCameraState,control)+offsetof(TooieCameraControl,active),1);
+        for(uint32_t fill_at=start;fill_at<start+64;fill_at+=4)
+            put(rdram,fill_at,0xA5A5A5A5);
+
         const auto bridge_before=words(state,TOOIE_BRIDGE_STATE_BYTES);
-        const auto camera_before=words(cs,uint32_t(sizeof(TooieCameraState)));
-        auto c=context();c.r4=guest(palette_actor);c.r5=guest(honey_arg);const auto before=c;
-        candidate::func_80800380_chhoneycarrier(rdram,&c);saved(c,before);
+        const auto camera_before=words(camera_state,uint32_t(sizeof(TooieCameraState)));
+
+        auto c=context();
+        c.r4=guest(palette_actor);
+        c.r5=guest(honey_arg);
+        const auto before=c;
+        candidate::func_80800380_chhoneycarrier(rdram,&c);
+        saved(c,before);
+
         require(close_stop::calls==stops,"BK Honey never reaches a required stop");
-        require(honey_draws==1 && honey_shows==unsigned(show!=0),"BK Honey: original draw once, then the show only for unk7C_12");
-        require(word(rdram,palette_cursor_slot)==start+(which==3?1u:8u) && word(rdram,start+8)==0xA5A5A5A5 &&
-            (which==3 ? word(rdram,start)==0xA5A5A5A5 : word(rdram,start)==0xD0000000 && word(rdram,start+4)==0xD0000001),
+        require(honey_draws==1 &&
+                honey_shows==unsigned(show!=0),
+            "BK Honey: original draw once, then the show only for unk7C_12");
+        require(word(rdram,palette_cursor_slot)==start+(start_untouched?1u:8u) &&
+                word(rdram,start+8)==0xA5A5A5A5 &&
+                (start_untouched
+                    ? word(rdram,start)==0xA5A5A5A5
+                    : (word(rdram,start)==0xD0000000 &&
+                       word(rdram,start+4)==0xD0000001)),
             "BK Honey emits no command around the original draw");
         require(words(state,TOOIE_BRIDGE_STATE_BYTES)==bridge_before,
             "BK Honey writes no bridge state: no block, counter, active flag, cursor floor or poison");
-        require(words(cs,uint32_t(sizeof(TooieCameraState)))==camera_before,"BK Honey leaves camera state untouched (no latch)");
+        require(words(camera_state,uint32_t(sizeof(TooieCameraState)))==camera_before,
+            "BK Honey leaves camera state untouched (no latch)");
         ++cases;
     }
-    honey_case=-1;return cases;
+    honey_case=-1;
+    return cases;
 }
 #endif
 
@@ -2129,7 +2030,7 @@ unsigned camera_float_route_fixtures() {
     constexpr uint32_t sv=cs+offsetof(TooieCameraState,saved),rec=cs+offsetof(TooieCameraState,camera);
     constexpr uint32_t main=0x80127658,legacy=0x80251000,arena0=0x80300000,arena1=0x80400000;
     constexpr uint32_t gfx_base=TOOIE_CAMERA_MAIN_VRAM,start=gfx_base+0x400;
-    struct Case { uint32_t context,role,alternate,index,offset; bool active,bad_rotation,accept; const char* why; };
+    struct Case { uint32_t context,role,alternate,index,offset; bool active,bad_rotation,accept; const char* why; bool linked=false; };
     const Case cases[]={
         {main,TOOIE_CAMERA_WORLD_INITIAL,0,0,0,true,false,true,"ordinary MAIN float production"},
         {main,TOOIE_CAMERA_WORLD_INITIAL,0,1,0,true,false,true,"second owned ordinary matrix arena"},
@@ -2142,6 +2043,11 @@ unsigned camera_float_route_fixtures() {
         {main,TOOIE_CAMERA_WORLD_INITIAL,0,0,8,true,false,false,"misaligned arena-relative slots stay fixed"},
         {main,TOOIE_CAMERA_WORLD_INITIAL,0,0,0,true,true,false,"non-affine rotation refuses float publication"},
         {main,TOOIE_CAMERA_WORLD_INITIAL,0,2,0,true,false,false,"invalid matrix pool selector stays fixed"},
+        // CAMERA-HEAP-RESIDENCY T2: the same route on the two linked resident arenas (TOOIE_CAMERA_MATRIX_VRAM).
+        {main,TOOIE_CAMERA_WORLD_INITIAL,0,0,0,true,false,true,"linked resident arena 0 float production",true},
+        {main,TOOIE_CAMERA_WORLD_INITIAL,0,1,0,true,false,true,"linked resident arena 1 float production",true},
+        {main,TOOIE_CAMERA_WORLD_INITIAL,0,1,TOOIE_CAMERA_MAIN_MATRIX_BYTES-320,true,false,true,"last five-slot production fits the linked arena 1",true},
+        {main,TOOIE_CAMERA_WORLD_INITIAL,0,0,TOOIE_CAMERA_MAIN_MATRIX_BYTES-128,true,false,false,"linked arena 0: two original slots fit but the float block does not",true},
     };
     unsigned ran=0;
     for(const auto& k:cases){
@@ -2150,8 +2056,10 @@ unsigned camera_float_route_fixtures() {
         // Load the actual selected image as N64 big-endian words in RDRAM.
         for(size_t i=0;i<image.size();i+=4)put(rdram,0x80801000u+uint32_t(i),
             (uint32_t(image[i])<<24)|(uint32_t(image[i+1])<<16)|(uint32_t(image[i+2])<<8)|image[i+3]);
-        const uint32_t arena=k.index==1?arena1:arena0,mtx=arena+k.offset,block=mtx+128;
-        put(rdram,0x8007BCD8,arena0);put(rdram,0x8007BCDC,arena1);
+        const uint32_t pool0=k.linked?uint32_t(TOOIE_CAMERA_MATRIX_VRAM):arena0;
+        const uint32_t pool1=k.linked?uint32_t(TOOIE_CAMERA_MATRIX_VRAM+TOOIE_CAMERA_MAIN_MATRIX_BYTES):arena1;
+        const uint32_t arena=k.index==1?pool1:pool0,mtx=arena+k.offset,block=mtx+128;
+        put(rdram,0x8007BCD8,pool0);put(rdram,0x8007BCDC,pool1);
         MEM_H(0,guest(0x8007BEDA))=int16_t(k.index);put(rdram,0x8007BCF0,k.alternate);
         put(rdram,0x8012D500,camera_fixture_pointer);put(rdram,0x80127674,0);
         for(uint32_t i=0;i<16;++i)put(rdram,camera_fixture_pointer+0xA4+4*i,i%5==0?0x3F800000:0);
@@ -2180,6 +2088,14 @@ unsigned camera_float_route_fixtures() {
         require(word(rdram,sv+offsetof(TooieCameraProduction,reserved0))==(k.accept?block:0),k.why);
         require(word(rdram,load)==(k.accept?0xDE000000u:0xDA380007u) &&
             word(rdram,load+4)==(k.accept?block+128:mtx)+0x80000000u,k.why);
+        if(k.linked){
+            // A linked operand is an 8-byte-aligned physical address between 8 and 16 MiB, which RT64's
+            // fromSegmentedMasked (0x00FFFFF8, segment 0) keeps unchanged.
+            for(uint32_t operand:{word(rdram,load+4),word(rdram,load+12)})
+                require(operand>=0x00800000u && operand<0x01000000u && (operand&0x00FFFFF8u)==operand,"linked arena operand range");
+            if(k.accept)for(uint32_t operand:{block+0x80000000u,block+64+0x80000000u})
+                require(operand>=0x00800000u && operand<0x01000000u && (operand&0x00FFFFF8u)==operand,"linked float operand range");
+        }
         if(k.accept){
             require(camera_rotation_reads==1 && word(rdram,block)==0x3F400000 &&
                 word(rdram,block+64)==0x3F800000 && word(rdram,block+64+48)==0xC2F00000 &&
@@ -2215,6 +2131,81 @@ unsigned camera_float_route_fixtures() {
         camera_float_fixture_active=false;++ran;
     }
     return ran;
+}
+// PRE first use through the actual selected func_800E44FC and the actual PRE scope helpers. RDRAM starts from the
+// selected image, so tooie_pre_background holds its linked initializer; no PRE state word is written by the fixture.
+// Typed offsets of struct TooiePreBackground (camera_pre_background.h): four 24-byte views {birth,revision,scale,
+// far_word,id,epoch}, then pending {graphics,begin,epoch,base,depth,mask,group}. Group words are the public gEX ones.
+unsigned pre_first_use_fixtures() {
+    constexpr uint32_t pre=TOOIE_PRE_STATE,view0_id=pre+16,view0_epoch=pre+20,pending=pre+96;
+    constexpr uint32_t p_graphics=pending,p_begin=pending+4,p_epoch=pending+8,p_base=pending+12;
+    constexpr uint32_t p_depth=pending+16,p_mask=pending+20,p_group=pending+24;
+    static_assert(TOOIE_PRE_STATE_BYTES>=96u+28u,"measured PRE storage covers the four views and the pending scope");
+    constexpr uint32_t cs=TOOIE_CAMERA_STATE_VRAM,cc=cs+offsetof(TooieCameraState,control);
+    constexpr uint32_t sv=cs+offsetof(TooieCameraState,saved),rec=cs+offsetof(TooieCameraState,camera);
+    constexpr uint32_t main=0x80127658,gfx_base=TOOIE_CAMERA_MAIN_VRAM,start=gfx_base+0x400,mtx=0x80300000;
+    constexpr uint32_t model=0x80320000,epoch=7,first=TOOIE_CAMERA_ID_FIRST;
+    std::ifstream image_file(TOOIE_CAMERA_FIXTURE_BOOT_IMAGE,std::ios::binary);
+    require(bool(image_file),"selected camera boot image opens");
+    const std::vector<uint8_t> image((std::istreambuf_iterator<char>(image_file)),std::istreambuf_iterator<char>());
+    require(!image.empty() && image.size()<=0x7FF000u && !(image.size()&3u),"selected boot image extent and word alignment");
+    std::vector<uint8_t> ram;uint8_t* rdram=nullptr;
+    // One eligible first slot: a valid static model in D_80128780[0], near 5.0f and a finite far on the camera.
+    auto fresh=[&](){
+        ram.assign(16*1024*1024,0);rdram=ram.data();
+        for(size_t i=0;i<image.size();i+=4)put(rdram,0x80801000u+uint32_t(i),
+            (uint32_t(image[i])<<24)|(uint32_t(image[i+1])<<16)|(uint32_t(image[i+2])<<8)|image[i+3]);
+        require(pre>=0x80801000u && uint64_t(pre)+TOOIE_PRE_STATE_BYTES<=0x80801000u+image.size(),"PRE state lies in the selected image");
+        put(rdram,0x8012D500,camera_fixture_pointer);put(rdram,0x80127674,0);
+        put(rdram,camera_fixture_pointer+0xEC,0x40A00000);put(rdram,camera_fixture_pointer+0xF0,0x45000000);
+        put(rdram,0x80128780,model);put(rdram,0x80128784,0);
+        put(rdram,rec+offsetof(TooieCameraRecord,pointer),camera_fixture_pointer);
+        put(rdram,rec+offsetof(TooieCameraRecord,birth),1);put(rdram,rec+offsetof(TooieCameraRecord,valid),1);
+        put(rdram,cc+offsetof(TooieCameraControl,epoch),epoch);put(rdram,cc+offsetof(TooieCameraControl,active),1);
+        put(rdram,cc+offsetof(TooieCameraControl,latch),0);put(rdram,cc+offsetof(TooieCameraControl,main_reserve),0);
+        put(rdram,cc+offsetof(TooieCameraControl,next_id),first);
+        put(rdram,cc+offsetof(TooieCameraControl,role),TOOIE_CAMERA_PRE_WORLD);
+        put(rdram,cc+offsetof(TooieCameraControl,main_base),gfx_base);
+        put(rdram,cc+offsetof(TooieCameraControl,main_begin),gfx_base);
+        put(rdram,cc+offsetof(TooieCameraControl,main_end),gfx_base+TOOIE_CAMERA_M_BYTES);
+        put(rdram,cc+offsetof(TooieCameraControl,main_extra),8);
+        put(rdram,main,start);put(rdram,main+4,mtx);
+    };
+    auto produce=[&](){
+        camera_lens_scale=0x3F800000;camera_lens_doubled=false;
+        auto c=context();c.r4=guest(main);const auto before=c;
+        candidate::func_800E44FC(rdram,&c);saved(c,before);
+        return word(rdram,sv+offsetof(TooieCameraProduction,id));
+    };
+    auto next=[&](){return word(rdram,cc+offsetof(TooieCameraControl,next_id));};
+    // (A) The linked initial state admits the eligible first slot; a repeated same-epoch production is refused.
+    fresh();
+    require(produce()==first && next()==first+3,"linked initial PRE state admits the eligible first slot");
+    require(word(rdram,p_epoch)==epoch && word(rdram,p_mask)==1 && word(rdram,p_group)==start+8 &&
+        word(rdram,p_base)==gfx_base && word(rdram,view0_id)==first && word(rdram,view0_epoch)==epoch &&
+        word(rdram,start+8)==0x6400000Cu && word(rdram,start+12)==first && word(rdram,start+16)==0x0201152Au,
+        "admitted PRE production commits its group and pending slot");
+    require(produce()==0 && next()==first+3 && word(rdram,p_mask)==1 && word(rdram,p_group)==start+8 &&
+        word(rdram,view0_id)==first && word(rdram,view0_epoch)==epoch,
+        "repeated same-epoch PRE production is refused without allocation or state change");
+    // (B) Reset during an open paid scope keeps its obligation: depth/graphics/begin/group stay and the reset latches.
+    fresh();
+    require(produce()==first,"linked initial PRE state admits the eligible first slot");
+    const uint32_t open=word(rdram,main);
+    {auto c=context();c.r4=guest(0);c.r5=guest(model);const auto before=c;
+     candidate::tooie_pre_background_begin(rdram,&c);saved(c,before);}
+    require(word(rdram,p_depth)==1 && word(rdram,p_mask)==0 && word(rdram,p_begin)==open &&
+        word(rdram,open)==0x6400000Cu && word(rdram,open+4)==first+1 && word(rdram,open+8)==0x02031529u &&
+        word(rdram,main)==open+16,"begin pays slot 0 and opens its model scope");
+    {auto c=context();const auto before=c;candidate::tooie_pre_background_reset(rdram,&c);saved(c,before);}
+    require(word(rdram,p_depth)==1 && word(rdram,p_graphics)==main && word(rdram,p_begin)==open &&
+        word(rdram,p_group)==start+8 && word(rdram,cc+offsetof(TooieCameraControl,latch))==1 &&
+        word(rdram,view0_id)==0 && word(rdram,view0_epoch)==0,
+        "reset forgets view identity but an open paid scope keeps its obligation and latches");
+    {auto c=context();const auto before=c;candidate::tooie_pre_background_end(rdram,&c);saved(c,before);
+     require(low(c.r2)==0 && word(rdram,open+16)==0x6400000Du && word(rdram,open+20)==1 &&
+        word(rdram,p_depth)==0 && word(rdram,main)==open+24,"the kept scope still closes after reset");}
+    return 2;
 }
 
 #endif
@@ -2282,620 +2273,272 @@ unsigned e42f0_fixtures() {
     return ran;
 }
 #endif
-#ifdef TOOIE_CKCOPY_FIXTURE
-// P04b actual extracted ckpack copy-storage helpers: S1 root begin, S2 segment word, S3 root
-// end, S4 release. Synthetic roster, part, copy-manager FreeList and main-pool commands; the
-// four hook seams (HPC1-4) are source facts, not executed here.
-static_assert(TOOIE_CKCOPY_STATE_BYTES==122960u,"P04b copy-storage state ABI (layout 2)");
-unsigned ckcopy_fixtures() {
-    constexpr uint32_t ck=TOOIE_CKCOPY_STATE,entry0=ck+80,slot0=ck+80+2*64*96;
-    constexpr uint32_t staged=0x8012C964,beda=0x8007BEDA,pools=0x8007BCD0,roster=0x80135490,freelist=0x80135A60;
-    constexpr uint32_t owner=0x80224000,part=0x80225000,pool=0x80226000,copy_a=0x80228000,copy_b=0x8022A000;
-    constexpr uint32_t record=pool+16,other=0x8022C000;
-    struct Rig { std::vector<uint8_t> ram=std::vector<uint8_t>(16*1024*1024); };
-    auto base=[](uint32_t p){return uint32_t(TOOIE_CAMERA_MAIN_VRAM+p*TOOIE_CAMERA_M_BYTES);};
-    auto entry=[&](uint32_t p,uint32_t i){return entry0+(p*64+i)*96;};
-    auto slot=[&](uint32_t p,uint32_t s){return slot0+(p*16+s)*3456;};
-    auto phys=[](uint32_t a){return a&0x1FFFFFFFu;};
-    auto setup=[&](Rig& g,uint32_t p,uint32_t count){
-        auto* rdram=g.ram.data();
-        put(rdram,ck,0x434B4350);put(rdram,ck+4,2);
-        put(rdram,roster,owner);put(rdram,owner+20,part);put_byte(rdram,part+8,1);put_byte(rdram,part+10,1);
-        put(rdram,freelist,pool);MEM_H(0,guest(pool))=12;MEM_H(2,guest(pool))=4;
-        put(rdram,record,copy_a);put(rdram,record+4,copy_b);put_byte(rdram,record+9,1);
-        MEM_H(22,guest(copy_a))=int16_t(2*count);MEM_H(22,guest(copy_b))=int16_t(2*count);
-        put(rdram,pools,base(0));put(rdram,pools+4,base(1));MEM_H(0,guest(beda))=int16_t(p);
-    };
-    auto call=[](Rig& g,recomp_func_t* fn,uint32_t a0){
-        auto c=context();c.r4=guest(a0);const auto before=c;fn(g.ram.data(),&c);saved(c,before);return low(c.r2);
-    };
-    auto w=[](Rig& g,uint32_t a){return word(g.ram.data(),a);};
-    auto emit=[&](Rig& g,uint32_t cmd,uint32_t copy){
-        put(g.ram.data(),staged,copy);put(g.ram.data(),cmd,0xDB060004);put(g.ram.data(),cmd+4,phys(copy+24));
-        return call(g,candidate::tooie_ckcopy_segment,cmd);
-    };
-    auto root_begin=[&](Rig& g,uint32_t frame=0x80EFFF00u){return call(g,candidate::tooie_ckcopy_root_begin,frame);};
-    auto root_end=[&](Rig& g,uint32_t frame=0x80EFFF00u){return call(g,candidate::tooie_ckcopy_root_end,frame);};
-    auto release=[&](Rig& g,uint32_t at){return call(g,candidate::tooie_ckcopy_release,at);};
-    auto fill=[](Rig& g,uint32_t at,uint32_t count,uint32_t tag){for(uint32_t i=0;i<16*count;i+=4)put(g.ram.data(),at+i,tag+i);};
-    auto holds=[&](Rig& g,uint32_t at,uint32_t count,uint32_t tag){bool ok=true;for(uint32_t i=0;i<16*count;i+=4)ok=ok&&w(g,at+i)==tag+i;return ok;};
-    unsigned groups=0;
-    {Rig g;setup(g,1,212);put(g.ram.data(),ck+48,5);
-     require(root_begin(g)==0 && w(g,ck+8)==1 && w(g,ck+12)==1 && w(g,ck+52)==0 && w(g,ck+48)==5,
-        "S1 opens restoration authority for the selected pool only");++groups;}
-    {Rig g;setup(g,0,212);root_begin(g);const uint32_t a=base(0)+0x100;
-     require(emit(g,a,copy_a)==0 && w(g,a+4)==phys(slot(0,0)) && w(g,entry(0,0))==copy_a && w(g,entry(0,0)+4)==212 &&
-        w(g,entry(0,0)+8)==1 && w(g,entry(0,0)+16)==1 && w(g,entry(0,0)+20)==a,
-        "a protected copy's segment word is recorded and redirected to its pool slot");++groups;}
-    {Rig g;setup(g,0,212);root_begin(g);const uint32_t a=base(0)+0x100,b=base(0)+0x200;emit(g,a,copy_a);emit(g,b,copy_a);
-     require(w(g,a+4)==phys(slot(0,0)) && w(g,b+4)==phys(slot(0,0)) && w(g,ck+48)==1 && w(g,entry(0,0)+16)==2,
-        "silhouette and body references to one copy share one slot");++groups;}
-    for(int which=0;which<4;++which){
-        Rig g;setup(g,0,212);auto* rdram=g.ram.data();
-        if(which==0)put_byte(rdram,part+10,0);
-        if(which==1)put(rdram,record,other);
-        if(which==2)put_byte(rdram,record+9,0);
-        root_begin(g);const uint32_t at=which==3?0x80300000u:base(0)+0x100;emit(g,at,copy_a);
-        require(w(g,at+4)==phys(copy_a+24) && w(g,entry(0,0))==copy_a && w(g,entry(0,0)+8)==2,
-            "an unprotected copy or a command outside the open main pool stays original and holds its address");
-    }
-    ++groups;
-    {Rig g;setup(g,0,212);root_begin(g);const uint32_t a=base(0)+0x100,b=base(0)+0x200;
-     emit(g,a,copy_a);fill(g,copy_a+24,212,0x11000000);emit(g,b,copy_a);fill(g,copy_a+24,212,0x22000000);
-     require(root_end(g)==0 && w(g,ck+8)==0 && holds(g,slot(0,0),212,0x22000000) &&
-        w(g,a+4)==phys(slot(0,0)) && w(g,b+4)==phys(slot(0,0)),
-        "S3 publishes the copy's final root bytes for every reference and closes the construction");++groups;}
-    {Rig g;setup(g,0,212);const uint32_t a=base(0)+0x100,b=base(1)+0x100;
-     root_begin(g);emit(g,a,copy_a);fill(g,copy_a+24,212,0x33000000);root_end(g);
-     auto* rdram=g.ram.data();MEM_H(0,guest(beda))=1;
-     root_begin(g);emit(g,b,copy_a);fill(g,copy_a+24,212,0x44000000);root_end(g);
-     require(holds(g,slot(0,0),212,0x33000000) && holds(g,slot(1,0),212,0x44000000) &&
-        w(g,a+4)==phys(slot(0,0)) && w(g,b+4)==phys(slot(1,0)),"each pool keeps its own root's published slot");++groups;}
-    {Rig g;setup(g,0,212);root_begin(g);
-     for(uint32_t i=0;i<64;++i)emit(g,base(0)+0x100+8*i,0x80300000u+0x1000*i);
-     const uint32_t a=base(0)+0x800,b=base(0)+0x808;emit(g,a,copy_a);emit(g,b,copy_a);
-     require(w(g,ck+48)==64 && w(g,ck+24)==2 && w(g,a+4)==phys(copy_a+24) && w(g,b+4)==phys(copy_a+24),
-        "a full entry table keeps a later copy original for the whole root");++groups;}
-    {Rig g;setup(g,0,217);root_begin(g);const uint32_t a=base(0)+0x100;emit(g,a,copy_a);
-     require(w(g,a+4)==phys(copy_a+24) && w(g,entry(0,0)+8)==2,"an extent beyond the 216-vertex protected class stays original");++groups;}
-    {Rig g;setup(g,0,212);root_begin(g);const uint32_t a=base(0)+0x100,b=base(0)+0x200;emit(g,a,copy_a);emit(g,b,copy_a);
-     put(g.ram.data(),a,0xE7000000);put(g.ram.data(),a+4,0);
-     require(release(g,record)==1 && w(g,a)==0xE7000000 && w(g,a+4)==0 && w(g,b+4)==phys(slot(0,0)) &&
-        w(g,ck+40)==1 && w(g,entry(0,0)+8)==1,"an unrestorable redirected word faults; nothing is half-restored or marked held");
-     require(emit(g,base(0)+0x300,copy_a)==1 && root_end(g)==1,"a faulted construction stays rejected");++groups;}
-    {Rig g;setup(g,0,212);root_begin(g);const uint32_t a=base(0)+0x100,b=base(0)+0x200;emit(g,a,copy_a);emit(g,b,copy_a);
-     require(release(g,record)==0 && w(g,a+4)==phys(copy_a+24) && w(g,b+4)==phys(copy_a+24) &&
-        w(g,entry(0,0)+8)==2 && w(g,ck+28)==1,"S4 restores every reference of a released copy and holds its address");++groups;}
-    {Rig g;setup(g,0,212);root_begin(g);const uint32_t a=base(0)+0x100,b=base(0)+0x200;emit(g,a,copy_a);release(g,record);
-     auto* rdram=g.ram.data();MEM_H(22,guest(copy_a))=432;fill(g,slot(0,0),216,0x5A000000);
-     emit(g,b,copy_a);root_end(g);
-     require(w(g,b+4)==phys(copy_a+24) && holds(g,slot(0,0),216,0x5A000000),
-        "a released address reused by a 216-vertex copy stays original and publishes nothing");++groups;}
-    {Rig g;setup(g,0,212);root_begin(g);const uint32_t a=base(0)+0x100,b=base(0)+0x200;emit(g,a,copy_a);
-     auto* rdram=g.ram.data();MEM_H(22,guest(copy_a))=432;emit(g,b,copy_a);
-     require(w(g,a+4)==phys(copy_a+24) && w(g,b+4)==phys(copy_a+24) && w(g,entry(0,0)+8)==2,
-        "an extent change without a release reverts every reference");++groups;}
-    {Rig g;setup(g,0,212);root_begin(g);const uint32_t a=base(0)+0x100;emit(g,a,copy_a);
-     put(g.ram.data(),record,other);fill(g,slot(0,0),212,0x66000000);root_end(g);
-     require(w(g,a+4)==phys(copy_a+24) && holds(g,slot(0,0),212,0x66000000) && w(g,entry(0,0)+8)==2,
-        "S3 reverts a copy that is no longer live instead of publishing it");++groups;}
-    {Rig g;setup(g,0,212);root_begin(g);bool original=true;
-     for(uint32_t i=0;i<9;++i)emit(g,base(0)+0x100+16*i,copy_a);
-     for(uint32_t i=0;i<9;++i)original=original&&w(g,base(0)+0x104+16*i)==phys(copy_a+24);
-     require(original && w(g,ck+36)==1 && w(g,entry(0,0)+8)==2,"a ninth reference reverts all eight and holds the copy");++groups;}
-    {Rig g;setup(g,0,212);root_begin(g);const uint32_t a=base(0)+0x100,b=base(0)+0x200;emit(g,a,copy_a);
-     require(root_begin(g,0x80EFFE00u)==0 && w(g,a+4)==phys(copy_a+24) && w(g,ck+20)==1 && w(g,ck+44)==1 && w(g,ck+16)==0x80EFFF00u,
-        "a nested begin reverts the open outer table only and keeps the outer owner frame");
-     require(root_end(g,0x80EFFE00u)==0 && w(g,ck+8)==1,"the nested end does not close the outer construction");
-     emit(g,b,copy_b);
-     require(w(g,b+4)==phys(copy_b+24) && root_end(g)==0 && w(g,ck+8)==0,"a disqualified root redirects nothing and its owner's end closes it");++groups;}
-    {Rig g;setup(g,0,212);root_begin(g);const uint32_t a=base(0)+0x100,b=base(0)+0x200;emit(g,a,copy_a);root_end(g);
-     require(release(g,record)==0 && w(g,a+4)==phys(slot(0,0)) && w(g,ck+28)==0,
-        "S4 outside an open construction leaves submitted commands and slots untouched");
-     emit(g,b,copy_a);require(w(g,b+4)==phys(copy_a+24),"no redirection outside an open construction");++groups;}
-    {Rig g;setup(g,1,212);auto* rdram=g.ram.data();const uint32_t prev=base(1)+0x100,a=base(0)+0x100;
-     root_begin(g);emit(g,prev,copy_a);fill(g,copy_a+24,212,0x77000000);root_end(g);
-     MEM_H(0,guest(beda))=0;root_begin(g);emit(g,a,copy_a);MEM_H(0,guest(beda))=1;
-     require(root_begin(g,0x80EFFE00u)==0 && w(g,a+4)==phys(copy_a+24) && w(g,prev+4)==phys(slot(1,0)) &&
-        holds(g,slot(1,0),212,0x77000000),"a nested begin on the other pool reverts only the open outer table");
-     require(root_end(g,0x80EFFE00u)==0 && root_end(g)==0 && w(g,ck+8)==0 && w(g,prev+4)==phys(slot(1,0)) &&
-        holds(g,slot(1,0),212,0x77000000),"nested and outer ends never touch the completed pool");++groups;}
-    {Rig g;setup(g,0,212);root_begin(g);const uint32_t a=base(0)+0x100;emit(g,a,copy_a);
-     require(root_end(g,0x80EFFC00u)==0 && w(g,ck+8)==1 && w(g,a+4)==phys(slot(0,0)),
-        "an end from another owner frame neither publishes nor closes");
-     fill(g,copy_a+24,212,0x88000000);
-     require(root_end(g)==0 && w(g,ck+8)==0 && holds(g,slot(0,0),212,0x88000000),"the owning frame's end publishes and closes");++groups;}
-    {Rig g;setup(g,0,212);auto* rdram=g.ram.data();root_begin(g);const uint32_t a=base(0)+0x100,b=base(0)+0x200;
-     put_byte(rdram,part+10,0);emit(g,a,copy_a);
-     require(release(g,record)==0 && w(g,entry(0,0)+8)==2,"a manager release of a never-redirected copy keeps its original disposition");
-     put_byte(rdram,part+10,1);emit(g,b,copy_a);
-     require(w(g,a+4)==phys(copy_a+24) && w(g,b+4)==phys(copy_a+24) && w(g,entry(0,0)+8)==2,
-        "an address first used raw is never promoted later in the root");++groups;}
-    {Rig g;setup(g,0,212);root_begin(g);const uint32_t b=base(0)+0x200;
-     require(release(g,record)==0 && w(g,ck+48)==2 && w(g,entry(0,0)+8)==2 && w(g,entry(0,1)+8)==2,
-        "an open-construction release holds both released addresses original");
-     emit(g,b,copy_b);require(w(g,b+4)==phys(copy_b+24),"a copy later allocated at a released address stays original");++groups;}
-    return groups;
+#ifdef TOOIE_CAMERA_POOLS_FIXTURE
+#ifndef TOOIE_PLAYER_STATE_ADDRESS
+#error The camera-pools fixture shares the selected heap_free lifecycle double (TOOIE_PLAYER_STATE_ADDRESS)
+#endif
+// CAMERA-HEAP-RESIDENCY T1: the actual translated func_8001A3A0 and func_8001A324 (camera_pools.c CAM_PATCH bodies
+// from the selected boot.c). ACTUAL: every heap request and its order, the published globals, the placeholder words,
+// every heap_free argument and its order, and both tail calls. DOUBLED: heap_alloc returns queued fixture values;
+// heap_free, func_8001A570, func_800A9800 and func_8001A63C only record. The original sizes and order are A7
+// src/core1/1E31B40.c func_8001A3A0/func_8001A324. Not claimed: the guest heap itself or RT64 use of the arenas.
+struct CameraPoolsCall { char kind; uint32_t word; bool operator==(const CameraPoolsCall& b)const{return kind==b.kind&&word==b.word;} };
+bool camera_pools_active=false;
+std::vector<CameraPoolsCall> camera_pools_calls;
+std::vector<uint32_t> camera_pools_returns;
+size_t camera_pools_next=0;
+int camera_pools_selector_at_tail=-1;   // D_8007BEDA when func_800A9800 is reached
+constexpr uint32_t camera_pools_init_v0=0x5A5A0A98u,camera_pools_free_v0=0x5A5A0A63u;
+bool camera_pools_record_free(recomp_context* c){
+    if(!camera_pools_active)return false;
+    camera_pools_calls.push_back({'f',low(c->r4)});clobber(c);c->r2=guest(1);return true;
 }
-// P04a: actual extracted CPU625 begin/admit/end/retire with the layout-2 ckcopy helpers. Row
-// admission (FA12 resource AND state AND scale), exact physical and camera costs, the storage
-// predicate (reason 17), the public NoInterpolate placeholder and S3 validate/publish/promote.
-// Synthetic roster, copy manager, model graph, camera production and main pool; the two
-// copy-manager getters are doubles. RT64's G_EX_ID_IGNORE handling is a pinned source fact.
-uint32_t c625_copy_result=0,c625_ac4_result=0;
-unsigned p04a_fixtures() {
-    constexpr uint32_t ck=TOOIE_CKCOPY_STATE,entry0=ck+80,slot0=ck+80+2*64*96;
-    constexpr uint32_t cs=TOOIE_CPU625_STATE,idbase0=cs+16+16,reason=cs+460;
-    constexpr uint32_t staged=0x8012C964,beda=0x8007BEDA,pools=0x8007BCD0,roster=0x80135490,freelist=0x80135A60;
-    constexpr uint32_t owner=0x80224000,part=0x80225000,pool=0x80226000,copy_a=0x80228000,copy_b=0x8022A000;
-    constexpr uint32_t record=pool+16,other=0x8022C000,model=0x80230000,table=0x80240000,pose=0x80244000;
-    constexpr uint32_t ac4=0x80246000,camera=0x80250000,matrix=0x80252000,buffers=0x80127658,phase_word=0x80132E9C;
-    constexpr uint32_t cam=TOOIE_CAMERA_STATE_VRAM,cc=cam+offsetof(TooieCameraState,control);
-    constexpr uint32_t sv=cam+offsetof(TooieCameraState,saved),r0=cam+offsetof(TooieCameraState,camera);
-    constexpr uint32_t extra=cc+offsetof(TooieCameraControl,main_extra),depth=state+offsetof(TooieRenderBridgeState,silo_depth);
-    constexpr uint32_t main0=TOOIE_CAMERA_MAIN_VRAM,main_end=main0+TOOIE_CAMERA_M_BYTES;
-    constexpr uint32_t frame=0x80EFFF00u,placeholder=0x00000001u,root_policy=0x02014AA9u,id0=0xB1000001u;
-    static_assert(TOOIE_CKCOPY_STATE_BYTES==122960u && TOOIE_CPU625_STATE_BYTES==464u,"layout-2 storage and CPU625 state ABI");
-    struct RowFacts { uint32_t resource,state,bytes,geometry,vertex,bone,deform,poses,vertices,remaining; };
-    constexpr RowFacts rows[4]={{0x625,3,9992,9776,5432,5152,3056,17,216,112},{0x60A,4,9432,9192,4928,4648,2520,17,212,136},
-                                {0x61B,5,9408,9168,4904,4640,2520,16,212,136},{0x831,6,9384,9144,4880,4632,2520,15,212,136}};
-    struct Rig { std::vector<uint8_t> ram=std::vector<uint8_t>(16*1024*1024); };
-    auto entry=[&](uint32_t i){return entry0+i*96;};
-    auto slot=[&](uint32_t s){return slot0+s*3456;};
-    auto phys=[](uint32_t a){return a&0x1FFFFFFFu;};
-    auto w=[](Rig& g,uint32_t a){return word(g.ram.data(),a);};
-    auto call=[](Rig& g,recomp_func_t* fn,uint32_t a0,uint32_t a1=0,uint32_t a2=0,uint32_t a3=0){
-        auto c=context();c.r4=guest(a0);c.r5=guest(a1);c.r6=guest(a2);c.r7=guest(a3);const auto before=c;
-        fn(g.ram.data(),&c);saved(c,before);return low(c.r2);
-    };
-    auto fill=[](Rig& g,uint32_t at,uint32_t count,uint32_t tag){for(uint32_t i=0;i<16*count;i+=4)put(g.ram.data(),at+i,tag+i);};
-    auto holds=[&](Rig& g,uint32_t at,uint32_t count,uint32_t tag){bool ok=true;for(uint32_t i=0;i<16*count;i+=4)ok=ok&&w(g,at+i)==tag+i;return ok;};
-    auto group=[&](Rig& g,uint32_t at,uint32_t id,uint32_t policy){
-        return w(g,at)==0x6400000C && w(g,at+4)==id && w(g,at+8)==policy && w(g,at+12)==0;
-    };
-    auto untouched=[&](Rig& g,uint32_t at){
-        bool ok=w(g,buffers)==at;for(uint32_t a=at;a<at+32;a+=4)ok=ok&&w(g,a)==0xA5A5A5A5;return ok;
-    };
-    auto setup=[&](Rig& g,uint32_t r){
-        auto* rdram=g.ram.data();const RowFacts& f=rows[r];
-        put(rdram,ck,0x434B4350);put(rdram,ck+4,2);put(rdram,cs,0x36323531);put(rdram,cs+4,1);
-        put(rdram,roster,owner);put(rdram,owner+0x184,0);put(rdram,0x801354DC,0);put(rdram,owner+20,part);
-        put(rdram,part,f.resource);put_byte(rdram,part+8,1);put_byte(rdram,part+10,1);
-        put(rdram,part+12,f.state);put(rdram,part+16,0x3DCCCCCD);
-        put(rdram,freelist,pool);MEM_H(0,guest(pool))=12;MEM_H(2,guest(pool))=4;
-        put(rdram,record,copy_a);put(rdram,record+4,copy_b);put_byte(rdram,record+9,1);
-        MEM_H(22,guest(copy_a))=int16_t(2*f.vertices);MEM_H(22,guest(copy_b))=int16_t(2*f.vertices);
-        put(rdram,pools,main0);put(rdram,pools+4,main_end);MEM_H(0,guest(beda))=0;
-        put(rdram,model+4,f.geometry);MEM_H(8,guest(model))=80;put(rdram,model+12,96);
-        put(rdram,model+16,f.vertex);put(rdram,model+24,f.bone);put(rdram,model+40,f.deform);
-        MEM_H(4,guest(model+f.bone))=int16_t(f.poses);
-        uint32_t node=model+f.geometry;
-        if(r==0){put(rdram,node,10);put(rdram,node+4,24);node+=24;}
-        for(uint32_t i=0,n=r?15:12;i<n;++i,node+=16){put(rdram,node,17);put(rdram,node+4,i+1<n?16:0);}
-        put(rdram,0x8012CF8C,table);put(rdram,0x80123198,table);put(rdram,table+40,0x800DD410);put(rdram,table+68,0x800DD65C);
-        put(rdram,0x8012C95C,model+80);put(rdram,0x8012C960,model+96);put(rdram,0x8012C968,pose);put(rdram,0x8012C974,ac4);
-        put(rdram,pose,f.poses);put(rdram,pose+4,f.poses);c625_copy_result=copy_a;c625_ac4_result=ac4;
-        put(rdram,0x8012D500,camera);put(rdram,0x8012D558,matrix);put(rdram,0x80127674,0);
-        put(rdram,cam+offsetof(TooieCameraState,owner_frame),stack);
-        put(rdram,cc+offsetof(TooieCameraControl,epoch),7);put(rdram,cc+offsetof(TooieCameraControl,active),1);
-        put(rdram,cc+offsetof(TooieCameraControl,main_base),main0);put(rdram,cc+offsetof(TooieCameraControl,main_begin),main0);
-        put(rdram,cc+offsetof(TooieCameraControl,main_end),main_end);put(rdram,extra,8);
-        put(rdram,sv+offsetof(TooieCameraProduction,valid),1);put(rdram,sv+offsetof(TooieCameraProduction,epoch),7);
-        put(rdram,sv+offsetof(TooieCameraProduction,matrix),matrix);put(rdram,sv+offsetof(TooieCameraProduction,camera),camera);
-        put(rdram,sv+offsetof(TooieCameraProduction,birth),3);put(rdram,sv+offsetof(TooieCameraProduction,scale),0x3F800000);
-        put(rdram,sv+offsetof(TooieCameraProduction,id),TOOIE_CAMERA_ID_FIRST);put(rdram,sv+offsetof(TooieCameraProduction,policy),0x02008AAA);
-        put(rdram,sv+offsetof(TooieCameraProduction,role),TOOIE_CAMERA_WORLD_INITIAL);
-        put(rdram,r0+offsetof(TooieCameraRecord,pointer),camera);put(rdram,r0+offsetof(TooieCameraRecord,birth),3);
-        put(rdram,r0+offsetof(TooieCameraRecord,valid),1);put(rdram,r0+offsetof(TooieCameraRecord,view_id),TOOIE_CAMERA_ID_FIRST);
-        put(rdram,r0+offsetof(TooieCameraRecord,view_scale),0x3F800000);put(rdram,state+offsetof(TooieRenderBridgeState,epoch),7);
-    };
-    auto open=[&](Rig& g){require(call(g,candidate::tooie_ckcopy_root_begin,frame)==0,"S1 opens the construction");};
-    auto finish=[&](Rig& g,uint32_t f=frame){return call(g,candidate::tooie_ckcopy_root_end,f);};
-    auto none=[](Rig&){};
-    // One draw3 occurrence in original order: begin (808003FC), DE498's S2 segment word at cmd,
-    // optional nested work, DEFA0 admit at current, the row's remaining original bytes and the
-    // paid close (80800404). Returns the CPU625 last_reason.
-    auto occurrence=[&](Rig& g,uint32_t r,uint32_t cmd,uint32_t current,uint32_t phase,bool segment,auto between){
-        auto* rdram=g.ram.data();const uint32_t copy=c625_copy_result;
-        for(uint32_t a=current;a<current+32;a+=4)put(rdram,a,0xA5A5A5A5);
-        MEM_H(0,guest(phase_word))=int16_t(phase);put(rdram,staged,copy);put(rdram,depth,0);
-        require(call(g,candidate::tooie_cpu625_begin,owner,model)==0,"CPU625 begin returns");
-        put(rdram,depth,1);
-        if(segment){
-            put(rdram,cmd,0xDB060004);put(rdram,cmd+4,phys(copy+24));
-            require(call(g,candidate::tooie_ckcopy_segment,cmd)==0,"S2 returns");
+// Matched, synthetic configuration for the two translated redirected owners.
+constexpr uint32_t red_state=0x801282e0, red_config=0x8011a760;
+constexpr uint32_t red_base=TOOIE_CAMERA_REDIRECTED_VRAM;
+int red_map;
+std::vector<char> red_services;
+void redirected_pool_cases() {
+    std::vector<uint8_t> ram(16*1024*1024);
+    auto* rdram=ram.data();
+    constexpr uint32_t cs=TOOIE_CAMERA_STATE_VRAM;
+    constexpr uint32_t handles=cs+offsetof(TooieCameraState,heap)+offsetof(TooieCameraHeapPlaceholders,redirected0);
+    constexpr uint32_t fill0=cs+offsetof(TooieCameraState,fill)+offsetof(TooieCameraFill,valid);
+    constexpr uint32_t fill1=fill0+sizeof(TooieCameraFill);
+    constexpr uint32_t paid=cs+offsetof(TooieCameraState,token)+offsetof(TooieCameraToken,paid);
+    const uint32_t second=red_base+TOOIE_CAMERA_R_BYTES;
+    MEM_H(0,guest(red_config))=17;
+    MEM_H(0,guest(red_config+2))=0x123;
+    MEM_H(0,guest(red_config+4))=3;
+    MEM_H(0,guest(red_config+6))=0;
+    put(rdram,red_config+0x18,0x3f800000u); // normal (0,1,0); synthetic row
+    auto run=[&](bool init) {
+        constexpr auto init_frame=candidate::camera_pools_frame_800BC690;
+        constexpr auto free_frame=candidate::camera_pools_frame_800BC8A0;
+        static_assert(init_frame+16<guard && free_frame+16<guard);
+        const auto frame=init ? init_frame : free_frame;
+        red_services.clear();
+        camera_pools_calls.clear(); camera_pools_returns.clear(); camera_pools_next=0;
+        camera_pools_active=true;
+        for(uint32_t a=stack-guard;a<stack+32;a+=4) put(rdram,a,0xa5a5a5a5);
+        const auto before=ram;
+        auto c=context();
+        c.status_reg=0xff01; c.mips3_float_mode=false; c.f_odd=&c.f0.u32h;
+        const auto old=c;
+        if(init) candidate::func_800BC690(rdram,&c);
+        else candidate::func_800BC8A0(rdram,&c);
+        saved(c,old); camera_pools_active=false;
+        for(size_t i=0;i<ram.size();++i) {
+            if(before[i]==ram[i]) continue;
+            const auto a=uint32_t(i)+0x80000000u;
+            if(a>=stack-frame && a<stack+16) continue;
+            if(a>=red_state && a<red_state+8) continue;
+            if(a==((red_state+0x0d)^3u)) continue;
+            if(init && ((a>=red_state+0x0c && a<red_state+0x54) ||
+                        (a>=red_state+0x98 && a<red_state+0xb0))) continue;
+            if(!init && ((a>=handles && a<handles+8) || a-fill0<4u || a-fill1<4u || a-paid<4u)) continue;
+            throw std::runtime_error("redirected operation wrote outside its owned windows");
         }
-        between(g);put(rdram,buffers,current);
-        // a3: this DE498's own segment command, as the native admit transports it from sp+0xB8.
-        require(call(g,candidate::tooie_cpu625_admit,buffers,buffers,model,cmd)==0,"CPU625 admit returns");
-        if(w(g,buffers)==current+24)put(rdram,buffers,current+24+rows[r].remaining);
-        require(call(g,candidate::tooie_cpu625_end,owner)==0,"CPU625 end returns");
-        return w(g,reason);
+        require(word(rdram,handles)==0 && word(rdram,handles+4)==0,"redirected reserved words are zero");
+        return low(c.r2);
     };
-    unsigned groups=0;
-    for(uint32_t r=1;r<4;++r){
-        Rig g;setup(g,r);open(g);const uint32_t a=main0+0x100,at=main0+0x200,tail=at+24+rows[r].remaining;
-        require(occurrence(g,r,a,at,0,true,none)==0 && w(g,at)==0xE0525464 && w(g,at+4)==0x10000064 &&
-            group(g,at+8,0,placeholder) && w(g,tail)==0x6400000D && w(g,tail+4)==1 && w(g,buffers)==tail+8 &&
-            w(g,extra)==40,"a new row admits at its exact costs and emits the public NoInterpolate placeholder");
-        require(w(g,a+4)==phys(slot(0)) && w(g,entry(0)+52)==1 && w(g,entry(0)+56)==at+8 &&
-            w(g,entry(0)+60)==id0 && w(g,ck+64)==0 && w(g,ck+68)==0,
-            "the placeholder registers to the LIVE copy whose redirect this DEFA0 consumed");
-        fill(g,copy_a+24,212,0x10000000*r);
-        require(finish(g)==0 && group(g,at+8,id0,root_policy) && holds(g,slot(0),212,0x10000000*r) &&
-            w(g,ck+72)==1 && w(g,ck+8)==0,"S3 publishes the slot, then promotes the label to its CPU625 ID and root policy");
-        ++groups;
+    red_map=99;
+    require(run(true)==99 && red_services==std::vector<char>{'m'} && camera_pools_calls.empty() &&
+            word(rdram,red_state)==0 && byte(rdram,red_state+0xd)==0,"unmatched redirected row acquired resources");
+    red_map=17;
+    auto configure=[&] {
+        require(run(true)==0x4711 && red_services==std::vector<char>{'m','n','d','s','x','v','v'} &&
+                camera_pools_calls.empty(),"redirected configure service order or unexpected heap request");
+        require(word(rdram,red_state)==red_base && word(rdram,red_state+4)==second &&
+                byte(rdram,red_state+0xd)==1 && byte(rdram,red_state+0x10)==1 &&
+                byte(rdram,red_state+0x11)==3 && MEM_H(0,guest(red_state+0x12))==0x123,
+                "redirected constructor lost resident slots or config");
+    };
+    auto retire=[&] {
+        put(rdram,fill0,1); put(rdram,fill1,1); put(rdram,paid,1);
+        require(run(false)==red_state && red_services.empty() && !word(rdram,red_state) &&
+                !word(rdram,red_state+4) && !byte(rdram,red_state+0xd) &&
+                !word(rdram,fill0) && !word(rdram,fill1) && !word(rdram,paid),"redirected teardown did not clear owners");
+    };
+    configure(); retire();
+    require(camera_pools_calls.empty(),"redirected resident buffers passed to free");
+    require(run(false)==red_state && camera_pools_calls.empty(),"redirected teardown repeated a free");
+    for(unsigned slot=0;slot<2;++slot) {
+        configure();
+        const uint32_t foreign=0x80340010u+slot*0x100;
+        put(rdram,red_state+slot*4,foreign);
+        retire();
+        require(camera_pools_calls==std::vector<CameraPoolsCall>{{'f',foreign}},
+                "redirected foreign pointer must be forwarded once, in its own slot");
     }
-    {Rig g;setup(g,0);open(g);const uint32_t a=main0+0x100,at=main0+0x200;
-     require(occurrence(g,0,a,at,0,true,none)==0 && w(g,at)==0xE0525464 && w(g,at+4)==0x10000064 &&
-        group(g,at+8,id0,root_policy) && w(g,at+136)==0x6400000D && w(g,at+140)==1 && w(g,buffers)==at+144 &&
-        w(g,a+4)==phys(slot(0)) && w(g,entry(0)+52)==0,"0625 keeps its accepted words and 144 bytes and registers no label");
-     require(finish(g)==0 && group(g,at+8,id0,root_policy) && w(g,ck+72)==0,"S3 leaves the 0625 group unchanged");
-     Rig h;setup(h,0);
-     require(occurrence(h,0,a,at,0,false,none)==0 && group(h,at+8,id0,root_policy),
-        "0625 has no storage predicate: admitted without an open construction or redirect");
-     ++groups;}
-    {const uint32_t bad[4][3]={{0x625,4,0x3DCCCCCD},{0x60A,3,0x3DCCCCCD},{0x831,5,0x3DCCCCCD},{0x60A,4,0x3F800000}};
-     for(const auto& b:bad){
-         Rig g;setup(g,1);open(g);auto* rdram=g.ram.data();
-         put(rdram,part,b[0]);put(rdram,part+12,b[1]);put(rdram,part+16,b[2]);
-         occurrence(g,1,main0+0x100,main0+0x200,0,true,none);
-         require(untouched(g,main0+0x200) && w(g,entry(0)+52)==0,
-             "FA12: resource, state and scale select a row together; a retained binding selects none");
-     }
-     Rig g;setup(g,1);open(g);
-     require(occurrence(g,1,main0+0x100,main0+0x200,0,true,[&](Rig& h){put(h.ram.data(),part,0x625);})==7 &&
-        untouched(g,main0+0x200),"a binding change inside the bracket refuses at admission");
-     ++groups;}
-    {Rig g;setup(g,1);open(g);const uint32_t at=main_end-168;put(g.ram.data(),extra,6320);
-     require(occurrence(g,1,main0+0x100,at,0,true,none)==0 && group(g,at+8,0,placeholder) &&
-        w(g,main_end-8)==0x6400000D && w(g,buffers)==main_end && w(g,extra)==6352,
-        "168 physical bytes and the 32+48 camera ledger admit exactly at their limits");
-     require(finish(g)==0 && group(g,at+8,id0,root_policy),"a label at the list end promotes");
-     Rig h;setup(h,1);open(h);
-     require(occurrence(h,1,main0+0x100,main_end-160,0,true,none)==11 && untouched(h,main_end-160),
-        "160 bytes of room refuse a 168-byte row");
-     Rig k;setup(k,1);open(k);put(k.ram.data(),extra,6321);
-     require(occurrence(k,1,main0+0x100,main0+0x200,0,true,none)==11 && untouched(k,main0+0x200),
-        "the camera ledger keeps its 32-byte debit and 48-byte margin");
-     ++groups;}
-    for(int which=0;which<4;++which){
-        Rig g;setup(g,1);open(g);auto* rdram=g.ram.data();
-        if(which==0)put(rdram,model+rows[1].geometry,10);
-        if(which==1)put(rdram,model+16,rows[1].vertex+8);
-        if(which==2)put(rdram,pose,16);
-        if(which==3)MEM_H(22,guest(copy_a))=432;
-        require(occurrence(g,1,main0+0x100,main0+0x200,0,true,none)==(which==2?9u:8u) &&
-            untouched(g,main0+0x200) && w(g,entry(0)+52)==0,
-            "the new-row graph (type10 refused), header, pose count and copy extent are exact");
-    }
-    ++groups;
-    for(int which=0;which<8;++which){
-        Rig g;setup(g,1);auto* rdram=g.ram.data();const uint32_t at=main0+0x200,cmd=which==6?at+0x100:main0+0x100;
-        if(which!=0)open(g);
-        if(which==4)require(call(g,candidate::tooie_ckcopy_release,record)==0,"S4 holds both addresses");
-        if(which==5)require(call(g,candidate::tooie_ckcopy_root_begin,frame-0x100)==0,"a nested S1 disqualifies");
-        auto between=[&](Rig& h){
-            if(which==2){
-                put(rdram,staged,copy_b);put(rdram,main0+0x140,0xDB060004);put(rdram,main0+0x144,phys(copy_b+24));
-                call(h,candidate::tooie_ckcopy_segment,main0+0x140);put(rdram,staged,copy_a);
+}
+
+unsigned camera_pools_fixtures() {
+    constexpr uint32_t cs=TOOIE_CAMERA_STATE_VRAM,heap=cs+offsetof(TooieCameraState,heap);
+    constexpr uint32_t active=cs+offsetof(TooieCameraState,control)+offsetof(TooieCameraControl,active);
+    constexpr uint32_t main0=TOOIE_CAMERA_MAIN_VRAM,main1=main0+TOOIE_CAMERA_M_BYTES;
+    constexpr uint32_t arena0=TOOIE_CAMERA_MATRIX_VRAM,arena1=arena0+TOOIE_CAMERA_MAIN_MATRIX_BYTES;
+    constexpr uint32_t holders=TOOIE_CAMERA_MATRIX_HEAP_VRAM,pools_end=holders+8u;
+    static_assert(arena0==TOOIE_CAMERA_REDIRECTED_VRAM+2u*TOOIE_CAMERA_R_BYTES && arena0%16u==0u &&
+        holders==arena1+TOOIE_CAMERA_MAIN_MATRIX_BYTES && main0>=0x80801000u && pools_end<=0x81000000u,
+        "resident matrix arenas follow the redirected pools and their two placeholder words follow the arenas");
+    constexpr uint32_t globals=0x8007BCD0u,selector_word=0x8007BED8u;  // D_8007BCD0..E4; the word holding D_8007BEDA
+    constexpr uint32_t original[2]={0x1AE0u,0x1AE0u};
+    std::vector<uint8_t> ram(16*1024*1024);auto* rdram=ram.data();
+    auto resident=[&](uint32_t p){return p>=main0 && p<pools_end;};
+    // Runs one translated body; every byte must be unchanged except the listed words, the body's MEASURED frame
+    // [sp - frame, sp) (its translated prologue, measured by extract_camera_pools_fixture.py) and the caller's 16-byte
+    // o32 argument-home area [sp, sp + 16). A write below the measured frame is an unlisted change.
+    static_assert(candidate::camera_pools_frame_8001A3A0>0u && candidate::camera_pools_frame_8001A3A0%8u==0u &&
+        candidate::camera_pools_frame_8001A324>0u && candidate::camera_pools_frame_8001A324%8u==0u &&
+        candidate::camera_pools_frame_8001A3A0+16u<guard && candidate::camera_pools_frame_8001A324+16u<guard,
+        "measured translated prologue frames are positive 8-byte multiples inside the stack guard");
+    auto run=[&](bool init,const std::vector<uint32_t>& returns,std::initializer_list<uint32_t> words,const char* why){
+        for(uint32_t a=stack-guard;a<stack+32;a+=4)put(rdram,a,0xA5A5A5A5);
+        const std::vector<uint8_t> before=ram;
+        camera_pools_calls.clear();camera_pools_returns=returns;camera_pools_next=0;camera_pools_selector_at_tail=-1;
+        camera_pools_active=true;
+        auto c=context();const auto old=c;
+        if(init)candidate::func_8001A3A0(rdram,&c);else candidate::func_8001A324(rdram,&c);
+        camera_pools_active=false;saved(c,old);
+        require(camera_pools_next==returns.size(),why);
+        require(low(c.r2)==(init?camera_pools_init_v0:camera_pools_free_v0),"each body returns its original tail call's v0");
+        const uint32_t frame=init?candidate::camera_pools_frame_8001A3A0:candidate::camera_pools_frame_8001A324;
+        // Word-aligned guest words occupy their own four RDRAM bytes, so each listed word is one index range.
+        std::vector<std::pair<size_t,size_t>> skip={{size_t(stack-frame-0x80000000u),size_t(stack+16u-0x80000000u)}};
+        for(uint32_t w:words)skip.push_back({size_t(w-0x80000000u),size_t(w+4u-0x80000000u)});
+        std::sort(skip.begin(),skip.end());
+        size_t at=0;
+        auto compare=[&](size_t end){
+            const auto miss=std::mismatch(before.begin()+at,before.begin()+end,ram.begin()+at);
+            if(miss.first!=before.begin()+end){
+                std::ostringstream message;message<<why<<": unlisted guest byte changed near 0x"<<std::hex
+                    <<(0x80000000u+uint32_t(miss.first-before.begin()));throw std::runtime_error(message.str());
             }
-            if(which==3)call(h,candidate::tooie_cpu625_admit,buffers,buffers,model+0x40,main0+0x140);
-            // 7: same-copy nesting with no nested DEFA0. The latest redirect is the nested draw's
-            // command, not this draw's own (sp+0xB8), so the outer admission must refuse.
-            if(which==7){put(rdram,main0+0x140,0xDB060004);put(rdram,main0+0x144,phys(copy_a+24));
-                call(h,candidate::tooie_ckcopy_segment,main0+0x140);}
         };
-        require(occurrence(g,1,cmd,at,0,which!=1,between)==17 && untouched(g,at) &&
-            w(g,entry(0)+52)==0 && w(g,entry(1)+52)==0 && (which!=7 || w(g,entry(0)+16)==2),
-            "a new row is admitted only for this draw's own LIVE redirect in the open construction");
-    }
-    ++groups;
-    for(int which=0;which<6;++which){
-        Rig g;setup(g,1);open(g);auto* rdram=g.ram.data();const uint32_t a=main0+0x100,at=main0+0x200;
-        require(occurrence(g,1,a,at,0,true,none)==0 && group(g,at+8,0,placeholder) && w(g,entry(0)+52)==1,
-            "an admitted, registered placeholder");
-        fill(g,slot(0),212,0x5A000000);fill(g,copy_a+24,212,0x6B000000);
-        if(which==0)require(call(g,candidate::tooie_ckcopy_release,record)==0,"S4 release reverts");
-        if(which==1){
-            MEM_H(22,guest(copy_a))=432;put(rdram,main0+0x400,0xDB060004);put(rdram,main0+0x404,phys(copy_a+24));
-            call(g,candidate::tooie_ckcopy_segment,main0+0x400);
-        }
-        if(which==2)for(uint32_t i=0;i<8;++i){
-            const uint32_t c=main0+0x400+8*i;put(rdram,c,0xDB060004);put(rdram,c+4,phys(copy_a+24));
-            call(g,candidate::tooie_ckcopy_segment,c);
-        }
-        if(which==3){call(g,candidate::tooie_ckcopy_root_begin,frame-0x100);finish(g,frame-0x100);}
-        if(which==4)require(finish(g,frame-0x200)==0 && w(g,ck+8)==1 && group(g,at+8,0,placeholder),
-            "an end from another frame neither publishes nor promotes");
-        if(which==5)put(rdram,record,other);
-        require(finish(g)==0 && w(g,ck+8)==0,"the owning frame's end closes");
-        if(which==4)require(group(g,at+8,id0,root_policy) && holds(g,slot(0),212,0x6B000000) && w(g,ck+72)==1,
-            "the owning frame's end publishes and promotes");
-        else require(group(g,at+8,0,placeholder) && holds(g,slot(0),212,0x5A000000) && w(g,ck+72)==0 &&
-            w(g,a+4)==phys(copy_a+24),"a reverted or no-longer-live copy keeps its placeholder; nothing is published or promoted");
-    }
-    ++groups;
-    {Rig g;setup(g,1);open(g);const uint32_t phases[5]={0,1,2,5,6};
-     for(uint32_t k=0;k<5;++k){
-         const uint32_t at=main0+0x400+0x200*k;
-         require(occurrence(g,1,at-0x10,at,phases[k],true,none)==0 && group(g,at+8,0,placeholder),
-             "five admitted placeholders of one copy");
-     }
-     require(w(g,entry(0)+16)==5 && w(g,entry(0)+52)==4 && w(g,ck+76)==1,
-        "four labels register; the fifth is a counted placeholder");
-     fill(g,copy_a+24,212,0x7C000000);
-     require(finish(g)==0 && w(g,ck+72)==4 && holds(g,slot(0),212,0x7C000000),"S3 publishes once and promotes four");
-     bool promoted=true;
-     for(uint32_t k=0;k<4;++k)promoted=promoted&&group(g,main0+0x408+0x200*k,id0+16*phases[k],root_policy);
-     require(promoted && group(g,main0+0x408+0x200*4,0,placeholder),"the unregistered fifth occurrence is never promoted");
-     ++groups;}
-    for(int which=0;which<6;++which){
-        Rig g;setup(g,1);open(g);auto* rdram=g.ram.data();const uint32_t at_a=main0+0x400,at_b=main0+0x600;
-        require(occurrence(g,1,at_a-0x10,at_a,0,true,none)==0,"copy A admitted");
-        c625_copy_result=copy_b;
-        require(occurrence(g,1,at_b-0x10,at_b,1,true,none)==0 && w(g,entry(1)+52)==1 && w(g,entry(1)+60)==id0+16,
-            "copy B admitted in another phase");
-        fill(g,slot(0),212,0x5A000000);fill(g,slot(1),212,0x5B000000);
-        fill(g,copy_a+24,212,0x11000000);fill(g,copy_b+24,212,0x22000000);
-        if(which<4)put(rdram,at_b+8+4*which,w(g,at_b+8+4*which)^0x100);
-        if(which==4)put(rdram,entry(1)+60,0);
-        if(which==5){
-            put(rdram,entry(1)+56,main_end-8);put(rdram,main_end-8,0x6400000C);put(rdram,main_end-4,0);
-            put(rdram,main_end,placeholder);put(rdram,main_end+4,0);
-        }
-        require(finish(g)==1 && w(g,ck+40)==1 && w(g,ck+72)==0 && group(g,at_a+8,0,placeholder) &&
-            holds(g,slot(0),212,0x5A000000) && holds(g,slot(1),212,0x5B000000),
-            "any invalid label word, ID or 16-byte range faults before any slot is published or label promoted");
-        require(call(g,candidate::tooie_ckcopy_segment,at_a-0x10)==1,"the fault latch rejects the construction");
-    }
-    ++groups;
-    {Rig g;setup(g,1);open(g);auto* rdram=g.ram.data();
-     require(occurrence(g,1,main0+0x100,main0+0x200,0,true,none)==0 && w(g,idbase0)==0xB1000000,"a row identity block");
-     require(call(g,candidate::tooie_cpu625_retire,owner,1,1)==0 && w(g,idbase0)==0,"leaving state 4 ends the identity");
-     put(rdram,idbase0,0xB1000000);put(rdram,part+12,1);
-     require(call(g,candidate::tooie_cpu625_retire,owner,5,1)==0 && w(g,idbase0)==0,"entering state 5 ends the identity");
-     put(rdram,idbase0,0xB1000000);
-     require(call(g,candidate::tooie_cpu625_retire,owner,2,1)==0 && w(g,idbase0)==0xB1000000,
-        "a transition outside states 3..6 keeps it");
-     ++groups;}
-    return groups;
-}
-#ifndef TOOIE_REQUIRED_STOP_FIXTURE
-#error N3 fixtures need the selected shadow layout (TOOIE_SHADOW_STATE)
-#endif
-// N3: actual extracted tooie_shadow_prepare (provisional whole-composite gate and its 24-byte
-// reservation) and CPU625 attach_begin / admit (exclusive dispatch) / attach_end, with the
-// layout-2 ckcopy helpers and the draw3 begin/admit/end for the shared identity. MODELED: the
-// silhouette DE498's 480 group word (shadow_pending.group) and the attachment's original
-// remaining bytes. DOUBLED: the copy getters. Not claimed: RT64 consumption or visuals.
-unsigned n3_fixtures() {
-    constexpr uint32_t ck=TOOIE_CKCOPY_STATE,entry0=ck+80,cs=TOOIE_CPU625_STATE,cx=cs+400,own0=cs+16;
-    constexpr uint32_t sh=TOOIE_SHADOW_STATE,pcb=state+offsetof(TooieRenderBridgeState,player);
-    constexpr uint32_t staged=0x8012C964,roster=0x80135490,freelist=0x80135A60,root_mode=0x8012C9B8;
-    constexpr uint32_t owner=0x80224000,part=0x80225000,pool=0x80226000,copy_a=0x80228000,copy_b=0x8022A000;
-    constexpr uint32_t record=pool+16,model=0x80230000,table=0x80240000,pose=0x80244000;
-    constexpr uint32_t component=0x80226800,type_component=0x80226A00,receiver=0x80226C00,silhouette=0x80233000;
-    constexpr uint32_t camera=0x80250000,matrix=0x80252000,buffers=0x80127658,phase_word=0x80132E9C;
-    constexpr uint32_t cam=TOOIE_CAMERA_STATE_VRAM,cc=cam+offsetof(TooieCameraState,control);
-    constexpr uint32_t sv=cam+offsetof(TooieCameraState,saved),r0=cam+offsetof(TooieCameraState,camera);
-    constexpr uint32_t extra=cc+offsetof(TooieCameraControl,main_extra),depth=state+offsetof(TooieRenderBridgeState,silo_depth);
-    constexpr uint32_t main0=TOOIE_CAMERA_MAIN_VRAM,frame=0x80EFFF00u,a6250=0x80EFF800u;
-    constexpr uint32_t pid=0x90000000u,kind=0x41540000u,root_policy=0x02014AA9u,attach_id=0xB1000052u;
-    constexpr uint32_t bridge=state+offsetof(TooieRenderBridgeState,extra_bytes);
-    struct RowFacts { uint32_t resource,state,geometry,vertex,bone,deform,poses,vertices,remaining; };
-    constexpr RowFacts rows[4]={{0x625,3,9776,5432,5152,3056,17,216,112},{0x60A,4,9192,4928,4648,2520,17,212,136},
-                                {0x61B,5,9168,4904,4640,2520,16,212,136},{0x831,6,9144,4880,4632,2520,15,212,136}};
-    struct Rig { std::vector<uint8_t> ram=std::vector<uint8_t>(16*1024*1024); };
-    auto w=[](Rig& g,uint32_t a){return word(g.ram.data(),a);};
-    auto entry=[&](uint32_t i){return entry0+i*96;};
-    auto phys=[](uint32_t a){return a&0x1FFFFFFFu;};
-    auto call=[](Rig& g,recomp_func_t* fn,uint32_t a0,uint32_t a1=0,uint32_t a2=0,uint32_t a3=0){
-        auto c=context();c.r4=guest(a0);c.r5=guest(a1);c.r6=guest(a2);c.r7=guest(a3);const auto before=c;
-        fn(g.ram.data(),&c);saved(c,before);return low(c.r2);
+        for(const auto& s:skip){if(s.first>at)compare(s.first);at=std::max(at,s.second);}
+        compare(ram.size());
+        return frame;
     };
-    // PC[8]: the shadow/attachment consumers read the selected primary entry [slot0][view0], so
-    // every retained-player field set here is mirrored into that entry.
-    auto pcf=[&](Rig& g,uint32_t offset,uint32_t value){put(g.ram.data(),pcb+offset,value);
-        const int32_t map=offset==offsetof(TooiePlayerBoundary,owner)?0:offset==offsetof(TooiePlayerBoundary,component)?4:
-            offset==offsetof(TooiePlayerBoundary,model)?8:offset==offsetof(TooiePlayerBoundary,selector_handle)?12:
-            offset==offsetof(TooiePlayerBoundary,effective_model_asset)?16:offset==offsetof(TooiePlayerBoundary,view_phase)?20:
-            offset==offsetof(TooiePlayerBoundary,idbase)?24:offset==offsetof(TooiePlayerBoundary,stamp)?28:-1;
-        if(map>=0)put(g.ram.data(),state+offsetof(TooieRenderBridgeState,primary)+uint32_t(map),value);};
-    auto setup=[&](Rig& g,uint32_t r){
-        auto* rdram=g.ram.data();const RowFacts& f=rows[r];
-        put(rdram,ck,0x434B4350);put(rdram,ck+4,2);put(rdram,cs,0x36323531);put(rdram,cs+4,1);
-        put(rdram,roster,owner);put(rdram,owner+0x184,0);put(rdram,0x801354DC,0);put(rdram,owner+20,part);
-        put(rdram,part,f.resource);put_byte(rdram,part+8,1);put_byte(rdram,part+10,1);
-        put(rdram,part+12,f.state);put(rdram,part+16,0x3DCCCCCD);
-        put(rdram,freelist,pool);MEM_H(0,guest(pool))=12;MEM_H(2,guest(pool))=4;
-        put(rdram,record,copy_a);put(rdram,record+4,copy_b);put_byte(rdram,record+9,1);
-        MEM_H(22,guest(copy_a))=int16_t(2*f.vertices);MEM_H(22,guest(copy_b))=int16_t(2*f.vertices);
-        put(rdram,0x8007BCD0,main0);put(rdram,0x8007BCD4,main0+TOOIE_CAMERA_M_BYTES);MEM_H(0,guest(0x8007BEDA))=0;
-        put(rdram,model+4,f.geometry);MEM_H(8,guest(model))=80;put(rdram,model+12,96);
-        put(rdram,model+16,f.vertex);put(rdram,model+24,f.bone);put(rdram,model+40,f.deform);
-        MEM_H(4,guest(model+f.bone))=int16_t(f.poses);
-        uint32_t node=model+f.geometry;
-        if(r==0){put(rdram,node,10);put(rdram,node+4,24);node+=24;}
-        for(uint32_t i=0,n=r?15:12;i<n;++i,node+=16){put(rdram,node,17);put(rdram,node+4,i+1<n?16:0);}
-        put(rdram,0x8012CF8C,table);put(rdram,0x80123198,table);put(rdram,table+40,0x800DD410);put(rdram,table+68,0x800DD65C);
-        // F7: the finite ckpack constructor stores a zero secondary index (D24 auxiliary 0), so
-        // AC4(handle) is 0; DE318 cleared C974 after the silhouette draw and entry2 never restages
-        // it. The reachable source conjunction is C974 == AC4 == 0 (no invented auxiliary).
-        put(rdram,0x8012C95C,model+80);put(rdram,0x8012C960,model+96);put(rdram,0x8012C968,pose);put(rdram,0x8012C974,0);
-        put(rdram,pose,f.poses);put(rdram,pose+4,f.poses);c625_copy_result=copy_a;c625_ac4_result=0;
-        put(rdram,root_mode,3); // the shadow route stages root mode 3 (DF540) before A66BC
-        put(rdram,0x8012D500,camera);put(rdram,0x8012D558,matrix);put(rdram,0x80127674,0);
-        MEM_H(0,guest(phase_word))=5; // phase-5 silhouette (F4)
-        put(rdram,cam+offsetof(TooieCameraState,owner_frame),stack);
-        put(rdram,cc+offsetof(TooieCameraControl,epoch),7);put(rdram,cc+offsetof(TooieCameraControl,active),1);
-        put(rdram,cc+offsetof(TooieCameraControl,main_base),main0);put(rdram,cc+offsetof(TooieCameraControl,main_begin),main0);
-        put(rdram,cc+offsetof(TooieCameraControl,main_end),main0+TOOIE_CAMERA_M_BYTES);put(rdram,extra,8);
-        put(rdram,sv+offsetof(TooieCameraProduction,valid),1);put(rdram,sv+offsetof(TooieCameraProduction,epoch),7);
-        put(rdram,sv+offsetof(TooieCameraProduction,matrix),matrix);put(rdram,sv+offsetof(TooieCameraProduction,camera),camera);
-        put(rdram,sv+offsetof(TooieCameraProduction,birth),3);put(rdram,sv+offsetof(TooieCameraProduction,scale),0x3F800000);
-        put(rdram,sv+offsetof(TooieCameraProduction,id),TOOIE_CAMERA_ID_FIRST);put(rdram,sv+offsetof(TooieCameraProduction,policy),0x02008AAA);
-        put(rdram,sv+offsetof(TooieCameraProduction,role),TOOIE_CAMERA_WORLD_INITIAL);
-        put(rdram,r0+offsetof(TooieCameraRecord,pointer),camera);put(rdram,r0+offsetof(TooieCameraRecord,birth),3);
-        put(rdram,r0+offsetof(TooieCameraRecord,valid),1);put(rdram,r0+offsetof(TooieCameraRecord,view_id),TOOIE_CAMERA_ID_FIRST);
-        put(rdram,r0+offsetof(TooieCameraRecord,view_scale),0x3F800000);
-        put(rdram,state+offsetof(TooieRenderBridgeState,epoch),7);put(rdram,state+offsetof(TooieRenderBridgeState,seen_epoch),7);
-        // Retained controlled player and its fallback-shadow premises (shadow_projection.c:68-104).
-        put(rdram,owner+0x50,component);put(rdram,owner+0xA0,type_component);put_byte(rdram,type_component+0x29,1);
-        MEM_H(0,guest(component))=1;MEM_H(0xC,guest(component))=0x62A;put_byte(rdram,component+0x11,1);
-        MEM_H(0x76,guest(receiver))=0;MEM_H(0xA,guest(silhouette))=0x40;
-        pcf(g,offsetof(TooiePlayerBoundary,enabled),1);pcf(g,offsetof(TooiePlayerBoundary,idbase),pid);
-        pcf(g,offsetof(TooiePlayerBoundary,stamp),7);pcf(g,offsetof(TooiePlayerBoundary,owner),owner);
-        pcf(g,offsetof(TooiePlayerBoundary,slot),0);pcf(g,offsetof(TooiePlayerBoundary,component),component);
-        pcf(g,offsetof(TooiePlayerBoundary,selector_handle),(0x62Au<<16)|1u);
-        pcf(g,offsetof(TooiePlayerBoundary,effective_model_asset),0x62A);
-        pcf(g,offsetof(TooiePlayerBoundary,view_phase),0u|(5u<<2));
-        put(rdram,sh,0x53484403);put(rdram,sh+52,0x800A6D60);put(rdram,buffers,main0+0x100);
-        put(rdram,ck+8,0); // no open ckcopy root unless a group opens it
+    auto allocations=[&](){std::vector<uint32_t> out;for(const auto& k:camera_pools_calls)if(k.kind=='a')out.push_back(k.word);return out;};
+    auto frees=[&](){std::vector<uint32_t> out;for(const auto& k:camera_pools_calls)if(k.kind=='f')out.push_back(k.word);return out;};
+    auto expect_published=[&](const std::vector<uint32_t>& h){
+        require(word(rdram,globals)==main0 && word(rdram,globals+4)==main1 && word(rdram,globals+8)==arena0 &&
+            word(rdram,globals+12)==arena1 && word(rdram,globals+16)==h[0] && word(rdram,globals+20)==h[1],
+            "MAIN pools and matrix arenas are published resident; the two vertex blocks stay in the heap");
+        require(word(rdram,heap+offsetof(TooieCameraHeapPlaceholders,main0))==0 &&
+            word(rdram,heap+offsetof(TooieCameraHeapPlaceholders,main1))==0 &&
+            word(rdram,holders)==0 && word(rdram,holders+4)==0,"reserved MAIN and matrix handles remain zero");
     };
-    auto prepare=[&](Rig& g){return call(g,candidate::tooie_shadow_prepare,owner,receiver,silhouette);};
-    auto open=[&](Rig& g){require(call(g,candidate::tooie_ckcopy_root_begin,frame)==0,"S1 opens the construction");};
-    auto finish=[&](Rig& g){return call(g,candidate::tooie_ckcopy_root_end,frame);};
-    auto group=[&](Rig& g,uint32_t at,uint32_t id,uint32_t policy){
-        return w(g,at)==0x6400000C && w(g,at+4)==id && w(g,at+8)==policy && w(g,at+12)==0;};
-    // A6250 after a provisional prepare: the silhouette DE498 emitted its 480 group (MODELED), then
-    // A66BC begin, the direct DE448 -> DE498 (S2 at cmd, DEFA0 at current), remaining bytes, A66C4.
-    auto attachment=[&](Rig& g,uint32_t r,uint32_t cmd,uint32_t current,bool segment,auto between){
-        auto* rdram=g.ram.data();
-        put(rdram,sh+20,main0+0x80);
-        for(uint32_t a=current;a<current+32;a+=4)put(rdram,a,0xA5A5A5A5);
-        put(rdram,staged,c625_copy_result);put(rdram,depth,0);
-        require(call(g,candidate::tooie_cpu625_attach_begin,owner,model,a6250)==0,"attachment begin returns");
-        put(rdram,depth,1);
-        if(segment){put(rdram,cmd,0xDB060004);put(rdram,cmd+4,phys(c625_copy_result+24));
-            require(call(g,candidate::tooie_ckcopy_segment,cmd)==0,"S2 returns");}
-        between(g);put(rdram,buffers,current);
-        require(call(g,candidate::tooie_cpu625_admit,buffers,buffers,model,cmd)==0,"attachment DEFA0 returns");
-        if(w(g,buffers)==current+16)put(rdram,buffers,current+16+rows[r].remaining);
-        put(rdram,depth,0);
-        require(call(g,candidate::tooie_cpu625_attach_end,owner,a6250)==0,"attachment end returns");
-        return w(g,cs+460);
-    };
-    auto none=[](Rig&){};
-    unsigned groups=0;
-    // 1. Whole-composite gate (actual prepare): four rows reserve 24 camera-ledger bytes and the
-    // context; any other attachment refuses the composite with nothing debited; limits exact.
-    for(uint32_t r=0;r<4;++r){
-        Rig g;setup(g,r);
-        require(prepare(g)==pid+480 && w(g,extra)==8+24 && w(g,bridge)==984 && w(g,cx)==owner &&
-            w(g,cx+16)==7 && w(g,cx+40)==kind && w(g,cx+44)==3,"a qualifying attachment reserves its bytes with the silhouette");
-    }
-    {const uint32_t bad[3][3]={{0x621,2,0x3DCCCCCD},{0x61C,7,0x3DCCCCCD},{0x60A,4,0x3F800000}};
-     for(const auto& b:bad){
-         Rig g;setup(g,1);put(g.ram.data(),part,b[0]);put(g.ram.data(),part+12,b[1]);put(g.ram.data(),part+16,b[2]);
-         require(prepare(g)==0 && w(g,extra)==8 && w(g,bridge)==0 && w(g,cx)==0,"every other attachment refuses the whole composite");
-     }
-     Rig h;setup(h,1);put(h.ram.data(),extra,6400-56);
-     require(prepare(h)==pid+480 && w(h,extra)==6400-32,"the reservation admits at its exact limit");
-     Rig k;setup(k,1);put(k.ram.data(),extra,6400-55);
-     require(prepare(k)==0 && w(k,extra)==6400-55,"one byte short refuses the composite");
-     Rig m;setup(m,1);put(m.ram.data(),cx,0x80224400);
-     require(prepare(m)==0,"an occupied CPU625 context refuses the composite");
-     Rig n;setup(n,1);put_byte(n.ram.data(),component+0x11,0);
-     require(prepare(n)==pid+480 && w(n,extra)==8 && w(n,cx)==0,"without an attachment the accepted prepare is unchanged");
-     ++groups;}
-    // 2. Registered placeholder and S3 promotion to role +2, for all four rows (0625 included).
-    for(uint32_t r=0;r<4;++r){
-        Rig g;setup(g,r);open(g);require(prepare(g)==pid+480,"prepared");const uint32_t at=main0+0x400;
-        require(attachment(g,r,at-0x10,at,true,none)==0 && group(g,at,0,1) && w(g,entry(0)+52)==1 &&
-            w(g,entry(0)+56)==at && w(g,entry(0)+60)==attach_id && w(g,at+16+rows[r].remaining)==0x6400000D &&
-            w(g,cx)==0 && w(g,own0+16)==0xB1000000 && w(g,own0+28)==(1u|(2u<<5)) && w(g,own0+24)==0,
-            "the attachment registers role +2 with its own flags bit and pays exactly one pop");
-        require(finish(g)==0 && group(g,at,attach_id,root_policy),"S3 promotes the attachment after publishing its copy");
-    }
-    ++groups;
-    // 3. 0625 has no attachment bypass: without this draw's LIVE redirect it stays unregistered.
-    {Rig g;setup(g,0);require(prepare(g)==pid+480,"prepared");const uint32_t at=main0+0x400;
-     require(attachment(g,0,at-0x10,at,true,none)==49 && group(g,at,0,1) && w(g,entry(0)+52)==0 &&
-        w(g,at+16+112)==0x6400000D && w(g,own0+16)==0,"0625 without published storage keeps an unregistered placeholder");
-     ++groups;}
-    // 4. Late failures emit the reserved placeholder unregistered and never touch identity.
-    for(int which=0;which<3;++which){
-        Rig g;setup(g,1);open(g);require(prepare(g)==pid+480,"prepared");auto* rdram=g.ram.data();const uint32_t at=main0+0x400;
-        if(which==0)put(rdram,root_mode,0);
-        if(which==1)pcf(g,offsetof(TooiePlayerBoundary,view_phase),0);
-        auto between=[&](Rig& h){if(which==2){put(rdram,main0+0x140,0xDB060004);put(rdram,main0+0x144,phys(copy_a+24));
-            call(h,candidate::tooie_ckcopy_segment,main0+0x140);}};
-        const uint32_t expected=which==0?47u:which==1?41u:49u;
-        require(attachment(g,1,at-0x10,at,true,between)==expected && group(g,at,0,1) && w(g,entry(0)+52)==0 &&
-            w(g,at+16+136)==0x6400000D && w(g,own0+16)==0 && w(g,cx)==0,
-            "root mode, cell or another draw's redirect: explicit unregistered placeholder, paid pop, identity untouched");
-    }
-    ++groups;
-    // 5. A foreign DEFA0 inside the bracket is ignored; the direct draw then admits.
-    {Rig g;setup(g,1);open(g);require(prepare(g)==pid+480,"prepared");const uint32_t at=main0+0x400;
-     auto between=[&](Rig& h){put(h.ram.data(),buffers,main0+0x300);
-         call(h,candidate::tooie_cpu625_admit,buffers,buffers,model+0x40,0);
-         require(w(h,buffers)==main0+0x300 && w(h,cx+44)==0,"foreign DEFA0 emits nothing and leaves the owner open");};
-     require(attachment(g,1,at-0x10,at,true,between)==49 && group(g,at,0,1),
-        "its consumption still refuses the outer storage predicate (no lending)");
-     ++groups;}
-    // 6. Broken MAIN premise: nothing emitted, counted drift, no pop.
-    {Rig g;setup(g,1);open(g);require(prepare(g)==pid+480,"prepared");const uint32_t at=main0+0x400;
-     auto between=[&](Rig& h){put(h.ram.data(),0x8007BCE8,1);};
-     require(attachment(g,1,at-0x10,at,true,between)==40 && w(g,at)==0xA5A5A5A5 && w(g,buffers)==at &&
-        w(g,cs+456)==1 && w(g,cx)==0,"a redirected list breaks the MAIN premise: no group, no pop, drift counted");
-     ++groups;}
-    // 7. Shared identity (F4/F6): attachment first, main draw3 later in the same epoch keeps both
-    // bits; a same-epoch attachment repeat is refused; the next epoch resets the flags mask.
-    {Rig g;setup(g,1);open(g);auto* rdram=g.ram.data();require(prepare(g)==pid+480,"prepared");
-     require(attachment(g,1,main0+0x3F0,main0+0x400,true,none)==0,"attachment first");
-     put(rdram,root_mode,0);put(rdram,staged,copy_a);put(rdram,depth,0);
-     require(call(g,candidate::tooie_cpu625_begin,owner,model)==0,"draw3 begin");put(rdram,depth,1);
-     put(rdram,main0+0x5F0,0xDB060004);put(rdram,main0+0x5F4,phys(copy_a+24));call(g,candidate::tooie_ckcopy_segment,main0+0x5F0);
-     put(rdram,buffers,main0+0x600);
-     require(call(g,candidate::tooie_cpu625_admit,buffers,buffers,model,main0+0x5F0)==0 && w(g,cs+460)==0,"draw3 admits");
-     put(rdram,buffers,main0+0x600+24+136);put(rdram,depth,0);call(g,candidate::tooie_cpu625_end,owner);
-     require(w(g,own0+16)==0xB1000000 && w(g,cs+8)==1 && w(g,own0+24)==(1u<<5) && w(g,own0+28)==(1u|(2u<<5)),
-        "one block; main and attachment each hold only their own bit");
-     // A second same-epoch attachment occurrence (MODELED reservation; the accepted prepare allows
-     // one shadow per epoch) must not admit twice under the same cell.
-     put(rdram,root_mode,3);
-     put(rdram,cx,owner);put(rdram,cx+16,7);put(rdram,cx+40,kind);put(rdram,cx+44,3);put(rdram,sh+8,pid+480);put(rdram,sh+16,7);
-     require(attachment(g,1,main0+0x7F0,main0+0x800,true,none)==12 && group(g,main0+0x800,0,1),
-        "a same-epoch attachment repeat stays an unregistered placeholder");
-     for(uint32_t a:{cc+offsetof(TooieCameraControl,epoch),sv+offsetof(TooieCameraProduction,epoch),
-                     state+offsetof(TooieRenderBridgeState,epoch),state+offsetof(TooieRenderBridgeState,seen_epoch)})put(rdram,a,8);
-     pcf(g,offsetof(TooiePlayerBoundary,stamp),8);put(rdram,sh+16,0);put(rdram,extra,8);
-     require(prepare(g)==pid+480,"next epoch prepares");
-     require(attachment(g,1,main0+0x9F0,main0+0xA00,true,none)==0 && w(g,own0+28)==(1u|(2u<<5)) && w(g,own0+24)==0 &&
-        w(g,own0+20)==8 && w(g,own0+16)==0xB1000000,"the epoch advance resets both masks; the attachment admits again");
-     ++groups;}
-    // 8. Brackets: skip-branch end releases a reservation; an open draw3 trips the begin; a stale
-    // reservation is released by draw3; a paid attachment cannot be closed by another frame.
-    {Rig g;setup(g,1);require(prepare(g)==pid+480,"prepared");
-     require(call(g,candidate::tooie_cpu625_attach_end,owner,a6250)==0 && w(g,cx)==0,"A6674 skip: the end releases the reservation");
-     Rig h;setup(h,1);require(prepare(h)==pid+480,"prepared");auto* rdram=h.ram.data();put(rdram,root_mode,0);
-     require(call(h,candidate::tooie_cpu625_begin,owner,model)==0 && w(h,cs+456)==1 && w(h,cx)==owner && w(h,cx+40)==0,
-        "a stale reservation is released (counted) and draw3 begins");
-     require(call(h,candidate::tooie_cpu625_attach_begin,owner,model,a6250)==1 && w(h,cs+452)==1,"an open draw3 trips the attachment begin");
-     Rig k;setup(k,1);open(k);require(prepare(k)==pid+480,"prepared");auto* kr=k.ram.data();const uint32_t at=main0+0x400;
-     put(kr,sh+20,main0+0x80);put(kr,staged,copy_a);put(kr,depth,0);
-     call(k,candidate::tooie_cpu625_attach_begin,owner,model,a6250);put(kr,depth,1);
-     put(kr,at-0x10,0xDB060004);put(kr,at-0xC,phys(copy_a+24));call(k,candidate::tooie_ckcopy_segment,at-0x10);
-     put(kr,buffers,at);call(k,candidate::tooie_cpu625_admit,buffers,buffers,model,at-0x10);put(kr,buffers,at+16+136);put(kr,depth,0);
-     require(call(k,candidate::tooie_cpu625_attach_end,owner,a6250-0x100)==1 && w(k,cs+452)==1,
-        "a paid attachment closed from another frame trips");
-     ++groups;}
-    return groups;
+    const std::vector<uint32_t> first={0x801745B0u,0x801760A0u};
+    const std::vector<uint32_t> second={0x802345B0u,0x802360A0u};
+    const std::initializer_list<uint32_t> init_words={globals,globals+4,globals+8,globals+12,globals+16,globals+20,
+        selector_word,heap+offsetof(TooieCameraHeapPlaceholders,main0),heap+offsetof(TooieCameraHeapPlaceholders,main1),
+        holders,holders+4};
+    const std::initializer_list<uint32_t> free_words={globals,heap+offsetof(TooieCameraHeapPlaceholders,main0),
+        heap+offsetof(TooieCameraHeapPlaceholders,main1),holders,holders+4,active};
+    unsigned cases=0;
+    // 1. First init: the two vertex requests in order, then func_8001A570, the selector cleared before func_800A9800.
+    MEM_H(0,guest(0x8007BEDA))=int16_t(1);
+    run(true,first,init_words,"first init consumes its two queued vertex blocks");
+    require(allocations()==std::vector<uint32_t>(std::begin(original),std::end(original)),"first init makes the two vertex requests in order");
+    require(camera_pools_calls.size()==4 && camera_pools_calls[2]==CameraPoolsCall{'7',0} && camera_pools_calls[3]==CameraPoolsCall{'9',0} &&
+        camera_pools_selector_at_tail==0,"func_8001A570 follows the requests and the selector is 0 before func_800A9800");
+    expect_published(first);++cases;
+    // 2. Re-entry while published: no request and no func_8001A570; the selector is cleared and the tail still runs.
+    MEM_H(0,guest(0x8007BEDA))=int16_t(1);
+    run(true,{},{selector_word},"re-entry consumes nothing");
+    require(camera_pools_calls==std::vector<CameraPoolsCall>{{'9',0}} && camera_pools_selector_at_tail==0,"re-entry only clears the selector and tails");
+    expect_published(first);++cases;
+    // 3. Teardown: frees exactly the two vertex blocks in the original order; never a resident address.
+    put(rdram,active,1);
+    run(false,{},free_words,"teardown");
+    require(frees()==first,"teardown frees exactly the two first-init blocks in the original order");
+    for(uint32_t p:frees())require(!resident(p) && p<0x80801000u,"no resident pool or arena address reaches heap_free");
+    require(camera_pools_calls.back()==CameraPoolsCall{'3',0},"func_8001A63C follows the frees");
+    require(word(rdram,globals)==0 && word(rdram,globals+8)==arena0 && word(rdram,globals+12)==arena1 &&
+        word(rdram,heap+offsetof(TooieCameraHeapPlaceholders,main0))==0 && word(rdram,heap+offsetof(TooieCameraHeapPlaceholders,main1))==0 &&
+        word(rdram,holders)==0 && word(rdram,holders+4)==0 && word(rdram,active)==0,
+        "teardown clears D_8007BCD0 (the original keeps D8..E4), the placeholders and the control owner");
+    ++cases;
+    // 4. Re-init with fresh allocator returns: the same two requests with fresh vertex blocks.
+    run(true,second,init_words,"re-init consumes its two fresh vertex blocks");
+    require(allocations()==std::vector<uint32_t>(std::begin(original),std::end(original)),"re-init makes the two vertex requests in order");
+    expect_published(second);++cases;
+    // 5. Second teardown: exactly the two fresh vertex blocks, no first-init block and no resident address.
+    put(rdram,active,1);
+    run(false,{},free_words,"second teardown");
+    require(frees()==second,"second teardown frees exactly the two re-init blocks");
+    for(uint32_t p:frees())require(!resident(p) && std::find(first.begin(),first.end(),p)==first.end(),
+        "no stale first-init block and no resident address reaches heap_free");
+    ++cases;
+    // 6. Teardown while unpublished: no free; only the tail call.
+    run(false,{},{},"unpublished teardown");
+    require(camera_pools_calls==std::vector<CameraPoolsCall>{{'3',0}},"an unpublished teardown frees nothing");
+    ++cases;
+    // 7. A matrix pointer the guest did not publish is freed unchanged (the mapping names only the resident arena).
+    run(true,second,init_words,"third init");
+    put(rdram,globals+8,0x80300000u);put(rdram,active,1);
+    run(false,{},free_words,"teardown of a foreign slot-0 matrix pointer");
+    require(frees()==std::vector<uint32_t>{0x80300000u,second[0],second[1]},
+        "a foreign matrix pointer is forwarded unchanged before the vertex frees");
+    ++cases;
+    return cases;
 }
 #endif
 #endif
 }
-#ifdef TOOIE_CKCOPY_FIXTURE
-// Original copy-manager getters read by the extracted CPU625 admit: handle -> current copy and
-// handle -> the staged C948[11] word. Explicit doubles returning the P04a rig's values.
-extern "C" void func_80100A74(uint8_t*,recomp_context* c){
-    require(low(c->r4)==1 && low(c->r5)==0,"copy getter receives the bound handle and second byte");
-    clobber(c);c->r2=guest(c625_copy_result);
+#ifdef TOOIE_CAMERA_POOLS_FIXTURE
+// Imported math services are fixture boundaries. Only vector-copy data used by
+// this synthetic normal is supplied. The test makes no matrix-conversion claim.
+namespace candidate {
+void func_800EA05C(uint8_t*,recomp_context* c){red_services.push_back('m');clobber(c);c->r2=guest(red_map);}
+void func_800B5680(uint8_t*,recomp_context*){throw std::runtime_error("unexpected enabled-row service");}
+void func_800EF410(uint8_t* rdram,recomp_context* c) {
+    const auto dst=low(c->r4),src=low(c->r5);
+    require(src==red_config+0x14 && dst>=low(c->r29) && dst<=stack-12,"redirected normal arguments");
+    for(unsigned i=0;i<3;++i) put(rdram,dst+4*i,word(rdram,src+4*i));
+    red_services.push_back('n');clobber(c);
 }
-extern "C" void func_80100AC4(uint8_t*,recomp_context* c){
-    require(low(c->r4)==1,"AC4 getter receives the bound handle");clobber(c);c->r2=guest(c625_ac4_result);
+void func_800EEAA4(uint8_t*,recomp_context* c) {
+    require(low(c->r4)==red_config+8 && low(c->r5)>=low(c->r29) && low(c->r5)<=stack-12,"redirected distance arguments");
+    red_services.push_back('d');clobber(c);c->f0.u32l=0;
+}
+void func_800EFA20(uint8_t*,recomp_context* c) {
+    require(low(c->r4)==red_state+0x44 && low(c->r5)>=low(c->r29) && low(c->r5)<=stack-12,"redirected row destination");
+    red_services.push_back('s');clobber(c);
+}
+void guMtxF2L(uint8_t*,recomp_context* c) {
+    require(low(c->r4)==red_state+0x14 && low(c->r5)==red_state+0x58,"redirected matrix slots");
+    red_services.push_back('x');clobber(c);
+}
+void func_800EE7F8(uint8_t* rdram,recomp_context* c) {
+    const auto dst=low(c->r4),src=low(c->r5);
+    require((dst==red_state+0xa4 && src>=low(c->r29) && src<=stack-12) ||
+            (dst==red_state+0x98 && src==red_config+8),"redirected vector slots");
+    for(unsigned i=0;i<3;++i) put(rdram,dst+4*i,word(rdram,src+4*i));
+    red_services.push_back('v');clobber(c);c->r2=0x4711;
+}
+}
+
+// T1 doubles: the camera-pools case alone reaches them.
+extern "C" void heap_alloc(uint8_t*,recomp_context* c){
+    require(camera_pools_active && camera_pools_next<camera_pools_returns.size(),"heap_alloc beyond the camera-pools queue");
+    camera_pools_calls.push_back({'a',low(c->r4)});
+    const uint32_t value=camera_pools_returns[camera_pools_next++];clobber(c);c->r2=guest(value);
+}
+extern "C" void func_8001A570(uint8_t*,recomp_context* c){
+    require(camera_pools_active,"func_8001A570 outside the camera-pools fixture");
+    camera_pools_calls.push_back({'7',0});clobber(c);
+}
+extern "C" void func_800A9800(uint8_t* rdram,recomp_context* c){
+    require(camera_pools_active,"func_800A9800 outside the camera-pools fixture");
+    camera_pools_selector_at_tail=int(int16_t(MEM_H(0,guest(0x8007BEDA))));
+    camera_pools_calls.push_back({'9',0});clobber(c);c->r2=guest(camera_pools_init_v0);
+}
+extern "C" void func_8001A63C(uint8_t*,recomp_context* c){
+    require(camera_pools_active,"func_8001A63C outside the camera-pools fixture");
+    camera_pools_calls.push_back({'3',0});clobber(c);c->r2=guest(camera_pools_free_v0);
 }
 #endif
 #ifdef TOOIE_CAMERA_PRODUCTION_FIXTURE
@@ -3005,12 +2648,6 @@ extern "C" void func_800A7180(uint8_t* rdram,recomp_context* c){
 }
 extern "C" void func_800DE498(uint8_t* rdram,recomp_context* c){
 #ifdef TOOIE_SKELETAL_FIXTURE
-#ifndef TOOIE_BK_B4_FIXTURE
-    // L06b-7: the title53 CPU-root boundary double is compiled with its BK-OFF groups only.
-    if(title_boundary){title_boundary_draw(rdram,c);return;}
-    // L06b-3: the NPC665 skeletal boundary double is compiled with its BK-OFF groups only.
-    if(skeletal_boundary>=0){skeletal_boundary_draw(rdram,c);return;}
-#endif
 #endif
 #ifdef TOOIE_PLAYER_STATE_ADDRESS
     if(player_case>=0){
@@ -3131,7 +2768,14 @@ LIFECYCLE_STUB(func_800931AC)
 LIFECYCLE_STUB(func_80092778)
 LIFECYCLE_STUB(func_80092864)
 LIFECYCLE_STUB(func_80098E64)
-LIFECYCLE_STUB(heap_free)
+// CAMERA-HEAP-RESIDENCY T1: heap_free records its argument while the camera-pools case is armed; otherwise it is
+// the unchanged lifecycle stub.
+extern "C" void heap_free(uint8_t*,recomp_context* c){
+#ifdef TOOIE_CAMERA_POOLS_FIXTURE
+    if(camera_pools_record_free(c))return;
+#endif
+    clobber(c);c->r2=1;
+}
 #undef LIFECYCLE_STUB
 #endif
 // Physical-address double for the extracted func_800DD024 leaf DE (KSEG0 fixture lists only).
@@ -3277,13 +2921,6 @@ int main(){
 #else
         require(player_fullview_cases==0,"standalone storage runs no full-view quota case");
 #endif
-#if defined(TOOIE_PLAYER_SECONDARY_FIXTURE) && !defined(TOOIE_BK_B4_FIXTURE)
-        // B4 BK selection: DE448 no longer reaches the PC[8] secondary begin. BaselineBkBoundariesTest
-        // covers its 92224 BK route; these envelope cases run in the BK-OFF composition, and the
-        // secondary helpers keep their own BaselinePlayerSecondaryTest controls.
-        const unsigned player_secondary_cases=player_secondary_envelope_fixtures();
-        require(player_secondary_cases==(TOOIE_SECONDARY_FIXTURE_ADMIT?16u:2u),"all secondary shared-envelope cases ran");
-#endif
 #endif
 #ifdef TOOIE_ACTOR_PALETTE_FIXTURE
         camera_epoch_fixtures();
@@ -3299,24 +2936,13 @@ int main(){
 #endif
 #endif
 #ifdef TOOIE_SKELETAL_FIXTURE
-#ifndef TOOIE_BK_B4_FIXTURE
-        const unsigned skeletal_cases=skeletal_fixtures();
-        require(skeletal_cases==168,"all skeletal compiled guest cases ran");
-        const unsigned title_cases=title53_fixtures();
-        require(title_cases==50,"all finite title53 compiled helper cases ran");
-#else
         // B4 BK selection: DE448/80101808 no longer reach the NPC665 direct-world, pending and
         // title53 admissions these groups drive. They run in the BK-OFF composition; the BK owner
         // behaviour of the same boundaries is BaselineBkBoundariesTest. Reported here as not run.
         const unsigned skeletal_cases=0,title_cases=0;
-#endif
         const unsigned feather_cases=feather_cut_fixtures();
-#ifdef TOOIE_BK_DRAW_FIXTURE
         // L06b-8: BK builds no feather helper; B1-B3 drive the actual DD024 on every role x live/SkipAll input.
         require(feather_cases==3,"all BK DD024 feather cases ran");
-#else
-        require(feather_cases==10,"all N1 feather cut helper/emitter cases ran");
-#endif
 #endif
 #ifdef TOOIE_REQUIRED_STOP_FIXTURE
 #ifndef TOOIE_BK_SHADOW_FIXTURE
@@ -3333,17 +2959,16 @@ int main(){
         const unsigned camera_production_cases=camera_production_fixtures();
         require(camera_production_cases==17,"all R16 camera production cases ran");
         const unsigned camera_float_cases=camera_float_route_fixtures();
-        require(camera_float_cases==11,"all focused float emitter/restore ownership cases ran");
+        require(camera_float_cases==15,"all focused float emitter/restore ownership cases ran (11 synthetic, 4 linked)");
+        const unsigned pre_first_use_cases=pre_first_use_fixtures();
+        require(pre_first_use_cases==2,"both actual-guest PRE first-use and open-scope reset runs ran");
         const unsigned e42f0_cases=e42f0_fixtures();
         require(e42f0_cases==9,"all N2 selected E42F0 cases ran");
+#ifdef TOOIE_CAMERA_POOLS_FIXTURE
+        const unsigned camera_pools_cases=camera_pools_fixtures();
+        redirected_pool_cases();
+        require(camera_pools_cases==7,"all CAMERA-HEAP-RESIDENCY camera-pools cases ran");
 #endif
-#ifdef TOOIE_CKCOPY_FIXTURE
-        const unsigned ckcopy_cases=ckcopy_fixtures();
-        require(ckcopy_cases==20,"all P04b ckpack copy-storage groups ran");
-        const unsigned p04a_cases=p04a_fixtures();
-        require(p04a_cases==12,"all P04a CPU625 row and label-promotion groups ran");
-        const unsigned n3_cases=n3_fixtures();
-        require(n3_cases==8,"all N3 shadow-attachment groups ran");
 #endif
         std::cout<<"Draw boundary actual differential fixture passed: "<<comparisons
             <<" comparisons; player_cases="<<player_cases
@@ -3375,22 +3000,16 @@ int main(){
 #ifdef TOOIE_CAMERA_PRODUCTION_FIXTURE
         std::cout<<"; camera_production_cases="<<camera_production_cases<<"; camera_callees=DOUBLED; revision_birth=MODELED";
         std::cout<<"; e42f0_cases="<<e42f0_cases<<"; e42f0_callees=DOUBLED; e42f0_policy=ACTUAL";
+#ifdef TOOIE_CAMERA_POOLS_FIXTURE
+        std::cout<<"; camera_pools_cases="<<camera_pools_cases<<"; camera_pools_callees=DOUBLED; camera_pools_heap=QUEUED";
 #endif
-#ifdef TOOIE_CKCOPY_FIXTURE
-        std::cout<<"; ckcopy_cases="<<ckcopy_cases<<"; hook_seams=SOURCE_FACTS";
-        std::cout<<"; p04a_cases="<<p04a_cases<<"; copy_getters=DOUBLED; rt64_ignore=SOURCE_FACT";
-        std::cout<<"; n3_cases="<<n3_cases<<"; silhouette_group=MODELED; attachment_seams=SOURCE_FACTS";
 #endif
         std::cout<<'\n';
 #ifdef TOOIE_SKELETAL_FIXTURE
         std::cout<<"Title53 compiled helper cases="<<title_cases<<"; producer=SOURCE_PROVEN; DE498=DOUBLE\n";
         std::cout<<"Skeletal compiled guest cases="<<skeletal_cases
             <<"; getter_boundaries=DOUBLED; graph_visits=SYNTHETIC; DE498=DOUBLE\n";
-#ifdef TOOIE_BK_DRAW_FIXTURE
         std::cout<<"Feather cut compiled cases="<<feather_cases<<"; BK_DD024=ACTUAL; feather_helper=BK-OFF_ONLY; cut_input=EXPLICIT; leaf_list=SYNTHETIC; RT64=NOT_RUN\n";
-#else
-        std::cout<<"Feather cut compiled cases="<<feather_cases<<"; helper+DD024=ACTUAL; leaf_list=SYNTHETIC; RT64=NOT_RUN\n";
-#endif
 #endif
         return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

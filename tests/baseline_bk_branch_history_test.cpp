@@ -2,7 +2,7 @@
 // the primary-body predicate and owner latch, per-construction staging and the A78E8 direct commit; and the
 // projected shadow's own DEFB0 decision, its attachment latch and its separate table.
 // Synthetic signatures only; no game data, guest code or renderer.
-#include "guest/silo-candidate/bk_pipeline.h"
+#include "../patches/silo/bk_pipeline.h"
 
 #include <cstddef>
 #include <cstdio>
@@ -117,11 +117,23 @@ int main() {
         const TooieBkBranchSig closed = sig(model, {1u, 0u}), open = sig(model, {1u, 2u});
 
         // Zero index: 800DD56C exits with no child whatever control 0 holds.
-        require(choice(0, 5, 4, 0u) && choice(0, -3, 4, 0u) && choice(0, 0, 4, 0u), "index 0 selects no child");
+        require(choice(0, 5, 4, 0u) &&
+                choice(0, -3, 4, 0u) &&
+                choice(0, 0, 4, 0u),
+            "index 0 selects no child");
+
         // Positive one-based child within the count, out of range none, zero none, negative bitmask.
-        require(choice(3, 2, 4, 2u) && choice(3, 4, 4, 8u) && choice(3, 5, 4, 0u) && choice(3, 0, 4, 0u), "positive");
-        require(choice(3, -5, 4, 5u) && choice(3, -0x1F, 3, 7u) && choice(59, -1, 32, 1u) && choice(59, -0x7FFFFFFF, 32, 0x7FFFFFFFu) &&
-            choice(59, 32, 32, 0x80000000u), "negative mask over the count");
+        require(choice(3, 2, 4, 2u) &&
+                choice(3, 4, 4, 8u) &&
+                choice(3, 5, 4, 0u) &&
+                choice(3, 0, 4, 0u),
+            "positive");
+        require(choice(3, -5, 4, 5u) &&
+                choice(3, -0x1F, 3, 7u) &&
+                choice(59, -1, 32, 1u) &&
+                choice(59, -0x7FFFFFFF, 32, 0x7FFFFFFFu) &&
+                choice(59, 32, 32, 0x80000000u),
+            "negative mask over the count");
         TooieBkWord unused = 0;
         require(!tooie_bk_branch_choice(60, 1, 4, &unused) && !tooie_bk_branch_choice(-1, 1, 4, &unused) &&
             !tooie_bk_branch_choice(3, 1, 0, &unused) && !tooie_bk_branch_choice(3, 1, 33, &unused) &&
@@ -202,13 +214,29 @@ int main() {
         // Suppressed construction: never commits, so the next submitted one cuts against the RT64 prior.
         {
             World w;
-            w.begin(); w.body(player, &open); w.submit();              // RT64 prior: open
-            w.begin(); require(w.body(player, &closed), "suppressed construction decides"); // no A78E8
-            w.begin(); require(w.body(player, &closed), "still cuts against open"); w.submit();
-            w.begin(); require(!w.body(player, &closed), "then interpolates"); w.submit();
+
+            w.begin();
+            w.body(player, &open);
+            w.submit(); // RT64 prior: open
+
+            w.begin();
+            require(w.body(player, &closed), "suppressed construction decides"); // no A78E8
+
+            w.begin();
+            require(w.body(player, &closed), "still cuts against open");
+            w.submit();
+
+            w.begin();
+            require(!w.body(player, &closed), "then interpolates");
+            w.submit();
+
             // A suppressed unsupported draw does not invalidate the submitted baseline either.
-            w.begin(); w.body(player, nullptr);
-            w.begin(); require(w.body(player, &open), "baseline survives a suppressed unsupported draw"); w.submit();
+            w.begin();
+            w.body(player, nullptr);
+
+            w.begin();
+            require(w.body(player, &open), "baseline survives a suppressed unsupported draw");
+            w.submit();
         }
 
         // Unsupported between valid: the intervening RT64 draw makes history unknown; no stale comparison.
@@ -300,7 +328,10 @@ int main() {
         // decision nor table reaches the other, and a snap keeps the projection ID with SKIP before any root.
         {
             Shadows w;
-            w.begin(); w.body(shadow, sp, 0, 0, &lit); require(w.player_body(player, &closed), "player first sight"); w.submit();
+            w.begin();
+            w.body(shadow, sp, 0, 0, &lit);
+            require(w.player_body(player, &closed), "player first sight");
+            w.submit();
             w.begin();
             Draw d = w.body(shadow, sp, 0, 0, &lit);
             require(!d.skip && d.projection == shadow + 2u * TOOIE_BK_OWNER_STRIDE, "stable shadow keeps its projection");
@@ -372,12 +403,37 @@ int main() {
         // Existing reasons: birth/light skip and the world cut are only added to, never cleared.
         {
             Shadows w;
-            w.begin(); w.body(shadow, sp, 0, 0, &lit); w.submit();
+
+            w.begin();
+            w.body(shadow, sp, 0, 0, &lit);
+            w.submit();
+
             Draw d;
-            w.begin(); d = w.body(shadow, sp, 1, 0, &lit); require(d.skip && d.projection == shadow + 2u * TOOIE_BK_OWNER_STRIDE, "birth/light skip kept"); w.submit();
-            w.begin(); d = w.body(shadow, sp, 0, 1, &lit); require(d.skip && d.projection == shadow + 2u * TOOIE_BK_OWNER_STRIDE, "world cut skips the draw with its identified projection"); w.submit();
-            w.begin(); d = w.body(shadow, sp, 1, 1, &dim); require(d.skip && d.projection == shadow + 2u * TOOIE_BK_OWNER_STRIDE, "all reasons together"); w.submit();
-            w.begin(); d = w.attachment(shadow_attach, shadow, sp, 1, 0); require(d.skip, "attachment's own reason kept");
+
+            w.begin();
+            d = w.body(shadow, sp, 1, 0, &lit);
+            require(d.skip &&
+                    d.projection == shadow + 2u * TOOIE_BK_OWNER_STRIDE,
+                "birth/light skip kept");
+            w.submit();
+
+            w.begin();
+            d = w.body(shadow, sp, 0, 1, &lit);
+            require(d.skip &&
+                    d.projection == shadow + 2u * TOOIE_BK_OWNER_STRIDE,
+                "world cut skips the draw with its identified projection");
+            w.submit();
+
+            w.begin();
+            d = w.body(shadow, sp, 1, 1, &dim);
+            require(d.skip &&
+                    d.projection == shadow + 2u * TOOIE_BK_OWNER_STRIDE,
+                "all reasons together");
+            w.submit();
+
+            w.begin();
+            d = w.attachment(shadow_attach, shadow, sp, 1, 0);
+            require(d.skip, "attachment's own reason kept");
         }
         std::printf("baseline_bk_branch_history: ok\n");
         return 0;

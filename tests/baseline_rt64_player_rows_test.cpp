@@ -2,9 +2,8 @@
 // frame maps. No game data, renderer or GPU.
 #include "rt64_player_rows.hpp"
 #include "rt64_trace_window.hpp"   // L05 F4 run
-#include "guest/silo-candidate/render_bridge.h"   // L05 evidence: bridge block domain
-#include "guest/silo-candidate/bk_pipeline.h"
-#include "menu_text.hpp"
+#include "../patches/silo/render_bridge.h"   // L05 evidence: bridge block domain
+#include "../patches/silo/bk_pipeline.h"
 
 #include <cmath>
 #include <cstdio>
@@ -71,13 +70,19 @@ int main() {
             tooieIsSupplementalRootId(tooieMenuModelIdStart) &&
             tooieIsSupplementalRootId(tooieMenuModelIdStart+0x200u) &&
             tooieIsSupplementalRootId(tooieMenuModelIdStart+0x100u), "owned root namespaces, menu sprite components included");
-        static_assert(tooieMenuTextIdStart == tooie_menu_text::first_id && tooieMenuTextIdEnd == tooie_menu_text::end_id &&
-            tooie_menu_text::projection_id == tooieMenuTextIdEnd, "F4 text range is the text owner's glyph range");
+        // Text domain contract from the actual guest owner (patches/menu_patches.c MENU_TEXT_FIRST_ID and its
+        // block assertion; bk_text.inc BKT_PROJECTION_ID and BKT_GLYPHS): glyph IDs [0x30200000, 0x30230000),
+        // the single projection ID 0x30230000 after them, 128 IDs per text line. Constants only.
+        constexpr uint32_t textLineIds = 128u, textProjectionId = 0x30230000u;
+        static_assert(tooieMenuTextIdStart == 0x30200000u && tooieMenuTextIdEnd == 0x30230000u &&
+            textProjectionId == tooieMenuTextIdEnd, "F4 text range is the text owner's glyph range");
+        static_assert(tooieMenuTextIdStart < tooieMenuTextIdEnd &&
+            (tooieMenuTextIdEnd - tooieMenuTextIdStart) % textLineIds == 0u, "F4 text range holds whole 128-ID lines");
         require(tooieIsSupplementalRootId(tooieMenuTextIdStart) &&
-            tooieIsSupplementalRootId(tooieMenuTextIdStart+tooie_menu_text::glyphs) &&
-            tooieIsSupplementalRootId(tooieMenuTextIdEnd-tooie_menu_text::glyphs) &&
+            tooieIsSupplementalRootId(tooieMenuTextIdStart+textLineIds) &&
+            tooieIsSupplementalRootId(tooieMenuTextIdEnd-textLineIds) &&
             !tooieIsSupplementalRootId(tooieMenuTextIdStart+1u) &&
-            !tooieIsSupplementalRootId(tooieMenuTextIdStart+tooie_menu_text::glyphs+1u) &&
+            !tooieIsSupplementalRootId(tooieMenuTextIdStart+textLineIds+1u) &&
             !tooieIsSupplementalRootId(tooieMenuTextIdEnd), "text line first glyphs only; other letters and the text projection excluded");
         require(!tooieIsSupplementalRootId(TOOIE_BK_ACTOR_ID_START+1u) &&
             !tooieIsSupplementalRootId(TOOIE_BK_ACTOR_ID_END) &&
@@ -120,11 +125,15 @@ int main() {
         add(previous, 0x20000500u, 0.5f, 3);
         add(previous, 0x20000501u, 1.5f, 2);
         map.transforms.resize(current.worldTransforms.size());
-        map.transforms[0].mapped = true; map.transforms[0].prevTransformIndex = 1;   // different index
-        map.transforms[3].mapped = true; map.transforms[3].prevTransformIndex = 99;  // prior invalid
-        map.transforms[4].mapped = true; map.transforms[4].prevTransformIndex = 0;   // other prior ID
+        map.transforms[0].mapped = true;
+        map.transforms[0].prevTransformIndex = 1; // different index
+        map.transforms[3].mapped = true;
+        map.transforms[3].prevTransformIndex = 99; // prior invalid
+        map.transforms[4].mapped = true;
+        map.transforms[4].prevTransformIndex = 0; // other prior ID
         map.viewProjections.resize(current.viewProjTransforms.size());
-        map.viewProjections[0].mapped = true; map.viewProjections[0].prevTransformIndex = 1;
+        map.viewProjections[0].mapped = true;
+        map.viewProjections[0].prevTransformIndex = 1;
 
         std::vector<Row> rows;
         std::vector<ProjectionRow> projected;
@@ -238,27 +247,59 @@ int main() {
         tooieCollectPlayerRows(12,shadows,0,80,nullptr,nullptr,UINT32_MAX,0,1,0,0,true,true,rows,projected,true);
         require(rows.size()==1&&projected.size()==1&&!(projected[0].flags&ProjectionRow::Mapped),
             "shadow root and its unmapped consumed projection retained");
-        GameFrameMap::WorkloadMap shadowMap; shadowMap.mapped=true; shadowMap.prevWorkloadIndex=1;
-        shadowMap.viewProjections.resize(2);shadowMap.viewProjections[0].mapped=true;
+        GameFrameMap::WorkloadMap shadowMap;
+        shadowMap.mapped=true;
+        shadowMap.prevWorkloadIndex=1;
+        shadowMap.viewProjections.resize(2);
+        shadowMap.viewProjections[0].mapped=true;
         shadowMap.viewProjections[0].prevTransformIndex=0;
-        rows.clear(); projected.clear();
-        tooieCollectPlayerRows(13,shadows,0,81,&shadowMap,&shadows,1,80,1,0,0,true,true,rows,projected,true);
-        require(rows.size()==1&&projected.size()==1&&(projected[0].flags&ProjectionRow::Mapped)&&
-            (projected[0].flags&ProjectionRow::PriorIndexValid)&&projected[0].previous_workload_id==80,
+        rows.clear();
+        projected.clear();
+        tooieCollectPlayerRows(13,shadows,
+            0,81,
+            &shadowMap,&shadows,1,80,
+            1,0,0,
+            true,true,rows,projected,
+            true);
+        require(rows.size()==1 &&
+                projected.size()==1 &&
+                (projected[0].flags&ProjectionRow::Mapped) &&
+                (projected[0].flags&ProjectionRow::PriorIndexValid) &&
+                projected[0].previous_workload_id==80,
             "shadow projection recovery mapping comes from RT64 map");
         tooieCollectPlayerRows(13,actors,2,82,nullptr,nullptr,UINT32_MAX,0,1,0,0,true,true,rows,projected,true);
         require(rows.size()==tooieOwnedRootsPerPresentation&&rows.capacity()==capacity,
             "shadow shares existing supplemental budget without growing storage");
         // Reproduce report1/4 starvation: repeated early actors/body must not hide late roots.
-        DrawData crowded, late; projections(crowded); projections(late);
+        DrawData crowded, late;
+        projections(crowded);
+        projections(late);
         add(crowded,TOOIE_BK_PLAYER_ID_START,1,1);
-        for(uint32_t i=0;i<70;++i) add(crowded,TOOIE_BK_ACTOR_ID_START,2,1);
-        for(uint32_t i=0;i<30;++i) add(crowded,0x2001C500u,3,1);
-        add(late,0x2001E100u,4,1); add(late,tooieMenuModelIdStart+0x400u,5,1);
-        rows.clear(); projected.clear();
-        tooieCollectPlayerRows(20,crowded,0,80,nullptr,nullptr,UINT32_MAX,0,1,0,0,true,true,rows,projected);
-        tooieCollectPlayerRows(20,crowded,0,80,nullptr,nullptr,UINT32_MAX,0,1,0,0,true,true,rows,projected,true,true);
-        tooieCollectPlayerRows(20,late,1,81,nullptr,nullptr,UINT32_MAX,0,1,0,0,true,true,rows,projected,true,true);
+        for(uint32_t i=0;i<70;++i)
+            add(crowded,TOOIE_BK_ACTOR_ID_START,2,1);
+        for(uint32_t i=0;i<30;++i)
+            add(crowded,0x2001C500u,3,1);
+        add(late,0x2001E100u,4,1);
+        add(late,tooieMenuModelIdStart+0x400u,5,1);
+        rows.clear();
+        projected.clear();
+        tooieCollectPlayerRows(20,crowded,
+            0,80,
+            nullptr,nullptr,UINT32_MAX,0,
+            1,0,0,
+            true,true,rows,projected);
+        tooieCollectPlayerRows(20,crowded,
+            0,80,
+            nullptr,nullptr,UINT32_MAX,0,
+            1,0,0,
+            true,true,rows,projected,
+            true,true);
+        tooieCollectPlayerRows(20,late,
+            1,81,
+            nullptr,nullptr,UINT32_MAX,0,
+            1,0,0,
+            true,true,rows,projected,
+            true,true);
         require(rows.size()==5 && rows[0].group_id==TOOIE_BK_PLAYER_ID_START &&
             rows[4].group_id==0x2001E100u && rows[3].group_id==tooieMenuModelIdStart+0x400u,
             "representatives across workloads retain late backpack/menu after repeated actor/body");

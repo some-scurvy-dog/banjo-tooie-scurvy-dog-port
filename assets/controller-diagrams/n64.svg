@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 240" role="img" aria-label="Nintendo 64 three-prong controller diagram">
+  <style>.body{fill:#38424f;stroke:#171b22;stroke-width:4}.inset{fill:#202730;stroke:#171b22;stroke-width:2}.key{fill:#2b323d;stroke:#171b22;stroke-width:2}.label{font:700 13px sans-serif;fill:#f1f4f8;text-anchor:middle;dominant-baseline:central}.soft{fill:#5b6979}</style>
+  <path class="body" d="M28 91C23 50 49 34 83 34h56c24 0 35 20 49 42 9 15 15 15 22 15s13 0 22-15c14-22 25-42 49-42h56c34 0 60 16 55 57-3 36-21 55-49 68l-45 20c-19 8-29-3-40-22-6-14-12-6-21 10-9 19-17 28-27 28s-18-9-27-28c-9-16-15-24-21-10-11 19-21 30-40 22l-45-20C49 146 31 127 28 91Z"/>
+  <path class="inset" d="M191 55h38q8 0 8 8v13q0 8-8 8h-38q-8 0-8-8V63q0-8 8-8Z"/>
+  <g id="dpad-up"><circle class="key" cx="82" cy="104" r="14"/><path d="M82 111v-14m0 0-5 5m5-5 5 5" stroke="#f1f4f8" stroke-width="2.5" fill="none"/></g>
+  <g id="dpad-down"><circle class="key" cx="82" cy="158" r="14"/><path d="M82 151v14m0 0-5-5m5 5 5-5" stroke="#f1f4f8" stroke-width="2.5" fill="none"/></g>
+  <g id="dpad-left"><circle class="key" cx="55" cy="131" r="14"/><path d="M62 131H48m0 0 5-5m-5 5 5 5" stroke="#f1f4f8" stroke-width="2.5" fill="none"/></g>
+  <g id="dpad-right"><circle class="key" cx="109" cy="131" r="14"/><path d="M102 131h14m0 0-5-5m5 5-5 5" stroke="#f1f4f8" stroke-width="2.5" fill="none"/></g>
+  <g id="analog-stick"><circle class="soft" cx="217" cy="151" r="31"/><circle class="inset" cx="217" cy="151" r="16"/></g>
+  <g id="start"><rect class="key" x="190" y="100" width="42" height="25" rx="7"/><text class="label" x="211" y="112">START</text></g>
+  <g id="b"><circle class="key" cx="278" cy="147" r="19"/><text class="label" x="278" y="147">B</text></g>
+  <g id="a"><circle class="key" cx="326" cy="130" r="21"/><text class="label" x="326" y="130">A</text></g>
+  <g id="c-left"><circle class="key" cx="323" cy="81" r="12"/><text class="label" x="319" y="81">C</text><path d="M330 81h-7m0 0 3-3m-3 3 3 3" stroke="#f1f4f8" stroke-width="1.8" fill="none"/></g>
+  <g id="c-up"><circle class="key" cx="350" cy="55" r="12"/><text class="label" x="346" y="55">C</text><path d="M357 59v-7m0 0-3 3m3-3 3 3" stroke="#f1f4f8" stroke-width="1.8" fill="none"/></g>
+  <g id="c-down"><circle class="key" cx="350" cy="107" r="12"/><text class="label" x="346" y="107">C</text><path d="M357 103v7m0 0-3-3m3 3 3-3" stroke="#f1f4f8" stroke-width="1.8" fill="none"/></g>
+  <g id="c-right"><circle class="key" cx="377" cy="81" r="12"/><text class="label" x="373" y="81">C</text><path d="M370 81h7m0 0-3-3m3 3-3 3" stroke="#f1f4f8" stroke-width="1.8" fill="none"/></g>
+  <g id="left-shoulder"><rect class="soft" x="83" y="40" width="55" height="15" rx="7"/><text class="label" x="110" y="47">L</text></g>
+  <g id="right-shoulder"><rect class="soft" x="282" y="40" width="55" height="15" rx="7"/><text class="label" x="309" y="47">R</text></g>
+  <g id="z-trigger"><rect class="soft" x="188" y="82" width="44" height="14" rx="6"/><text class="label" x="210" y="89">Z</text></g>
+</svg>

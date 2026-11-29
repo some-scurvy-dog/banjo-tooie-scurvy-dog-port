@@ -1,4 +1,4 @@
-"""Fail-closed selected raw archive/native content gate; qualification is manual."""
+"""Fail-closed selected raw archive/native content gate; PE qualification is a Ninja edge, ELF qualification is manual."""
 import argparse
 from collections import Counter
 import hashlib
@@ -20,6 +20,25 @@ def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def host_owned_names(pairs):
+    # --host-owned NAME=OBJECT pairs: link-interposed originals whose interposing definition is a declared native object.
+    owned = {}
+    for pair in pairs or ():
+        name, sep, native_object = pair.partition('=')
+        need(sep and name and native_object and name not in owned, 'Invalid --host-owned pair: ' + pair)
+        owned[name] = native_object
+    return owned
+
+
+def interposed_names(path):
+    # The generated interposed_names.txt (prepare_camera_bridge.write_registry_header), or no names.
+    if path is None:
+        return set()
+    names = Path(path).read_text().split()
+    need(names and names == sorted(set(names)), 'Interposed name list must be non-empty, sorted and unique')
+    return set(names)
+
+
 def archive_members(path, elf=False):
     data = Path(path).read_bytes()
     need(data[:8] == b'!<arch>\n', 'Invalid COFF archive signature')
@@ -27,8 +46,13 @@ def archive_members(path, elf=False):
     while pos < len(data):
         header = data[pos:pos + 60]
         need(len(header) == 60 and header[58:60] == b'`\n', 'Invalid archive header')
-        name, size = header[:16].decode().strip(), int(header[48:58])
-        if elf: need(header[48:58].strip().isdigit(), 'Invalid GNU archive member size')
+        name = header[:16].decode().strip()
+        size_text = header[48:58]
+        size = int(size_text)
+        if elf:
+            # int() runs first, so a non-numeric field keeps its int() error text;
+            # GNU then also refuses forms int() tolerates ('+64', '1_0').
+            need(size_text.strip().isdigit(), 'Invalid GNU archive member size')
         body = data[pos + 60:pos + 60 + size]
         need(len(body) == size, 'Truncated archive member')
         if name == '//':
@@ -49,8 +73,10 @@ def archive_members(path, elf=False):
                 elf_binding.elf_type(body, (elf_binding.ET_REL,))
             need(name not in members, 'Duplicate archive member')
             members[name] = (size, hashlib.sha256(body).hexdigest())
-        if elf and size % 2: need(data[pos + 60 + size:pos + 61 + size] == b'\n', 'Invalid GNU archive padding')
-        pos += 60 + size + size % 2
+        pad = size % 2
+        if elf and pad:
+            need(data[pos + 60 + size:pos + 60 + size + pad] == b'\n', 'Invalid GNU archive padding')
+        pos += 60 + size + pad
     need(pos == len(data), 'Archive trailing span mismatch')
     return members
 
@@ -109,8 +135,15 @@ def check_elf_archive(args, snapshot):
         need(obj.stat().st_size == row['bytes'] and sha(obj) == row['sha256'], 'Qualified object changed: ' + row['name'])
 
 
+def commands_sha(selected):
+    # Graph mode: a derived self-hash of the record's own `commands` field (not independent compile evidence).
+    return hashlib.sha256(json.dumps(selected, sort_keys=True).encode()).hexdigest()
+
+
 def accepted_inputs(args, object_suffix):
-    need(args.evidence and args.compile_log and args.accepted_archive_sha, 'Manual evidence arguments required')
+    graph = getattr(args, 'graph', False)  # Set only by build_player_raw.py --graph; the CLI has no such flag.
+    need(not graph or args.format == 'pe', 'Graph qualification is PE-only; ELF qualification stays manual')
+    need(args.evidence and (graph or args.compile_log) and args.accepted_archive_sha, 'Manual evidence arguments required')
     need(not args.snapshot.exists() or args.replace, 'Qualification exists; explicit --replace required')
     evidence = json.loads(args.evidence.read_text())
     selected = commands(args)
@@ -132,8 +165,9 @@ def accepted_inputs(args, object_suffix):
         need(child.parent == args.raw and sha(child) == digest, 'Canonical raw output mismatch')
         declared[str(child)] = dict(path=str(child), sha256=digest)
     evidence['files'] = list(declared.values())
-    built = re.findall(r'Building C object .*[/\\](funcs_\d+\.c)' + object_suffix, args.compile_log.read_text())
-    need(Counter(built) == Counter(Path(x['file']).name for x in selected), 'Missing/duplicate successful compile evidence')
+    if not graph:  # Graph mode compiles incrementally; Ninja's command hashes and commands == selected own the roster.
+        built = re.findall(r'Building C object .*[/\\](funcs_\d+\.c)' + object_suffix, args.compile_log.read_text())
+        need(Counter(built) == Counter(Path(x['file']).name for x in selected), 'Missing/duplicate successful compile evidence')
     need(sha(args.archive) == args.accepted_archive_sha, 'Archive differs from independently accepted bytes')
     return evidence, selected
 
@@ -162,9 +196,10 @@ def qualify(args):
             if targets:
                 hooks.append(dict(caller=match[1], owner='BaselineRecompiledFuncs:' + Path(row['file']).name + '.obj', targets=targets))
     previous = sha(args.snapshot) if args.snapshot.exists() else None
+    compile_evidence = commands_sha(selected) if getattr(args, 'graph', False) else sha(args.compile_log)
     snapshot = dict(raw_root=str(args.raw), commands=selected, files=evidence['files'], hooks=hooks, relocation_units=relocation_units,
                     objects=[dict(name=n, bytes=v[0], sha256=v[1]) for n, v in sorted(members.items())],
-                    authority=dict(accepted_archive_sha256=args.accepted_archive_sha, compile_evidence_sha256=sha(args.compile_log),
+                    authority=dict(accepted_archive_sha256=args.accepted_archive_sha, compile_evidence_sha256=compile_evidence,
                                    source_evidence_sha256=sha(args.evidence), previous_snapshot_sha256=previous))
     check_archive(args, snapshot)
     args.snapshot.parent.mkdir(parents=True, exist_ok=True)
@@ -210,12 +245,25 @@ def check_native(args, snapshot):
     stamp = re.search(r'Timestamp is ([0-9A-Fa-f]+)', text)
     need(stamp and int(stamp[1], 16) == struct.unpack_from('<I', pe, nt + 8)[0], 'Map/PE timestamp mismatch')
     required = {x['caller'] for x in snapshot['hooks']} | {n for x in snapshot['hooks'] for n in x['targets']}
+    # getattr: package_player.py builds its own namespace without --interposed/--host-owned; the receipt shape is unchanged.
+    interposed = interposed_names(getattr(args, 'interposed', None))
+    host_owned = host_owned_names(getattr(args, 'host_owned', None))
+    need(not set(host_owned) & interposed, 'A host-owned name is not a BootPatch-interposed name')
     symbols = {}
     for name, address, owner in re.findall(r'^\s*[0-9A-Fa-f]{4}:[0-9A-Fa-f]+\s+(\S+)\s+([0-9A-Fa-f]{16})\s+(\S+)\s*$', text, re.M):
-        if name in required:
+        if name in required or name in interposed or name in host_owned:
             need(name not in symbols, 'Duplicate required map symbol: ' + name)
             symbols[name] = (int(address, 16), owner)
-    need(set(symbols) == required, 'Required map symbol missing')
+    need(interposed <= set(symbols), 'Interposed map symbol missing: ' + ', '.join(sorted(interposed - set(symbols))))
+    need(set(host_owned) <= set(symbols), 'Host-owned map symbol missing: ' + ', '.join(sorted(set(host_owned) - set(symbols))))
+    need(set(symbols) == required | interposed | set(host_owned), 'Required map symbol missing')
+    for name in sorted(interposed):
+        need(symbols[name][1].startswith('BaselineBootPatch:'), 'Interposed name not owned by BaselineBootPatch: ' + name)
+    for name, native_object in sorted(host_owned.items()):
+        owner = symbols[name][1]
+        need(not owner.startswith(('BaselineBootPatch:', 'BaselineRecompiledFuncs:')) and
+             re.split(r'[\\/:]', owner)[-1] == native_object,
+             'Host-owned name not owned by its declared native object: ' + name)
     addresses = sorted({int(a, 16) for a in re.findall(r'^\s*[0-9A-Fa-f]{4}:[0-9A-Fa-f]+\s+\S+\s+([0-9A-Fa-f]{16})\s+\S+\s*$', text, re.M)})
     for row in snapshot['hooks']:
         start, owner = symbols[row['caller']]
@@ -257,14 +305,20 @@ def main():
     parser.add_argument('mode', choices=('qualify', 'archive', 'native', 'prelaunch'))
     for name in ('build', 'raw', 'archive', 'tools', 'snapshot'):
         parser.add_argument('--' + name, type=Path, required=True)
-    for name in ('exe', 'map', 'receipt', 'evidence', 'compile-log'):
+    for name in ('exe', 'map', 'receipt', 'evidence', 'compile-log', 'interposed'):
         parser.add_argument('--' + name, type=Path)
     parser.add_argument('--expected-count', type=int, required=True)
     parser.add_argument('--accepted-archive-sha')
     parser.add_argument('--replace', action='store_true')
     parser.add_argument('--format', choices=('pe', 'elf'), default='pe')
+    # NAME=OBJECT: a link-interposed original whose interposing definition is a declared native object, not an archive.
+    parser.add_argument('--host-owned', action='append')
     args = parser.parse_args()
     args.build, args.raw = args.build.resolve(), args.raw.resolve()
+    need(not args.interposed or (args.mode in ('native', 'prelaunch') and args.format == 'pe'),
+         '--interposed is a PE native/prelaunch map gate')
+    need(not args.host_owned or args.interposed, '--host-owned extends the PE --interposed map gate')
+    need(args.mode != 'qualify' or args.format == 'elf', 'PE raw qualification is written only by tools/build_player_raw.py')
     if args.mode == 'qualify':
         qualify(args)
     else:

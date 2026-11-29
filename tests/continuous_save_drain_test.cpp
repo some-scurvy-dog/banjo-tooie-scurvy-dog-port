@@ -6,7 +6,6 @@
 #endif
 #include TOOIE_SAVE_RUNTIME_SOURCE
 #include "runtime_lifecycle.hpp"
-#include "runtime_save_root.hpp"
 #include <atomic>
 #include <array>
 #include <chrono>
@@ -16,31 +15,47 @@
 #include <iostream>
 #include <iterator>
 #include <mutex>
+#include <random>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
 
+// Each invocation owns a fresh child of RUN_PARENT, so a repeat run never meets an earlier
+// run's output; earlier evidence is neither reused, cleared nor overwritten.
+static std::filesystem::path fresh_run_directory(const std::filesystem::path& parent, const std::string& mode) {
+    std::filesystem::create_directories(parent);
+    std::random_device entropy;
+    for (int attempt = 0; attempt < 64; ++attempt) {
+        const auto ticks = std::chrono::steady_clock::now().time_since_epoch().count();
+        const auto child = parent / (mode + "-" + std::to_string(ticks) + "-" + std::to_string(entropy()));
+        if (std::filesystem::create_directory(child)) return child;
+    }
+    throw std::runtime_error("no fresh run directory under the run parent");
+}
+
 int main(int argc, char** argv) {
     try {
-        if (argc != 3) throw std::runtime_error("usage: MODE NEW_OUTPUT_PATH");
+        if (argc != 3) throw std::runtime_error("usage: MODE RUN_PARENT_DIRECTORY");
         const std::string mode = argv[1];
         const bool owned = mode == "owned-admitted" || mode == "owned-refused" || mode == "startup-held" || mode == "owned-failure";
-        const bool path_mode = mode == "save-path-config" || mode == "save-path-profile";
+        const bool path_mode = mode == "save-path-config";
         if (!owned && !path_mode && mode != "final-write" && mode != "wait-producer" && mode != "disabled" && mode != "empty" && mode != "write-failure")
             throw std::runtime_error("unknown mode");
-        const std::filesystem::path output = argv[2];
+        const auto run = fresh_run_directory(argv[2], mode);
+        // write-failure keeps its absent parent, nested inside this run's fresh directory.
+        const std::filesystem::path output = mode == "write-failure" ? run / "absent-parent" / "save.bin" : run / "save.bin";
+        std::cout << "RUN " << run.string() << '\n';
         if (std::filesystem::exists(output)) throw std::runtime_error("test output must be new");
-        if (mode != "write-failure") std::filesystem::create_directories(output.parent_path());
-        else if (std::filesystem::exists(output.parent_path())) throw std::runtime_error("failure fixture parent must be absent");
+        if (mode == "write-failure" && std::filesystem::exists(output.parent_path()))
+            throw std::runtime_error("failure fixture parent must be absent");
         if (path_mode) {
             // Startup save-path derivation only: no saver thread, file or lifecycle use.
-            // config: the selected player's runtime config_path/saves contract, ignoring a
-            // registered override. profile: the legacy engine's registered save root.
+            // The selected player's runtime config_path/saves contract.
             const auto root = output.parent_path();
             recomp::register_config_path(root / "config");
-            tooie::register_save_root(root / "profile" / "saves");
             set_save_file_path(u8"", u8"bt.n64.us.1.0");
-            const auto folder = mode == "save-path-config" ? root / "config" / "saves" : root / "profile" / "saves";
+            const auto folder = root / "config" / "saves";
             if (ultramodern::get_save_file_path() != folder / "bt.n64.us.1.0.bin")
                 throw std::runtime_error("save path derivation differs from the selected runtime contract");
             std::cout << "PASS continuous save drain " << mode << '\n';
@@ -60,7 +75,10 @@ int main(int argc, char** argv) {
         else tooie::lifecycle::request_stop();
         if (mode == "owned-failure")
             tooie::lifecycle::fail(std::make_exception_ptr(std::runtime_error("injected worker failure")));
-        if (owned && mode != "startup-held") tooie::lifecycle::admit_final_drain(mode != "owned-refused");
+        if (owned && mode != "startup-held") {
+            const bool admission_argument = mode != "owned-refused";
+            tooie::lifecycle::admit_final_drain(admission_argument);
+        }
         exited.store(true);
         std::thread retire;
         if (mode == "wait-producer") retire=std::thread([] {
@@ -104,7 +122,7 @@ int main(int argc, char** argv) {
             if (tooie::save_persistence::complete(tooie::save_persistence::generation()) ||
                 !tooie::save_persistence::unsuccessful(tooie::save_persistence::generation()))
                 throw std::runtime_error("failed persistence produced an incorrect receipt");
-            if (!tooie::lifecycle::failure()) throw std::runtime_error("failed final save was reported as success");
+            if (tooie::lifecycle::failure()) throw std::runtime_error("failed save stopped the session; a save failure is only reported");
         } else if (std::filesystem::exists(output)) throw std::runtime_error("unexpected empty/diagnostic save flush");
         std::cout << "PASS continuous save drain " << mode << '\n';
     } catch (const std::exception& e) { std::cerr << "FAIL " << e.what() << '\n'; return 1; }

@@ -1,6 +1,6 @@
 // Actual raw originals versus compiled/retranslated replacements; no C reference model.
 #include "recomp.h"
-#include "../tools/baseline/guest/silo-candidate/render_bridge.h"
+#include "../patches/silo/render_bridge.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -215,9 +215,14 @@ Output run(Case test,recomp_func_t* fn,unsigned frame,bool matching=false,bool r
     inspect_retirement=inspect_active=false;return out;
 }
 void compare(Case test,bool freeing=false,bool running=false) {
-    auto a=run(test,freeing?original_F3880:original_92898,freeing?24:40,false,running);
-    auto b=run(test,freeing?func_800F3880:func_80092898,
-        freeing?TOOIE_PLAYER_FREE_FRAME_BYTES:TOOIE_PLAYER_INIT_FRAME_BYTES,false,running);
+    auto a=run(test,
+        freeing?original_F3880:original_92898,
+        freeing?24:40,
+        false,running);
+    auto b=run(test,
+        freeing?func_800F3880:func_80092898,
+        freeing?TOOIE_PLAYER_FREE_FRAME_BYTES:TOOIE_PLAYER_INIT_FRAME_BYTES,
+        false,running);
     require(a.retire.empty(),"original has no candidate retirement imports");
     check_retirements(b,freeing);
     require(a.trace==b.trace,"actual original/candidate calls, arguments and intermediate memory");
@@ -225,7 +230,10 @@ void compare(Case test,bool freeing=false,bool running=false) {
         Clear,Clear,Clear,Set93370,Set9337C,Float93230,Set931,Lookup,Float92864};
     require(a.trace.size()==(freeing?2:17),"exact original call count");
     for(unsigned i=0;i<a.trace.size();++i)
-        require(a.trace[i].kind==(freeing?(i==0?Teardown:Free):init[i]),"explicit original call order");
+        require(a.trace[i].kind==(freeing
+                    ?(i==0?Teardown:Free)
+                    :init[i]),
+            "explicit original call order");
     for(size_t i=0;i<a.ram.size();++i) {
         if(i>=((stack-guard)&0xFFFFFF)&&i<((stack+32)&0xFFFFFF)) continue;
         require(a.ram[i]==b.ram[i],"all non-stack RAM including width canaries");
@@ -237,21 +245,36 @@ void lifecycle(bool freeing,bool running) {
     check_retirements(out,freeing);
     auto* rdram=out.ram.data();
     require(word(rdram,SF(next_block))==2,"lifecycle does not allocate/reset issuer");
-    if(!running) require(word(rdram,PF(idbase))==0 && word(rdram,PF(stamp))==(freeing?UINT32_MAX:0),
-        "destruction tombstone versus completed init reopening");
-    if(!running) require(word(rdram,paid_entry+24)==0 && word(rdram,other_entry+24)==0 &&
-        word(rdram,paid_entry+28)==(freeing?UINT32_MAX:0) && word(rdram,other_entry+28)==(freeing?UINT32_MAX:0),
-        "every retained entry of the owner retires, not only the last admitted one");
-    else {
-        require(word(rdram,PF(idbase))==0x90000200 && word(rdram,PF(stamp))==7 &&
-            word(rdram,PF(buffers))==0x80300000 && word(rdram,PF(base))==0x80300100 &&
-            word(rdram,PF(pool_index))==1 && word(rdram,PF(begin))==0x80300200 &&
-            word(rdram,PF(end))==0 && word(rdram,PF(current_bone_role))==3 &&
-            word(rdram,PF(emitted_bones))==5 && word(rdram,PF(emitted_leaf_calls))==6 &&
-            word(rdram,SF(active))==1,"active lifecycle preserves all paid unwind fields");
-        require(word(rdram,PF(tripwires))!=0 && word(rdram,SF(tripwire_count))!=0 &&
-            word(rdram,SF(poisoned))==1,"persistent player/global fatal signal and epoch poison");
-        require(word(rdram,paid_entry+24)==0x90000200 && word(rdram,other_entry+24)==0x90000400,
+    if(!running) {
+        require(word(rdram,PF(idbase))==0 &&
+                word(rdram,PF(stamp))==(freeing?UINT32_MAX:0),
+            "destruction tombstone versus completed init reopening");
+    }
+    if(!running) {
+        require(word(rdram,paid_entry+24)==0 &&
+                word(rdram,other_entry+24)==0 &&
+                word(rdram,paid_entry+28)==(freeing?UINT32_MAX:0) &&
+                word(rdram,other_entry+28)==(freeing?UINT32_MAX:0),
+            "every retained entry of the owner retires, not only the last admitted one");
+    } else {
+        require(word(rdram,PF(idbase))==0x90000200 &&
+                word(rdram,PF(stamp))==7 &&
+                word(rdram,PF(buffers))==0x80300000 &&
+                word(rdram,PF(base))==0x80300100 &&
+                word(rdram,PF(pool_index))==1 &&
+                word(rdram,PF(begin))==0x80300200 &&
+                word(rdram,PF(end))==0 &&
+                word(rdram,PF(current_bone_role))==3 &&
+                word(rdram,PF(emitted_bones))==5 &&
+                word(rdram,PF(emitted_leaf_calls))==6 &&
+                word(rdram,SF(active))==1,
+            "active lifecycle preserves all paid unwind fields");
+        require(word(rdram,PF(tripwires))!=0 &&
+                word(rdram,SF(tripwire_count))!=0 &&
+                word(rdram,SF(poisoned))==1,
+            "persistent player/global fatal signal and epoch poison");
+        require(word(rdram,paid_entry+24)==0x90000200 &&
+                word(rdram,other_entry+24)==0x90000400,
             "the paid owner's trip preserves every entry");
     }
 }
@@ -283,36 +306,66 @@ void fullview_lifecycle(bool freeing) {
     // F1: self owns the paid entry [5][2] (primary_paid 23): unsupported reentry reaches the
     // unchanged global fatal word and retires nothing.
     {
-        auto out=fullview_run(freeing,owner,1u+5u*4u+2u,1u);auto* rdram=out.ram.data();
-        require(word(rdram,PF(tripwires))!=0 && word(rdram,SF(tripwire_count))!=0 && word(rdram,SF(poisoned))==1,
+        auto out=fullview_run(freeing,owner,
+            1u+5u*4u+2u,
+            1u);
+        auto* rdram=out.ram.data();
+        require(word(rdram,PF(tripwires))!=0 &&
+                word(rdram,SF(tripwire_count))!=0 &&
+                word(rdram,SF(poisoned))==1,
             "a paid (5,2) owner reentry reaches the global fatal word");
-        require(word(rdram,entry(5,2)+24)==0x90000200 && word(rdram,entry(0,1)+24)==0x90000400 &&
-            word(rdram,entry(3,3)+24)==0x90000600 && word(rdram,PF(idbase))==0x90000200 &&
-            word(rdram,SF(active))==1 && word(rdram,SF(primary_paid))==23,"the paid trip retires nothing");
+        require(word(rdram,entry(5,2)+24)==0x90000200 &&
+                word(rdram,entry(0,1)+24)==0x90000400 &&
+                word(rdram,entry(3,3)+24)==0x90000600 &&
+                word(rdram,PF(idbase))==0x90000200 &&
+                word(rdram,SF(active))==1 &&
+                word(rdram,SF(primary_paid))==23,
+            "the paid trip retires nothing");
     }
     // F2: another owner's (5,2) scope is paid: self's inactive entries retire; that scope, its
     // entry and the fatal words are untouched.
     {
-        auto out=fullview_run(freeing,foreign,23u,1u);auto* rdram=out.ram.data();
-        require(!word(rdram,PF(tripwires)) && !word(rdram,SF(tripwire_count)) && !word(rdram,SF(poisoned)),
+        auto out=fullview_run(freeing,foreign,23u,1u);
+        auto* rdram=out.ram.data();
+        require(!word(rdram,PF(tripwires)) &&
+                !word(rdram,SF(tripwire_count)) &&
+                !word(rdram,SF(poisoned)),
             "a foreign paid scope is not this owner's reentry");
-        require(!word(rdram,entry(0,1)+24) && word(rdram,entry(0,1)+28)==retired &&
-            !word(rdram,entry(3,3)+24) && word(rdram,entry(3,3)+28)==retired,"every inactive entry of self retires");
-        require(word(rdram,entry(5,2))==foreign && word(rdram,entry(5,2)+24)==0x90000200 &&
-            word(rdram,entry(5,2)+28)==7 && word(rdram,PF(owner))==foreign && word(rdram,PF(idbase))==0x90000200 &&
-            word(rdram,PF(stamp))==7 && word(rdram,SF(active))==1 && word(rdram,SF(primary_paid))==23,
+        require(!word(rdram,entry(0,1)+24) &&
+                word(rdram,entry(0,1)+28)==retired &&
+                !word(rdram,entry(3,3)+24) &&
+                word(rdram,entry(3,3)+28)==retired,
+            "every inactive entry of self retires");
+        require(word(rdram,entry(5,2))==foreign &&
+                word(rdram,entry(5,2)+24)==0x90000200 &&
+                word(rdram,entry(5,2)+28)==7 &&
+                word(rdram,PF(owner))==foreign &&
+                word(rdram,PF(idbase))==0x90000200 &&
+                word(rdram,PF(stamp))==7 &&
+                word(rdram,SF(active))==1 &&
+                word(rdram,SF(primary_paid))==23,
             "the foreign paid scope and its entry survive");
     }
     // F3: a nonplayer scope is open (active, primary_paid 0) and self was last admitted: every
     // entry and the global snapshot of self retire without a trip; the open scope stays open.
     {
-        auto out=fullview_run(freeing,owner,0u,1u);auto* rdram=out.ram.data();
-        require(!word(rdram,PF(tripwires)) && !word(rdram,SF(tripwire_count)) && !word(rdram,SF(poisoned)),
+        auto out=fullview_run(freeing,owner,0u,1u);
+        auto* rdram=out.ram.data();
+        require(!word(rdram,PF(tripwires)) &&
+                !word(rdram,SF(tripwire_count)) &&
+                !word(rdram,SF(poisoned)),
             "another family's open scope is not this owner's reentry");
-        for(const uint32_t e:{entry(5,2),entry(0,1),entry(3,3)})
-            require(!word(rdram,e+24) && word(rdram,e+28)==retired,"all entries of self retire");
-        require(!word(rdram,PF(idbase)) && word(rdram,PF(stamp))==retired && word(rdram,SF(active))==1 &&
-            !word(rdram,SF(primary_paid)),"the global snapshot retires and the nonplayer scope stays open");
+        for(const uint32_t e:{entry(5,2),
+                              entry(0,1),
+                              entry(3,3)})
+            require(!word(rdram,e+24) &&
+                    word(rdram,e+28)==retired,
+                "all entries of self retire");
+        require(!word(rdram,PF(idbase)) &&
+                word(rdram,PF(stamp))==retired &&
+                word(rdram,SF(active))==1 &&
+                !word(rdram,SF(primary_paid)),
+            "the global snapshot retires and the nonplayer scope stays open");
     }
 }
 }
@@ -352,8 +405,10 @@ int main() {
             {0x00008000,0xABCD8000},{0x1234FFFF,0xFFFF8001}};
         for(const auto& values:edges)
             for(bool mutate:{false,true}) compare({values[0],values[1],mutate});
-        compare({1,1,false},true);compare({1,1,true},true);
-        compare({1,1,false},false,true);compare({1,1,false},true,true); // Unaffected active owner.
+        compare({1,1,false},true);
+        compare({1,1,true},true);
+        compare({1,1,false},false,true);
+        compare({1,1,false},true,true); // Unaffected active owner.
         for(bool freeing:{false,true}) for(bool running:{false,true}) lifecycle(freeing,running);
         for(bool freeing:{false,true}) fullview_lifecycle(freeing);
         std::cout<<"Player lifecycle actual-body differential and retirement controls passed\n";return 0;

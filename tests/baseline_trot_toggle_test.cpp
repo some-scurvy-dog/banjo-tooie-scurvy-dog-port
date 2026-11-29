@@ -27,6 +27,10 @@ constexpr uint32_t STACK=0x80818000, TABLE=0x80135490;
 constexpr uint32_t END_CB=0x80700100, INIT_CB=0x80700200;
 constexpr uint32_t NONE=0, AWAIT=1, ARMED=2, PENDING=3;
 constexpr size_t RAM=16*1024*1024;
+// struct TrotToggleSlot {owner +0, last_current +4, phase +8} (talon_trot_toggle.c "fixture ABI"): the fields read below
+// and the slot write allowance. The measured object may be larger; that never widens the allowance.
+constexpr uint32_t SLOT_VIEW=12;
+static_assert(FB04_SLOT_SIZE>=SLOT_VIEW && sizeof(fb04_slot_initial)==FB04_SLOT_SIZE,"measured slot covers its typed view");
 std::vector<uint8_t> memory(RAM);
 uint8_t* rdram=memory.data();
 struct Event { std::string name; uint32_t a,b,c; bool operator==(const Event&) const = default; };
@@ -86,7 +90,7 @@ void seed(recomp_context& c,uint32_t p,uint32_t arg) {
 void memory_check(const std::vector<uint8_t>& before) {
  std::vector<std::pair<size_t,size_t>> allowed;
  auto span=[&](uint32_t p,size_t n){size_t x=p&0x1fffffff;require(x+n<=RAM,"allowed span in RDRAM");allowed.push_back({x,x+n});};
- span(STACK-4096,4096+16);span(FB04_SLOT_ADDR,FB04_SLOT_SIZE);span(TABLE,32);
+ span(STACK-4096,4096+16);span(FB04_SLOT_ADDR,SLOT_VIEW);span(TABLE,32);
  for(auto p:{P,Q,MOVED}) {span(state(p),12);span(word(p+0xa4),4);span(word(p+0xa4)+8,4);}
  std::sort(allowed.begin(),allowed.end());size_t cursor=0;
  for(auto [lo,hi]:allowed) {if(lo>cursor)require(std::memcmp(memory.data()+cursor,before.data()+cursor,lo-cursor)==0,"write outside original fields/stack/slot/table");cursor=std::max(cursor,hi);}
@@ -108,7 +112,8 @@ void reset(bool cand=true,uint32_t on=0) {
  std::fill(memory.begin(),memory.end(),0xcd);
  for(auto p:{P,Q,MOVED}) {word(p+0x120,p+0x1000);word(p+0xa4,p+0x1100);word(p+0x164,0);
   word(state(p),0);word(state(p)+4,1);word(state(p)+8,0);word(p+0x1100,0xffffffff);word(p+0x1108,0);}
- for(unsigned i=0;i<FB04_SLOT_SIZE;++i) MEM_BU(i,guest(FB04_SLOT_ADDR))=0;
+ // The slot's first-use state is the current linked initializer, not a fixture-made zero.
+ for(unsigned i=0;i<FB04_SLOT_SIZE;++i) MEM_BU(i,guest(FB04_SLOT_ADDR))=fb04_slot_initial[i];
  for(unsigned i=0;i<8;++i)word(TABLE+4*i,0);
  trace.clear();init_views.clear();keys.clear();actions.clear();moves.clear();move_seen.clear();move_publication.clear();moving_loop=false;
  candidate=cand;setting=on;shoes=0;end_callback=false;init_callback=false;delta=.25f;
@@ -246,12 +251,30 @@ int main() try {
  // 10: original suppression is authoritative both before and after arming.
  reset(true,1);entry();keys[P]={true,true,true};sample();require(phase()==AWAIT,"suppressed held press cannot arm");keys[P]={false,false,true};sample();require(phase()==ARMED,"released is original raw level even under suppression");keys[P]={true,true,true};sample();require(phase()==ARMED&&check()==0,"suppressed press cannot exit");++on_cases;++groups;
  // Live bool: disabled observations retire each phase at every policy seam.
- for(unsigned old_phase=AWAIT;old_phase<=PENDING;++old_phase)for(unsigned seam=0;seam<3;++seam) {
-  reset(true,1);entry();if(old_phase>=ARMED)arm();if(old_phase==PENDING)pending();
-  setting=0;keys[P]={true,false,false};
-  if(seam==0)sample();else if(seam==1)set(P,0x17);else require(check()==0,"OFF exit seam uses original held policy");
-  require(owner()==0&&last()==0&&phase()==NONE,"OFF at each seam retires old occurrence");
-  keys[P]={false,false,false};require(check()==1,"OFF release uses original exit policy");
+ constexpr unsigned seam_sample=0, seam_set_state=1, seam_check=2;
+ for(unsigned old_phase=AWAIT;old_phase<=PENDING;++old_phase) {
+  for(unsigned seam=seam_sample;seam<=seam_check;++seam) {
+   reset(true,1);
+   entry();
+   if(old_phase>=ARMED) {
+    arm();
+   }
+   if(old_phase==PENDING) {
+    pending();
+   }
+   setting=0;
+   keys[P]={true,false,false};
+   if(seam==seam_sample) {
+    sample();
+   } else if(seam==seam_set_state) {
+    set(P,0x17);
+   } else {
+    require(check()==0,"OFF exit seam uses original held policy");
+   }
+   require(owner()==0&&last()==0&&phase()==NONE,"OFF at each seam retires old occurrence");
+   keys[P]={false,false,false};
+   require(check()==1,"OFF release uses original exit policy");
+  }
  }
  // Enabling mid-family never adopts it, whether Z is held or released.
  for(bool held:{false,true}) {

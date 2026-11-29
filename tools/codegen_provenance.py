@@ -16,15 +16,35 @@ REQUIRED_INPUTS = tuple('tools/' + name + '.py' for name in (
     'config/startup_coverage.json', 'config/boundary_adjustments.json',
     'config/runtime_exclusions.json', 'config/tooie.us.toml',
     'config/selected.syms.toml', 'config/overlay-ids.txt', 'config/symbol_renames.json',
-    'patches/game/heap.c', 'patches/game/initialize.c', 'patches/game/heap.ld',
+    'patches/game/heap.c', 'patches/initialize.c', 'patches/game/heap.ld',
     'patches/render_wrapper/guest/production/graphics_buffers.c',
     'patches/render_wrapper/guest/production/family.c',
     'patches/render_wrapper/guest/production/model_nodes.c',
     'patches/render_wrapper/guest/production/player_release.c',
+    'patches/game/hud_projection.c', 'patches/game/hud_policy.h',
     'patches/game/native_aspect_projection.c', 'patches/game/widescreen_settings_abi.h',
+    'patches/game/actor_distance.c', 'patches/game/hud_counters.c', 'patches/game/egg_cursor.c',
     'src/boot_hooks.h',
     'deps/LLVM-19.1.3-Windows-X64/bin/clang.exe',
     'deps/LLVM-19.1.3-Windows-X64/bin/ld.lld.exe')
+# Configuration the generator writes into its prepared configuration root. Every other required input is a
+# maintained source, header, tool or pinned compiler that generation consumes and must not change under it.
+PREPARED_CONFIGURATION = ('config/tooie.us.toml', 'config/selected.syms.toml', 'config/overlay-ids.txt',
+                          'config/symbol_renames.json')
+MAINTAINED_INPUTS = tuple(name for name in REQUIRED_INPUTS if name not in PREPARED_CONFIGURATION)
+# Outputs every receipt must itself enumerate. An absent one is refused, never authenticated by its absence from a
+# self-enumerated output set; module-semantic.json is the patch image's semantic subrecord, not a second receipt.
+REQUIRED_OUTPUTS = ('render_layout.h', 'original_replacements.inc', 'heap-patch-products/module-semantic.json')
+# RSP and dependency overlays have separate generators/receipts; CPU regeneration must not bless outputs it did
+# not reproduce. Only files directly in the generated root and these product directories belong to a receipt.
+CPU_OUTPUT_DIRECTORIES = ('test-fixtures', 'heap-patch-products')
+# Replay regenerates these scripts' outputs, but cannot re-attest changed preparation tools, prepared config,
+# generator binary or metadata outputs.
+REPLAY_REGENERATED_INPUTS = frozenset({'tools/instrument_continuous.py', 'tools/instrument_audio_pacing.py',
+                                       'tools/compile_current_codegen.py'})
+# The CPU translation replay rewrites; patch products, metadata and headers are inherited unchanged.
+REPLAY_REGENERATED_OUTPUTS = frozenset({'funcs.h', 'lookup.cpp', 'recomp_overlays.inl',
+                                        'test-fixtures/audio_pacing_functions.inc'})
 
 
 def sha(path):
@@ -58,23 +78,36 @@ def configuration_directory(root, generated_dir=None):
 
 def outputs(root, generated_dir=None):
     directory = generated_directory(root, generated_dir)
-    return {p.relative_to(directory).as_posix(): sha(p)
-            for p in sorted(directory.rglob('*'))
-            if p.is_file() and p.name != RECEIPT
-            # RSP and dependency overlays have separate generators/receipts;
-            # CPU regeneration must not bless outputs it did not reproduce.
-            and (p.parent == directory or p.relative_to(directory).parts[0] in {'test-fixtures', 'heap-patch-products'})}
+    manifest = {}
+    for path in sorted(directory.rglob('*')):
+        if not path.is_file() or path.name == RECEIPT:
+            continue
+        name = path.relative_to(directory)
+        if path.parent == directory or name.parts[0] in CPU_OUTPUT_DIRECTORIES:
+            manifest[name.as_posix()] = sha(path)
+    return manifest
+
+
+def replay_inherited(name):
+    """Whether replay keeps this output from the receipt-bearing generation instead of rewriting it."""
+    if name.startswith('heap-patch-products/'):
+        return True
+    return not (name.endswith('.c') or name in REPLAY_REGENERATED_OUTPUTS)
 
 
 def write_receipt(root, inputs, evidence, generated_dir=None, required_inputs=REQUIRED_INPUTS):
     root = Path(root).resolve()
     # A required input reached through a junction (shared pinned deps checkout)
-    # keeps its logical name; every other outside input stays absolute.
+    # keeps its logical name. Any other actual enumerated input physically beneath the exact resolved deps
+    # target keeps its logical deps-relative name once root/deps/<relative> is proven to be that same file with
+    # the same digest; every other outside input stays absolute.
     aliases = {}
     for name in required_inputs:
         physical = (root / name).resolve()
         if not physical.is_relative_to(root) and aliases.setdefault(physical, name) != name:
             raise ValueError(f'Ambiguous required input alias: {physical}')
+    deps = (root / 'deps').resolve()
+    junctioned_deps = deps.is_dir() and not deps.is_relative_to(root) and not root.is_relative_to(deps)
     manifest = {}
     for path in inputs:
         path = Path(path).resolve()
@@ -83,12 +116,23 @@ def write_receipt(root, inputs, evidence, generated_dir=None, required_inputs=RE
             name = aliases[path]
             if sha(root / name) != digest:
                 raise ValueError(f'Aliased required input differs from its logical path: {name}')
+        elif path.is_relative_to(root):
+            name = path.relative_to(root).as_posix()
+        elif junctioned_deps and path.is_relative_to(deps):
+            name = Path('deps', path.relative_to(deps)).as_posix()
+            logical = root / name
+            if not logical.is_file() or logical.resolve() != path or sha(logical) != digest:
+                raise ValueError(f'Junctioned deps input differs from its logical path: {name}')
         else:
-            name = path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
+            name = str(path)
         if manifest.setdefault(name, digest) != digest:
             raise ValueError(f'Conflicting codegen receipt input: {name}')
     directory = generated_directory(root, generated_dir)
-    receipt = dict(schema=1, inputs=manifest, outputs=outputs(root, directory), evidence=evidence)
+    produced = outputs(root, directory)
+    absent = [name for name in REQUIRED_OUTPUTS if name not in produced]
+    if absent:
+        raise ValueError(f'Generation did not produce required outputs: {absent}; no receipt written')
+    receipt = dict(schema=1, inputs=manifest, outputs=produced, evidence=evidence)
     destination = directory / RECEIPT
     temporary = destination.with_suffix('.tmp')
     temporary.write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n')
@@ -109,34 +153,33 @@ def validate(root, required_inputs=REQUIRED_INPUTS, replay=False, generated_dir=
     missing = set(required_inputs) - receipt['inputs'].keys()
     if missing:
         raise ValueError(f'Codegen receipt missing required input: {sorted(missing)}')
-    # Replay regenerates these scripts' outputs, but cannot re-attest changed
-    # preparation tools, prepared config, generator binary or metadata outputs.
-    replay_inputs = {'tools/instrument_continuous.py', 'tools/instrument_audio_pacing.py',
-                     'tools/compile_current_codegen.py'} if replay else set()
-    for name, expected in receipt['inputs'].items():
+    replay_inputs = REPLAY_REGENERATED_INPUTS if replay else frozenset()
+    for name, digest in receipt['inputs'].items():
         if name in replay_inputs:
             continue
         source = root / name
-        if not source.is_file() or sha(source) != expected:
+        if not source.is_file() or sha(source) != digest:
             raise ValueError(f'Codegen input changed: {name}; regenerate before building')
     actual = outputs(root, directory)
     expected = receipt.get('outputs', {})
+    if not isinstance(expected, dict):
+        raise ValueError('Unsupported codegen receipt')
     if 'render_layout.h' not in expected:
         raise ValueError('Codegen receipt lacks authenticated rendering layout')
+    unauthenticated = [name for name in REQUIRED_OUTPUTS if name not in expected]
+    if unauthenticated:
+        raise ValueError(f'Codegen receipt lacks required generated outputs: {unauthenticated}')
     if replay:
-        def inherited(name):
-            if name.startswith('heap-patch-products/'):
-                return True
-            return not (name.endswith('.c') or name in {
-                'funcs.h', 'lookup.cpp', 'recomp_overlays.inl',
-                'test-fixtures/audio_pacing_functions.inc'})
-        actual = {k: v for k, v in actual.items() if inherited(k)}
-        expected = {k: v for k, v in expected.items() if inherited(k)}
+        actual = {name: digest for name, digest in actual.items() if replay_inherited(name)}
+        expected = {name: digest for name, digest in expected.items() if replay_inherited(name)}
     if not expected or actual != expected:
         raise ValueError('Codegen output set/content differs from receipt; regenerate before building')
     if not replay:
+        # Receipt-bearing outputs are full ordinary generation or its replay;
+        # the canonical --player-inputs image never writes a receipt.
+        from render_wrapper_contract import ORDINARY_ACTOR_BUNDLE
         from verify_render_wrapper_image import verify
-        verify(directory, receipt=receipt)
+        verify(directory, receipt=receipt, bundle=ORDINARY_ACTOR_BUNDLE)
     return receipt
 
 

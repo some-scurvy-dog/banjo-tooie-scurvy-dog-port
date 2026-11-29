@@ -6,7 +6,7 @@
 #include <stdexcept>
 #include <vector>
 #ifdef TOOIE_PLAYER_STATE_ADDRESS
-#include "../tools/baseline/guest/silo-candidate/render_bridge.h"
+#include "../patches/silo/render_bridge.h"
 #include <cstddef>
 #endif
 #ifdef TOOIE_BK_B4_FIXTURE
@@ -198,10 +198,12 @@ void semantic_fixture(unsigned which){
     }else if(which==2){
         put(rdram,pc+92,77);
         require(bone_push(rdram,67)==1&&word(rdram,pc+92)==78,"78th push fits prepaid bound");
-        check_group(gfx,0x90000044);const uint32_t cursor=word(rdram,buffers);
+        check_group(gfx,0x90000044);
+        const uint32_t cursor=word(rdram,buffers);
         require(bone_push(rdram,0)==0&&word(rdram,buffers)==cursor&&word(rdram,state+24)==1,
             "79th request trips before command emission");
-        bone_pop(rdram);require(word(rdram,cursor)==0x6400000D,"78th successful scope pops despite poison");
+        bone_pop(rdram);
+        require(word(rdram,cursor)==0x6400000D,"78th successful scope pops despite poison");
     }else if(which==3){
         put(rdram,pc+13*4,gfx); // Completed body, then same-epoch Honey sets shared active.
         require(bone_push(rdram,0)==0&&word(rdram,buffers)==gfx&&word(rdram,pc+92)==0&&

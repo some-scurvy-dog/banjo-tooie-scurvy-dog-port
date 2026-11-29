@@ -1,0 +1,19 @@
+--- a/src/hle/rt64_workload_queue.cpp
++++ b/src/hle/rt64_workload_queue.cpp
+@@ -3,6 +3,7 @@
+ //
+ 
+ #include "rt64_workload_queue.h"
++#include "rt64_matrix_trace.hpp"
+ 
+ #include "common/rt64_thread.h"
+ 
+@@ -334,6 +335,8 @@
+             uploadTransforms = true;
+         }
+ 
++        tooieMatrixTraceFrame(*this, curFrame, prevFrame, curFrameWeight,
++            prevFrameWeight, processProjections, processTransforms);
+         bool uploadTiles = false;
+         if (interpolateTiles) {
+             TileProcessor::ProcessParams tileParams;

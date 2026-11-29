@@ -1,7 +1,8 @@
 // BK selection after packet4 B4 and packet5: the actual translated DE448/80101808 bodies and the
-// actual BK owner helpers (bk_pipeline.c, bk_attach.inc, bk_shadow_attach.inc). Original DE498,
-// getters and the retained row helpers are doubles; retired row transports throw if reached.
-// Body/helper evidence only: no DF0B0 root, float record, runtime, RT64 or visual claim.
+// actual BK owner helpers (bk_pipeline.c, bk_attach.inc, bk_shadow_attach.inc). DE498 is a declared
+// model-component recording boundary, not executed here; getters and the retained row helpers are
+// doubles; retired row transports throw if reached. Option-box text helpers are not extracted here.
+// Body/helper evidence only: no DF0B0 root, float record, model/projection, runtime, RT64 or visual claim.
 #include "recomp.h"
 #include <cstddef>
 #include <cstdint>
@@ -9,12 +10,11 @@
 #include <map>
 #include <stdexcept>
 #include <vector>
-#include "../tools/baseline/guest/silo-candidate/render_bridge.h"
-#include "../tools/baseline/guest/silo-candidate/bk_pipeline.h"
+#include "../patches/silo/render_bridge.h"
+#include "../patches/silo/bk_pipeline.h"
 #include "bk_pipeline_selection_layout.h"
 #include "camera_identity_layout.h"
-#include "../tools/baseline/guest/camera-candidate/camera_identity.h"
-#include "../tools/baseline/menu_text.hpp"   // L14-VR03: native reference of the guest option-text owner
+#include "../patches/camera/camera_identity.h"
 static_assert(TOOIE_BK_PIPELINE_SELECTED==1u,"BK boundary fixture requires the BK image selection");
 #ifndef TOOIE_PLAYER_STATE_ADDRESS
 #error Define TOOIE_PLAYER_STATE_ADDRESS from the selected bridge receipt
@@ -61,7 +61,7 @@ static_assert(stack+32u<=bk || stack-guard>=bk+sizeof(TooieBkState),"stack disjo
 constexpr uint32_t f_depth=bk+offsetof(TooieBkState,draw_depth);
 constexpr uint32_t f_id=bk+offsetof(TooieBkState,cur_drawn_model_transform_id);
 constexpr uint32_t f_scope=bk+offsetof(TooieBkState,scope_depth);
-constexpr uint32_t f_crumb=bk+offsetof(TooieBkState,reserved0);
+constexpr uint32_t f_crumb=bk+offsetof(TooieBkState,body_route);
 constexpr uint32_t f_kind=bk+offsetof(TooieBkState,owner)+offsetof(TooieBkOwner,kind);
 constexpr uint32_t f_key=bk+offsetof(TooieBkState,owner)+offsetof(TooieBkOwner,base_attachment);
 constexpr uint32_t f_birth=bk+offsetof(TooieBkState,owner)+offsetof(TooieBkOwner,birth);
@@ -176,59 +176,104 @@ uint32_t helper(uint8_t* rdram,recomp_func_t* fn,uint32_t a0=0,uint32_t a1=0,uin
 }
 
 // Actual guest menu scope helpers: flags2/3 must preserve the producer identity through DE448.
-unsigned transition_scope_cases(){
-    constexpr uint32_t pending=bk+offsetof(TooieBkState,owner)+offsetof(TooieBkOwner,own_draw_pending);
-    constexpr uint32_t owner_id=bk+offsetof(TooieBkState,owner)+offsetof(TooieBkOwner,id);
-    constexpr uint32_t skip=bk+offsetof(TooieBkState,cur_drawn_model_skip_interpolation);
-    unsigned cases=0;
-    for(uint32_t flags:{2u,3u})for(uint32_t prior_skip:{0u,1u}){
-        uint8_t* rdram=fresh();put(rdram,f_kind,TOOIE_BK_OWNER_ACTOR);put(rdram,f_id,0x50001000u);
-        put(rdram,owner_id,0x50001000u);put(rdram,pending,1);put(rdram,skip,prior_skip);
-        const uint32_t token=helper(rdram,candidate::tooie_bk_menu_model_begin,0x30060400u,flags);
-        require(token&&word(rdram,f_kind)==4&&word(rdram,f_id)==0x30060400u&&word(rdram,pending)==1&&
-            word(rdram,skip)==(flags&1u),"transition flags set owned pending and independent skip");
-        const uint32_t draw=helper(rdram,candidate::tooie_bk_de448_begin,actor+4,model);
-        require(draw==0&&word(rdram,pending)==0&&word(rdram,f_id)==0x30060400u&&word(rdram,f_scope)==1,
-            "own DE448 consumes pending without changing transition identity or scope");
-        helper(rdram,candidate::tooie_bk_de448_end,draw,buffers);
-        helper(rdram,candidate::tooie_bk_menu_model_end,token);
-        require(word(rdram,f_kind)==TOOIE_BK_OWNER_ACTOR&&word(rdram,f_id)==0x50001000u&&
-            word(rdram,owner_id)==0x50001000u&&word(rdram,pending)==1&&word(rdram,skip)==prior_skip&&
-            !word(rdram,f_scope)&&!word(rdram,f_depth),"scope end restores prior owner, pending, skip and depths");
+unsigned transition_scope_cases() {
+    constexpr uint32_t pending = bk + offsetof(TooieBkState, owner) + offsetof(TooieBkOwner, own_draw_pending);
+    constexpr uint32_t owner_id = bk + offsetof(TooieBkState, owner) + offsetof(TooieBkOwner, id);
+    constexpr uint32_t skip = bk + offsetof(TooieBkState, cur_drawn_model_skip_interpolation);
+    unsigned cases = 0;
+
+    for (uint32_t flags : {2u, 3u}) {
+        for (uint32_t prior_skip : {0u, 1u}) {
+            uint8_t* rdram = fresh();
+            put(rdram, f_kind, TOOIE_BK_OWNER_ACTOR);
+            put(rdram, f_id, 0x50001000u);
+            put(rdram, owner_id, 0x50001000u);
+            put(rdram, pending, 1);
+            put(rdram, skip, prior_skip);
+
+            const uint32_t token = helper(rdram, candidate::tooie_bk_menu_model_begin, 0x30060400u, flags);
+            require(token
+                        && word(rdram, f_kind) == 4
+                        && word(rdram, f_id) == 0x30060400u
+                        && word(rdram, pending) == 1
+                        && word(rdram, skip) == (flags & 1u),
+                    "transition flags set owned pending and independent skip");
+
+            const uint32_t draw = helper(rdram, candidate::tooie_bk_de448_begin, actor + 4, model);
+            require(draw == 0
+                        && word(rdram, pending) == 0
+                        && word(rdram, f_id) == 0x30060400u
+                        && word(rdram, f_scope) == 1,
+                    "own DE448 consumes pending without changing transition identity or scope");
+
+            helper(rdram, candidate::tooie_bk_de448_end, draw, buffers);
+            helper(rdram, candidate::tooie_bk_menu_model_end, token);
+            require(word(rdram, f_kind) == TOOIE_BK_OWNER_ACTOR
+                        && word(rdram, f_id) == 0x50001000u
+                        && word(rdram, owner_id) == 0x50001000u
+                        && word(rdram, pending) == 1
+                        && word(rdram, skip) == prior_skip
+                        && !word(rdram, f_scope)
+                        && !word(rdram, f_depth),
+                    "scope end restores prior owner, pending, skip and depths");
+            ++cases;
+        }
+    }
+
+    for (uint32_t bad : {0x30060500u, 0x30070000u, 0x2FFFFF00u, 0x30060001u}) {
+        uint8_t* rdram = fresh();
+        const auto before = snapshot(rdram);
+        require(!helper(rdram, candidate::tooie_bk_menu_model_begin, bad, 2)
+                    && snapshot(rdram) == before,
+                "outside exact menu plus five-view domain or unaligned ID is mutation-free refusal");
         ++cases;
     }
-    for(uint32_t bad:{0x30060500u,0x30070000u,0x2FFFFF00u,0x30060001u}){
-        uint8_t* rdram=fresh();const auto before=snapshot(rdram);
-        require(!helper(rdram,candidate::tooie_bk_menu_model_begin,bad,2)&&snapshot(rdram)==before,
-            "outside exact menu plus five-view domain or unaligned ID is mutation-free refusal");++cases;
-    }
-    {uint8_t* rdram=fresh();const auto before=snapshot(rdram);
-        require(!helper(rdram,candidate::tooie_bk_menu_model_begin,0x30060000u,4)&&snapshot(rdram)==before,
-            "unknown flags refused without mutation");++cases;}
-    // Unowned DF944 UI models (bk_menu_thunks.hpp bk_ui): the UI domain under the same owner scope. DF944 calls
-    // DE498 directly, so flags 0/1 set no own-DE448 pending; the DFAA8 end restores the unowned context exactly.
-    for(uint32_t flags:{0u,1u}){
-        constexpr uint32_t ui=TOOIE_BK_UI_ID_START+0x7E00u;   // the last model/ordinal component
-        uint8_t* rdram=fresh();put(rdram,f_id,0x12345600u);
-        const uint32_t token=helper(rdram,candidate::tooie_bk_menu_model_begin,ui,flags);
-        require(token&&word(rdram,f_kind)==TOOIE_BK_OWNER_MENU&&word(rdram,f_id)==ui&&word(rdram,owner_id)==ui&&
-            !word(rdram,pending)&&word(rdram,skip)==flags&&word(rdram,f_scope)==1u,
-            "UI model: menu owner kind, its UI ID, no pending own draw, the cut as its skip");
-        helper(rdram,candidate::tooie_bk_menu_model_end,token);
-        idle(rdram,0x12345600u,"UI model end restores the unowned context");
-        require(!word(rdram,skip)&&!word(rdram,owner_id),"UI model end restores the incoming skip and owner ID");
+
+    {
+        uint8_t* rdram = fresh();
+        const auto before = snapshot(rdram);
+        require(!helper(rdram, candidate::tooie_bk_menu_model_begin, 0x30060000u, 4)
+                    && snapshot(rdram) == before,
+                "unknown flags refused without mutation");
         ++cases;
     }
-    for(uint32_t bad:{TOOIE_BK_UI_ID_END,TOOIE_BK_UI_ID_START-0x100u}){
-        uint8_t* rdram=fresh();const auto before=snapshot(rdram);
-        require(!helper(rdram,candidate::tooie_bk_menu_model_begin,bad,0)&&snapshot(rdram)==before,
-            "outside the UI domain is mutation-free refusal");++cases;
+
+    // Unowned DF944 UI models use the UI domain under the shared guest owner scope. DF944 calls DE498 directly,
+    // so flags 0/1 open no own-DE448 pending; its lexical guest end restores the enclosing context. These cases
+    // invoke the owner helpers rather than the complete DF944 operation.
+    for (uint32_t flags : {0u, 1u}) {
+        constexpr uint32_t ui = TOOIE_BK_UI_ID_START + 0x7E00u; // the last model/ordinal component
+        uint8_t* rdram = fresh();
+        put(rdram, f_id, 0x12345600u);
+
+        const uint32_t token = helper(rdram, candidate::tooie_bk_menu_model_begin, ui, flags);
+        require(token
+                    && word(rdram, f_kind) == TOOIE_BK_OWNER_MENU
+                    && word(rdram, f_id) == ui
+                    && word(rdram, owner_id) == ui
+                    && !word(rdram, pending)
+                    && word(rdram, skip) == flags
+                    && word(rdram, f_scope) == 1u,
+                "UI model: menu owner kind, its UI ID, no pending own draw, the cut as its skip");
+
+        helper(rdram, candidate::tooie_bk_menu_model_end, token);
+        idle(rdram, 0x12345600u, "UI model end restores the unowned context");
+        require(!word(rdram, skip) && !word(rdram, owner_id), "UI model end restores the incoming skip and owner ID");
+        ++cases;
+    }
+
+    for (uint32_t bad : {TOOIE_BK_UI_ID_END, TOOIE_BK_UI_ID_START - 0x100u}) {
+        uint8_t* rdram = fresh();
+        const auto before = snapshot(rdram);
+        require(!helper(rdram, candidate::tooie_bk_menu_model_begin, bad, 0)
+                    && snapshot(rdram) == before,
+                "outside the UI domain is mutation-free refusal");
+        ++cases;
     }
     return cases;
 }
 
 #include "bk_sprite_group_cases.inc"
-#include "bk_text_cases.inc"   // L14-VR03
 
 unsigned boundary_cases(){
     unsigned cases=0;
@@ -337,48 +382,95 @@ unsigned boundary_cases(){
     return cases;
 }
 
-unsigned attachment_cases(){
-    unsigned cases=0;
-    uint32_t main_id=0;
+unsigned attachment_cases() {
+    unsigned cases = 0;
+    uint32_t main_id = 0;
+
     // M: packet4 92710/92718 around the backpack's own DE448. The producer (func_80092444 s0) is the body's
     // roster owner: slot 0 keeps the original backpack IDs, slot 1 takes its own.
-    for(uint32_t slot=0;slot<2;++slot){
-        uint8_t* rdram=fresh();bind(rdram,owner,0);bind(rdram,owner_b,1);put(rdram,f_crumb,0x100u|((slot+1u)<<16));
-        helper(rdram,candidate::tooie_bk_attachment_begin,slot?owner_b:owner);
-        require(!word(rdram,f_crumb),"92710 consumes the body route");
-        de448(rdram,actor+4);
-        if(!slot)main_id=seen.id;
-        require(seen.id==player_id(slot,1,1,5)&&seen.kind==TOOIE_BK_OWNER_PLAYER&&seen.scope==1u,
-            "main attachment: the producer's own roster slot, ordinal 1, its own draw");
-        require(word(rdram,f_id)==seen.id&&word(rdram,f_scope)==1u,"the scope stays open until 92718");
-        helper(rdram,candidate::tooie_bk_attachment_end);idle(rdram,0,"92718 closes");
+    for (uint32_t slot = 0; slot < 2; ++slot) {
+        uint8_t* rdram = fresh();
+        bind(rdram, owner, 0);
+        bind(rdram, owner_b, 1);
+        put(rdram, f_crumb, 0x100u | ((slot + 1u) << 16));
+
+        helper(rdram, candidate::tooie_bk_attachment_begin, slot ? owner_b : owner);
+        require(!word(rdram, f_crumb), "92710 consumes the body route");
+
+        de448(rdram, actor + 4);
+        if (!slot) {
+            main_id = seen.id;
+        }
+        require(seen.id == player_id(slot, 1, 1, 5)
+                    && seen.kind == TOOIE_BK_OWNER_PLAYER
+                    && seen.scope == 1u,
+                "main attachment: the producer's own roster slot, ordinal 1, its own draw");
+        require(word(rdram, f_id) == seen.id
+                    && word(rdram, f_scope) == 1u,
+                "the scope stays open until 92718");
+
+        helper(rdram, candidate::tooie_bk_attachment_end);
+        idle(rdram, 0, "92718 closes");
         ++cases;
     }
+
     // N: a secondary (92224) body's backpack: base 8 + ordinal 1 under its own roster slot, disjoint from
     // the primary attachment of that slot and from the other slot's.
-    {   uint8_t* rdram=fresh();bind(rdram,owner_b,1);put(rdram,f_crumb,0x108u|(2u<<16));
-        helper(rdram,candidate::tooie_bk_attachment_begin,owner_b);de448(rdram,actor+4);
-        require(seen.id==player_id(1,9,1,5)&&seen.id!=player_id(1,1,1,5)&&seen.id!=player_id(0,9,1,5),
-            "secondary attachment of roster slot 1");
-        helper(rdram,candidate::tooie_bk_attachment_end);idle(rdram,0,"92718 closes");
+    {
+        uint8_t* rdram = fresh();
+        bind(rdram, owner_b, 1);
+        put(rdram, f_crumb, 0x108u | (2u << 16));
+
+        helper(rdram, candidate::tooie_bk_attachment_begin, owner_b);
+        de448(rdram, actor + 4);
+        require(seen.id == player_id(1, 9, 1, 5)
+                    && seen.id != player_id(1, 1, 1, 5)
+                    && seen.id != player_id(0, 9, 1, 5),
+                "secondary attachment of roster slot 1");
+
+        helper(rdram, candidate::tooie_bk_attachment_end);
+        idle(rdram, 0, "92718 closes");
         ++cases;
     }
+
     // X: the authentic producer must be the body's bound roster owner. Another owner, or a producer no
     // longer bound in the roster, opens no player scope and is counted; the backpack draws with ID 0.
-    for(uint32_t miss=0;miss<2;++miss){
-        uint8_t* rdram=fresh();bind(rdram,owner,0);bind(rdram,owner_b,1);put(rdram,f_crumb,0x100u|(1u<<16));
-        if(miss)put(rdram,roster,0u);
-        helper(rdram,candidate::tooie_bk_attachment_begin,miss?owner:owner_b);
-        require(!word(rdram,f_crumb)&&!word(rdram,f_scope)&&word(rdram,f_untagged)==1u,"no player scope; counted");
-        de448(rdram,actor+4);
-        require(!seen.id&&seen.kind==TOOIE_BK_OWNER_NONE,"the backpack draws without a borrowed identity");
-        helper(rdram,candidate::tooie_bk_attachment_end);idle(rdram,0,"92718 leaves nothing open");
+    for (uint32_t miss = 0; miss < 2; ++miss) {
+        uint8_t* rdram = fresh();
+        bind(rdram, owner, 0);
+        bind(rdram, owner_b, 1);
+        put(rdram, f_crumb, 0x100u | (1u << 16));
+        if (miss) {
+            put(rdram, roster, 0u);
+        }
+
+        helper(rdram, candidate::tooie_bk_attachment_begin, miss ? owner : owner_b);
+        require(!word(rdram, f_crumb)
+                    && !word(rdram, f_scope)
+                    && word(rdram, f_untagged) == 1u,
+                "no player scope; counted");
+
+        de448(rdram, actor + 4);
+        require(!seen.id && seen.kind == TOOIE_BK_OWNER_NONE, "the backpack draws without a borrowed identity");
+
+        helper(rdram, candidate::tooie_bk_attachment_end);
+        idle(rdram, 0, "92718 leaves nothing open");
         ++cases;
     }
+
     // The shadow producer scope (blob, body, attachment, fallback and light routes) is
     // BaselineBkShadowTest (packet6); the main attachment stays in the player domain below it.
-    require(main_id==player_id(0,1,1,5)&&main_id<0x2001C000u,"main attachment below the shadow domain");
-    (void)receiver;(void)owner;(void)frame_a;(void)frame_b;(void)shadow_kind;(void)f_key;(void)&snapshot;(void)&shadow_id;
+    require(main_id == player_id(0, 1, 1, 5)
+                && main_id < 0x2001C000u,
+            "main attachment below the shadow domain");
+    (void)receiver;
+    (void)owner;
+    (void)frame_a;
+    (void)frame_b;
+    (void)shadow_kind;
+    (void)f_key;
+    (void)&snapshot;
+    (void)&shadow_id;
     ++cases;
     return cases;
 }
@@ -522,30 +614,54 @@ unsigned selector_cases(){
         if(reserved)require(ordinals.at(c1+16u*127u)==255u,"the last reserved ordinal is 255");
         ++cases;
     }
+
+
     // Y7: a nested root of another owner inside a reserved selector child keeps its own original numbering,
     // leaves the enclosing selector frame alone, and restores the enclosing ordinal at its close.
-    {   uint8_t* rdram=selector_fresh();graph_a(rdram);
-        constexpr uint32_t inner=0x80530000u;
-        put(rdram,inner+4u,0x100u);gselect(rdram,inner+0x100u,0u,{inner+0x140u});gbone(rdram,inner+0x140u);
-        root_open(rdram);require(word(rdram,f_select)==1u,"outer PLAYER root reserved");
-        helper(rdram,candidate::tooie_bk_selector_begin,ga_s,sel_sp);
-        helper(rdram,candidate::tooie_bk_selector_child,ga_s,ga_leaf,sel_sp);
-        require(word(rdram,f_offset)==2u&&word(rdram,f_handlers)==1u,"second child starts after the first child's span");
-        put(rdram,f_kind,TOOIE_BK_OWNER_ACTOR);root_open(rdram,inner);
-        require(word(rdram,f_select)==1u&&!word(rdram,f_offset),"nested actor root: not reserved, its own offset");
-        helper(rdram,candidate::tooie_bk_selector_begin,inner+0x100u,sel_sp-0x40u);
-        helper(rdram,candidate::tooie_bk_selector_child,inner+0x100u,inner+0x140u,sel_sp-0x40u);
-        put(rdram,f_offset,word(rdram,f_offset)+1u);
-        helper(rdram,candidate::tooie_bk_selector_end,inner+0x100u,sel_sp-0x40u);
-        require(word(rdram,f_offset)==1u&&word(rdram,f_handlers)==1u,"nested selector: original numbering, no frame");
-        root_close(rdram);put(rdram,f_kind,TOOIE_BK_OWNER_PLAYER);
-        require(word(rdram,f_offset)==2u&&word(rdram,f_select)==1u,"the nested close restores the enclosing context");
-        put(rdram,f_offset,word(rdram,f_offset)+1u);   // b2
-        helper(rdram,candidate::tooie_bk_selector_end,ga_s,sel_sp);
-        require(word(rdram,f_offset)==3u&&!word(rdram,f_handlers),"outer selector ends past every child");
-        root_close(rdram);require(!word(rdram,f_select)&&!word(rdram,f_declined),"closed");
+    {
+        uint8_t* rdram = selector_fresh();
+        graph_a(rdram);
+        constexpr uint32_t inner = 0x80530000u;
+        put(rdram, inner + 4u, 0x100u);
+        gselect(rdram, inner + 0x100u, 0u, {inner + 0x140u});
+        gbone(rdram, inner + 0x140u);
+
+        root_open(rdram);
+        require(word(rdram, f_select) == 1u, "outer PLAYER root reserved");
+        helper(rdram, candidate::tooie_bk_selector_begin, ga_s, sel_sp);
+        helper(rdram, candidate::tooie_bk_selector_child, ga_s, ga_leaf, sel_sp);
+        require(word(rdram, f_offset) == 2u
+                    && word(rdram, f_handlers) == 1u,
+                "second child starts after the first child's span");
+
+        put(rdram, f_kind, TOOIE_BK_OWNER_ACTOR);
+        root_open(rdram, inner);
+        require(word(rdram, f_select) == 1u
+                    && !word(rdram, f_offset),
+                "nested actor root: not reserved, its own offset");
+        helper(rdram, candidate::tooie_bk_selector_begin, inner + 0x100u, sel_sp - 0x40u);
+        helper(rdram, candidate::tooie_bk_selector_child, inner + 0x100u, inner + 0x140u, sel_sp - 0x40u);
+        put(rdram, f_offset, word(rdram, f_offset) + 1u);
+        helper(rdram, candidate::tooie_bk_selector_end, inner + 0x100u, sel_sp - 0x40u);
+        require(word(rdram, f_offset) == 1u
+                    && word(rdram, f_handlers) == 1u,
+                "nested selector: original numbering, no frame");
+        root_close(rdram);
+        put(rdram, f_kind, TOOIE_BK_OWNER_PLAYER);
+
+        require(word(rdram, f_offset) == 2u
+                    && word(rdram, f_select) == 1u,
+                "the nested close restores the enclosing context");
+        put(rdram, f_offset, word(rdram, f_offset) + 1u); // b2
+        helper(rdram, candidate::tooie_bk_selector_end, ga_s, sel_sp);
+        require(word(rdram, f_offset) == 3u
+                    && !word(rdram, f_handlers),
+                "outer selector ends past every child");
+        root_close(rdram);
+        require(!word(rdram, f_select) && !word(rdram, f_declined), "closed");
         ++cases;
     }
+     
     // Y8: no free handler slot for the root's selectors: the whole root keeps the original numbering.
     {   uint8_t* rdram=selector_fresh();graph_a(rdram);
         put(rdram,f_handlers,TOOIE_BK_HANDLER_DEPTH);root_open(rdram);
@@ -616,10 +732,8 @@ int main(){
         require(boundaries==16&&attachments==6&&selectors==13&&transitions==13,"all BK boundary, attachment and selector cases ran");
         const unsigned sprites=sprite_group_cases();
         require(sprites==4,"all option-box sprite group cases ran (L14-VR01b billboard ordinal case)");
-        const unsigned texts=text::text_cases();
-        require(texts==3,"all L14-VR03 option-text equivalence groups ran");
         std::cout<<"BK boundary actual fixture passed: boundary_cases="<<boundaries<<"; attachment_cases="<<attachments
-            <<"; selector_cases="<<selectors<<"; transition_scope_cases="<<transitions<<"; sprite_group_cases="<<sprites<<"; text_equivalence_groups="<<texts
+            <<"; selector_cases="<<selectors<<"; transition_scope_cases="<<transitions<<"; sprite_group_cases="<<sprites
             <<"; frames="<<TOOIE_DRAW_101808_FRAME_BYTES<<','<<TOOIE_DRAW_DE448_FRAME_BYTES<<','<<TOOIE_BK_HELPER_FRAME_BYTES
             <<"; DE498=DOUBLE; root=TESTED; float=NOT_RUN; RT64=NOT_RUN\n";
         return 0;

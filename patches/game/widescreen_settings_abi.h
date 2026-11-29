@@ -22,3 +22,23 @@ typedef struct {
 } TooieAspectInputs;
 extern u32 tooie_get_latched_widescreen_settings(void);
 #endif
+
+/* The host raster target over 16:9 (aspect codes 16:9, 21:9, 32:9, 43:18, or the live FIT scale), or 0 without host
+   width. Guest owners and the native camera aspect test share it. */
+static inline float tooie_host_width_over_16x9(unsigned int settings) {
+    union { unsigned int bits; float value; } fit;
+    if ((settings & (TOOIE_WIDESCREEN_SETTINGS_ACTIVE | TOOIE_WIDESCREEN_SETTINGS_ENABLED)) !=
+        (TOOIE_WIDESCREEN_SETTINGS_ACTIVE | TOOIE_WIDESCREEN_SETTINGS_ENABLED)) {
+        return 0.0f;
+    }
+    if (settings & TOOIE_WIDESCREEN_SETTINGS_FIT) {
+        fit.bits = settings & TOOIE_WIDESCREEN_SETTINGS_FIT_SCALE_MASK;
+        return fit.value;
+    }
+    switch ((settings >> TOOIE_WIDESCREEN_SETTINGS_ASPECT_SHIFT) & TOOIE_WIDESCREEN_SETTINGS_ASPECT_MASK) {
+    case 1u: return 21.0f / 16.0f;
+    case 2u: return 2.0f;
+    case 3u: return 43.0f / 32.0f;
+    default: return 1.0f;
+    }
+}

@@ -3,21 +3,16 @@
 // actual extracted func_800DD024 emitter. Model, node and list words are synthetic 6EA-shaped
 // witnesses, never game assets. The original type-three leaf list itself is not executed.
 constexpr uint32_t feather_model=0x80640000u,feather_sentinel=0xA55A1234u;
-#ifndef TOOIE_BK_DRAW_FIXTURE
-constexpr uint32_t feather_route=0x80000002u; // the BK-OFF helper's palette-slot route (actor_palette.c)
-#endif
 // Public gEXMatrixGroup word2 fields: push bit0, proj bit1, mode bit2, then two-bit components
 // pos3 rot5 scale7 skew9 persp11 vert13 tile15, order17, edit19, aspect20, tc22, lookat24.
 constexpr uint32_t feather_live=1u|(1u<<3)|(1u<<5)|(1u<<7)|(1u<<9)|(1u<<11)|(2u<<15)|(2u<<24);
 constexpr uint32_t feather_cut=1u; // PUSH, MODELVIEW, SIMPLE and every component SKIP.
-#ifdef TOOIE_BK_DRAW_FIXTURE
 // L06b-8: the BK image builds no feather policy helper; the selected DD024 uses the BK list node alone.
 constexpr uint32_t feather_bk_base=0x20000000u;
 constexpr uint32_t feather_bk_live=feather_live-(1u<<15); // BK tile INTERPOLATE, not AUTO.
 static_assert(feather_bk_live==0x02008AA9u,"BK simple non-map policy from public fields");
 static_assert(TOOIE_BK_DD024_FRAME_BYTES>0 && TOOIE_BK_DD024_FRAME_BYTES<guard,
     "receipt-derived DD024/list/group chain fits the fixture stack guard");
-#endif
 static_assert(feather_live==0x02010AA9u && feather_cut==0x00000001u,
     "feather policies derived from the public group field positions");
 struct FeatherFixture {
@@ -55,7 +50,6 @@ struct FeatherFixture {
     // One actual DD024 call at the live cursor. Returns the emitted group ID, or 0 when only the
     // original leaf DE was written. Checks every owned word, the cursor and last_end either way.
     uint32_t emit(uint32_t role,uint32_t policy) {
-#ifdef TOOIE_BK_DRAW_FIXTURE
         auto* r=t.f.rdram;
         const uint32_t at=cursor,end=field(offsetof(TooieRenderBridgeState,last_end));
         put(r,player_buffers,at);
@@ -100,37 +94,9 @@ struct FeatherFixture {
             field(offsetof(TooieRenderBridgeState,silo_refusals))==refusals,
             "BK DD024 invokes and debits no row helper");
         cursor=at+48;return word(r,at+4);
-#else
-        auto* r=t.f.rdram;
-        const uint32_t at=cursor,end=field(offsetof(TooieRenderBridgeState,last_end));
-        for(uint32_t a=at;a<at+48;a+=4)put(r,a,feather_sentinel);
-        put(r,player_buffers,at);
-        for(uint32_t a=stack-guard;a<stack+32;++a)put_byte(r,a,0xA5);
-        auto c=context();c.r4=guest(player_buffers);c.r5=guest(node(role));
-        const auto before=c;candidate::func_800DD024(r,&c);saved(c,before);
-        for(uint32_t a=stack-guard;a<stack-guard+64;++a)
-            require(byte(r,a)==0xA5,"DD024 and its nested feather helper stay inside the fixture guard");
-        for(uint32_t a=stack+16;a<stack+32;++a)require(byte(r,a)==0xA5,"DD024 preserves above its o32 argument homes");
-        if(!policy){
-            require(word(r,at)==0xDE000000u && word(r,at+4)==list(role) && word(r,player_buffers)==at+8,
-                "refused feather keeps exactly the original leaf DE");
-            for(uint32_t a=at+8;a<at+48;a+=4)require(word(r,a)==feather_sentinel,"refused feather emits no group or pop");
-            require(field(offsetof(TooieRenderBridgeState,last_end))==end,"refused feather leaves last_end");
-            cursor=at+8;return 0;
-        }
-        require(word(r,at)==0xE0525464u && word(r,at+4)==0x10000064u && word(r,at+8)==0x6400000Cu &&
-            word(r,at+16)==policy && !word(r,at+20),"exact Enable and explicit-ID MODELVIEW group policy");
-        require(word(r,at+24)==0xDE000000u && word(r,at+28)==list(role),"original leaf DE follows the 24-byte prefix");
-        require(word(r,at+32)==0x6400000Du && word(r,at+36)==1u && word(r,at+40)==feather_sentinel,
-            "exactly one paid MODELVIEW pop");
-        require(word(r,player_buffers)==at+40 && field(offsetof(TooieRenderBridgeState,last_end))==at+40,
-            "cursor and last_end follow the paid pop");
-        cursor=at+40;return word(r,at+12);
-#endif
     }
 };
 
-#ifdef TOOIE_BK_DRAW_FIXTURE
 // Cross-list modelview stack (post44 save-stack finding). A header-bit40 root issues no modelview
 // matrix of its own, and its type3 lists own the stack across siblings. Shape of the three
 // save-select frame graphs: list0 LOAD/PUSHes a matrix, a selector-branch sibling list draws under
@@ -154,36 +120,76 @@ struct Machine{
     std::vector<Vertex> vertices;
     bool changed=true;Vertex current{};
     explicit Machine(const Lists& l):lists(l){}
-    void run(const Body& cmds){
-        for(size_t i=0;i<cmds.size();++i){
-            const Cmd c=cmds[i];
-            if(c.w0==0x6400000Cu){
-                require(i+1<cmds.size(),"group carries its policy word");
-                const uint32_t policy=cmds[++i].w0;
-                require(!(policy&2u),"modelview group only");
-                if(policy&1u)groups.push_back(c.w1);else groups.back()=c.w1;
-            }else if(c.w0==0x6400000Du){
-                require(c.w1==1u,"one modelview group pop");
-                if(groups.size()>1)groups.pop_back();
-            }else if((c.w0&0xFFFFFF00u)==0xDA380000u){
-                const uint32_t params=(c.w0&0xFFu)^1u; // F3DEX2 stores params ^ G_MTX_PUSH
-                require(!(params&4u),"modelview matrix only");
-                uint32_t value=stack.back();
-                if(params&2u)value=c.w1;else require(c.w1==TOOIE_BK_FLOAT,"MUL only by the linked identity");
-                if(params&1u)stack.push_back(value);else stack.back()=value;
-                changed=true;
-            }else if(c.w0==0xD8380002u){
-                for(uint32_t n=c.w1/64u;n--;)if(stack.size()>1)stack.pop_back();
-                changed=true;
-            }else if(c.w0==0xDE000000u){
-                const Body* body=nullptr;
-                for(const auto& entry:lists)if(entry.first==c.w1)body=entry.second;
-                require(body!=nullptr,"DE names a modelled original list");
-                run(*body);
-            }else if(c.w0==vtx){
-                if(changed){current={stack.back(),groups.back()};changed=false;}
+    void run(const Body &cmds) {
+        for (size_t i = 0; i < cmds.size(); ++i) {
+            const Cmd c = cmds[i];
+            if (c.w0 == 0x6400000Cu) {
+
+                require(i + 1 < cmds.size(), "group carries its policy word");
+                ++i;
+                const uint32_t policy = cmds[i].w0;
+                require(!(policy & 2u), "modelview group only");
+                const auto group_id = c.w1;
+                const bool push_new_group = (policy & 1u) != 0;
+                if (push_new_group) {
+                    groups.push_back(group_id);
+                } else {
+                    groups.back() = group_id;
+                }
+
+            } else if (c.w0 == 0x6400000Du) {
+
+                require(c.w1 == 1u, "one modelview group pop");
+                if (groups.size() > 1) {
+                    groups.pop_back();
+                }
+            } else if ((c.w0 & 0xFFFFFF00u) == 0xDA380000u) {
+
+                const uint32_t params = (c.w0 & 0xFFu) ^ 1u; // F3DEX2 stores params ^ G_MTX_PUSH
+                require(!(params & 4u), "modelview matrix only");
+                const bool load_from_command = (params & 2u) != 0;
+                const bool push_new_matrix = (params & 1u) != 0;
+                uint32_t matrix = stack.back();
+                if (load_from_command) {
+                    matrix = c.w1;
+                } else {
+                    require(c.w1 == TOOIE_BK_FLOAT, "MUL only by the linked identity");
+                }
+                if (push_new_matrix) {
+                    stack.push_back(matrix);
+                } else {
+                    stack.back() = matrix;
+                }
+                changed = true;
+            } else if (c.w0 == 0xD8380002u) {
+
+                uint32_t pops_remaining = c.w1 / 64u;
+                while (pops_remaining--) {
+                    if (stack.size() > 1) {
+                        stack.pop_back();
+                    }
+                }
+                changed = true;
+            } else if (c.w0 == 0xDE000000u) {
+
+                const auto child_key = c.w1;
+                const Body *child_body = nullptr;
+                for (const auto &entry : lists) {
+                    if (entry.first == child_key) {
+                        child_body = entry.second;
+                    }
+                }
+                require(child_body != nullptr, "DE names a modelled original list");
+
+                run(*child_body);
+            } else if (c.w0 == vtx) {
+                if (changed) {
+                    current = {stack.back(), groups.back()};
+                    changed = false;
+                }
                 vertices.push_back(current);
-            }else throw std::runtime_error("unmodelled command in cross-list stream");
+            } else
+                throw std::runtime_error("unmodelled command in cross-list stream");
         }
     }
 };
@@ -311,12 +317,10 @@ unsigned fixtures(FeatherFixture& f){
     return cases;
 }
 }
-#endif
 
 unsigned feather_cut_fixtures() {
     unsigned cases=0;
     FeatherFixture f;auto* r=f.t.f.rdram;
-#ifdef TOOIE_BK_DRAW_FIXTURE
     // L06b-8: BK's DD024 reads only the 6EA node, the list base and the BK owner/cut words emit() writes
     // (bk_graph.inc, bk_pipeline.c), so B1-B3 run the actual DD024 -> BK list helpers on every distinct
     // input the former BK F1-F10 calls used. emit() checks every emitted word, frame and bridge counter.
@@ -331,76 +335,10 @@ unsigned feather_cut_fixtures() {
     f.emit(1,feather_live);f.emit(2,feather_cut);f.emit(3,feather_cut);
     require(word(r,earlier+4)==feather_bk_base+1 && word(r,earlier+8)==feather_bk_live,
         "earlier BK group stays live after later explicit cuts");++cases;
-#else
-    const auto extra=[&](){return f.field(offsetof(TooieRenderBridgeState,extra_bytes));};
-    const auto reason=[&](){return f.field(offsetof(TooieRenderBridgeState,silo_last_reason));};
-    const auto cut=[&](){return f.slot(offsetof(TooieActorPaletteSlot,camera_cut_views));};
-    const auto camera=[&](uint32_t view){return f.slot(offsetof(TooieActorPaletteSlot,camera_id)+view*4u);};
-    uint32_t got=0;
-    // F1: stable camera; every role admits live, one lifetime block, 32 bytes per role.
-    const uint32_t blocks=f.field(offsetof(TooieRenderBridgeState,next_block));
-    for(uint32_t role=1;role<=3;++role){
-        got=f.emit(role,feather_live);require(got==f.id(0,0,role),"stable feather roles admit live under their logical IDs");
-    }
-    require(f.field(offsetof(TooieRenderBridgeState,next_block))==blocks+1 &&
-        f.slot(offsetof(TooieActorPaletteSlot,flags))==feather_route && extra()==96 && !cut() && camera(0)==0xA0000001u,
-        "one feather lifetime, 32-byte debit per role, no cut");
-    const uint32_t first=f.id(0,0,1);++cases;
-    // F2: a view0 camera-ID change keeps the same ID, skips every component, pays 32 and pops once.
-    f.prepare(2,0,0,0xA0000002u);
-    const uint32_t admissions=f.field(offsetof(TooieRenderBridgeState,silo_admissions));
-    const uint32_t refusals=f.field(offsetof(TooieRenderBridgeState,silo_refusals));
-    got=f.emit(1,feather_cut);
-    require(got==first,"cut occurrence keeps its actual logical ID, not ID_IGNORE");
-    require(cut()==1u && camera(0)==0xA0000002u && extra()==32 && f.field(offsetof(TooieRenderBridgeState,next_block))==blocks+1 &&
-        f.field(offsetof(TooieRenderBridgeState,silo_admissions))==admissions+1 &&
-        f.field(offsetof(TooieRenderBridgeState,silo_refusals))==refusals,
-        "cut is an admission: sticky view bit, camera update, ordinary debit, no renewal or refusal");++cases;
-    // F3: another admissible role in the same view and epoch also skips.
-    got=f.emit(2,feather_cut);require(got==first+1 && extra()==64,"second role in the cut view/epoch skips under its ID");++cases;
-    // F4: a duplicate role still refuses and falls back to the original leaf DE alone.
-    got=f.emit(1,0);require(!got && reason()==TOOIE_BRIDGE_DUPLICATE && extra()==64,"duplicate stays refused without debit");++cases;
-    // F5: another view in the cut epoch stays live.
-    f.prepare(2,1,0,0xA0000003u);
-    got=f.emit(3,feather_live);
-    require(got==f.id(1,0,3) && cut()==1u && camera(1)==0xA0000003u && extra()==96,
-        "first view1 occurrence is live while view0 is cut");++cases;
-    // F6: the next epoch with a stable view0 camera returns live under the same ID.
-    f.prepare(3,0,0,0xA0000002u);
-    got=f.emit(1,feather_live);require(got==first && !cut() && extra()==32,"stable next epoch interpolates under the same ID");++cases;
-    // F7: a mid-epoch same-view change is sticky for later roles and never rewrites earlier groups.
-    f.prepare(4,0,0,0xA0000002u);
-    const uint32_t earlier=f.cursor;
-    got=f.emit(1,feather_live);require(got==first,"pre-change occurrence is live");
-    f.prepare(4,0,0,0xA0000004u);
-    got=f.emit(2,feather_cut);require(got==first+1,"post-change role skips");
-    got=f.emit(3,feather_cut);require(got==first+2 && cut()==1u,"later role in that epoch stays skipped");
-    require(word(r,earlier+12)==first && word(r,earlier+16)==feather_live,"earlier group stays live");++cases;
-    // F8: the following stable epoch is live again.
-    f.prepare(5,0,0,0xA0000004u);
-    got=f.emit(2,feather_live);require(got==first+1 && !cut(),"post-cut stable epoch interpolates");++cases;
-    // F9: a cut admission uses the ordinary ledger; an exhausted ledger still refuses and falls back.
-    f.prepare(6,0,0,0xA0000005u);
-    put(r,state+offsetof(TooieRenderBridgeState,seen_epoch),6);put(r,state+offsetof(TooieRenderBridgeState,extra_bytes),6368);
-    got=f.emit(1,feather_cut);require(got==first && extra()==6400,"the last 32 ledger bytes pay a cut occurrence");
-    got=f.emit(2,0);require(!got && reason()==TOOIE_BRIDGE_CAPACITY && extra()==6400,"exhausted ledger still refuses the next role");
-    ++cases;
-    // F10: a premise refusal precedes the cut latch; once the premise holds, the same epoch skips.
-    f.prepare(7,1,0,0xA0000003u);
-    got=f.emit(1,feather_live);require(got==f.id(1,0,1),"view1 stays live and opens epoch7");
-    f.prepare(7,0,0,0xA0000006u);put(r,0x8012C850+4,1);
-    got=f.emit(1,0);require(!got && reason()==TOOIE_BRIDGE_SELECTOR && camera(0)==0xA0000005u && !cut(),
-        "selector refusal leaves the view0 camera unlatched");
-    put(r,0x8012C850+4,0);
-    got=f.emit(1,feather_cut);require(got==first && cut()==1u && camera(0)==0xA0000006u,"same-epoch admissible occurrence latches and skips");
-    ++cases;
-#endif
-#ifdef TOOIE_BK_DRAW_FIXTURE
     // The bit40 cross-list stack group runs on the same fixture after B1-B3; its count is separate.
     const unsigned stack_cases=cross_list::fixtures(f);
     require(stack_cases==7,"all bit40 cross-list stack cases ran");
     std::cout<<"BK cross-list stack compiled cases="<<stack_cases
         <<"; DD024+list_helpers=ACTUAL; list_bodies=SYMBOLIC; RT64_stacks=MODELED\n";
-#endif
     return cases;
 }

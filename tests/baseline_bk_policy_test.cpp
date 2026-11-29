@@ -10,11 +10,13 @@
 #include <iostream>
 #include <stdexcept>
 #include <vector>
-#include "../tools/baseline/guest/silo-candidate/bk_pipeline.h"
+#include "../patches/silo/bk_pipeline.h"
 #include "bk_pipeline_selection_layout.h"
 #include "camera_identity_layout.h"
-#include "../tools/baseline/guest/camera-candidate/camera_identity.h"
-static_assert(TOOIE_BK_PIPELINE_SELECTED==1u && TOOIE_BK_HELPERS==46u,"BK policy fixture requires the BK image with its policy helpers");
+#include "../patches/camera/camera_identity.h"
+// P3c: the helper count is generated from the guest definitions (prepare_silo_bridge.bk_helper_definitions); the one
+// owner-count tripwire is tests/bk_helper_set_contract_test.py.
+static_assert(TOOIE_BK_PIPELINE_SELECTED==1u && TOOIE_BK_HELPERS>0u,"BK policy fixture requires the BK image with its generated helper set");
 #ifndef TOOIE_BK_POLICY_FIXTURE_FRAME_BYTES
 #error Define the measured helper frame bound from the selected receipt
 #endif
@@ -89,10 +91,21 @@ bool alias_body(uint8_t* rdram,uint32_t owner){
     if(!lod_word(b,0x110))return false;
     return half(rdram,b+0x0C)==0x607&&table_resource(word(rdram,b+0x10C));
 }
-uint32_t initial(uint8_t* rdram,uint32_t owner,uint32_t tier){
-    if(tier!=1u||!lod_word(owner,0x54))return tier;
-    const uint32_t b=word(rdram,owner+0x50);
-    return lod_word(b,0x10)&&half(rdram,b+0x0C)==0x607?0u:tier;
+uint32_t initial(uint8_t* rdram,uint32_t player,uint32_t tier){
+    if(tier!=1u){
+        return tier;
+    }
+    if(!lod_word(player,0x54)){
+        return tier;
+    }
+    const uint32_t body=word(rdram,player+0x50);
+    if(!lod_word(body,0x10)){
+        return tier;
+    }
+    if(half(rdram,body+0x0C)!=0x607){
+        return tier;
+    }
+    return 0u;
 }
 }
 

@@ -1,5 +1,5 @@
 #pragma once
-// baseline_input_host_test only: SDL's dummy driver never grants keyboard focus.
+// Test targets only (baseline_input_host_test, frontend_input_test): SDL's dummy driver never grants keyboard focus.
 // Replaces OS focus and keyboard-state queries; mapper/host policy remains production code.
 // Real native focus acquisition/event ordering and SDL keyboard state are untested.
 #include <SDL.h>

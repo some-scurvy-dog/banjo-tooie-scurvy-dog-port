@@ -1,7 +1,7 @@
 // HD-option parity for texture packs (texture_pack_option.hpp) against RecompFrontend's enable_texture_pack:
 // only a valid declared "_recomp_texture_pack_enabled" option with a zero or unset value holds a pack back, and the
 // value is read only for a valid option. Synthetic schemas only; no Runtime context, renderer or packs.
-#include "../tools/baseline/texture_pack_option.hpp"
+#include "../src/main/texture_pack_option.hpp"
 #include <cassert>
 #include <cstdio>
 #include <string>

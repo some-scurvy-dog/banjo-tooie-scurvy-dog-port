@@ -73,7 +73,7 @@ def extract_function(text, name):
 def main():
     root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", type=Path, default=root / "tools/baseline/guest/silo-candidate/bk_float.inc")
+    parser.add_argument("--source", type=Path, default=root / "patches/silo/bk_float.inc")
     parser.add_argument("--compiler", type=Path)
     args = parser.parse_args()
     compiler = args.compiler

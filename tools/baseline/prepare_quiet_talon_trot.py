@@ -4,6 +4,7 @@ from pathlib import Path
 from elftools.elf.elffile import ELFFile
 from elftools.elf.relocation import RelocationSection
 from prepare_cpu625 import facts
+import guest_build_inputs
 
 BODY = "func_808000DC_bsbtrot"
 IMPORTS = {"func_8009DE38", "func_8009DCCC", "tooie_baseline_quiet_talon_trot"}
@@ -87,14 +88,17 @@ def inspect_object(path):
 
 
 def compile_owner(root, out, run, flags, win):
-    source = root / "tools/baseline/guest/minimum-host/quiet_talon_trot.c"
-    obj = out / "quiet_talon_trot.o"
-    command = flags + ["-c", win(source), "-o", win(obj)]
-    run(command, "quiet_talon_trot-compile.log")
+    # B2: guest_build_inputs owns this role's source, object and log; it adds nothing to the image flags.
+    row = guest_build_inputs.camera_row(root, out, guest_build_inputs.QUIET_TALON_TROT_ROLE, flags, win)
+    obj = row.object
+    command = list(row.argv)
+    (result,) = guest_build_inputs.produce_compiles(root, [row], run)
     record = facts(obj)
     record["object_contract"] = inspect_object(obj)
     assert record["frames"] == {BODY: 40}
     record["compile_argv"] = [str(x) for x in command]
-    record["inputs"] = {str(p): hashlib.sha256(p.read_bytes()).hexdigest()
-                        for p in (source, Path(__file__))}
+    record["inputs"] = row.input_hashes()
+    record["inputs"][str(Path(__file__))] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    record["compiled"] = result["compiled"]
+    record["dependencies"] = [str(path) for path in result["dependencies"]]
     return record

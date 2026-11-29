@@ -73,9 +73,14 @@ void seed(recomp_context& c, uint32_t selector) {
     for (auto reg : saved_gpr) c.*reg = guest(0x81230000u + 4u * index++);
     index = 0;
     for (auto reg : saved_fpr) (c.*reg).u64 = 0xCAFEBABE12340000ull + index++;
-    c.r4 = guest(player); c.r5 = guest(selector); c.r29 = guest(stack); c.r31 = guest(0x80045678);
-    c.r8 = 0xDEADBEEF; c.status_reg = 0xFF01;
-    c.mips3_float_mode = 0; c.f_odd = &c.f0.u32h;
+    c.r4 = guest(player);
+    c.r5 = guest(selector);
+    c.r29 = guest(stack);
+    c.r31 = guest(0x80045678);
+    c.r8 = 0xDEADBEEF;
+    c.status_reg = 0xFF01;
+    c.mips3_float_mode = 0;
+    c.f_odd = &c.f0.u32h;
 }
 Observation invoke(recomp_func_t* body, uint32_t selector, uint8_t slot,
                    uint32_t quiet, bool is_candidate, bool wrapper = false) {
@@ -83,13 +88,23 @@ Observation invoke(recomp_func_t* body, uint32_t selector, uint8_t slot,
     auto* rdram = memory.data();
     MEM_W(0x104, guest(player)) = state104;
     MEM_BU(2, guest(state104)) = slot;
+
     // Adjacent bytes differ so an incorrect pointer offset cannot pass by luck.
-    MEM_BU(1, guest(state104)) = 0x5A; MEM_BU(3, guest(state104)) = 0xA5;
+    MEM_BU(1, guest(state104)) = 0x5A;
+    MEM_BU(3, guest(state104)) = 0xA5;
     const auto before_memory = memory;
-    recomp_context c{}; seed(c, selector);
-    if (wrapper) { c.r5 = 0x4433; c.r6 = expected_pitch(selector); }
+
+    recomp_context c{};
+    seed(c, selector);
+    if (wrapper) {
+        c.r5 = 0x4433;
+        c.r6 = expected_pitch(selector);
+    }
     const auto before = c;
-    observed = {}; setting = quiet; candidate_call = is_candidate;
+
+    observed = {};
+    setting = quiet;
+    candidate_call = is_candidate;
     body(rdram, &c);
     ++invocations;
     require(observed.getter == unsigned(is_candidate), "exact getter call count");
@@ -102,10 +117,14 @@ Observation invoke(recomp_func_t* body, uint32_t selector, uint8_t slot,
     const size_t high = (stack & 0x1FFFFFFFu) + home_bytes;
     require(std::equal(memory.begin(), memory.begin() + low, before_memory.begin()), "memory below stack window unchanged");
     require(std::equal(memory.begin() + high, memory.end(), before_memory.begin() + high), "memory above stack/home window unchanged");
-    const size_t frame = wrapper ? FB05_ORIGINAL_WRAPPER_FRAME_BYTES :
-        is_candidate ? FB05_CANDIDATE_FRAME_BYTES : FB05_ORIGINAL_LEAF_FRAME_BYTES;
-    require(std::equal(memory.begin() + low, memory.begin() + (stack & 0x1FFFFFFFu) - frame,
-        before_memory.begin() + low), "no spills below measured guest frame");
+    const size_t frame =
+        wrapper      ? FB05_ORIGINAL_WRAPPER_FRAME_BYTES :
+        is_candidate ? FB05_CANDIDATE_FRAME_BYTES :
+                       FB05_ORIGINAL_LEAF_FRAME_BYTES;
+    require(std::equal(memory.begin() + low,
+                       memory.begin() + (stack & 0x1FFFFFFFu) - frame,
+                       before_memory.begin() + low),
+            "no spills below measured guest frame");
     return observed;
 }
 bool same(const De38Call& a, const De38Call& b) {
@@ -130,9 +149,13 @@ extern "C" void func_8009DCCC(uint8_t* rdram, recomp_context* c) {
 }
 
 int main(int argc, char** argv) try {
-    if (argc == 3 && std::string_view(argv[1]) == "--negative" && std::string_view(argv[2]) == "pitch")
+    if (argc == 3 &&
+        std::string_view(argv[1]) == "--negative" &&
+        std::string_view(argv[2]) == "pitch") {
         negative_pitch = true;
-    else require(argc == 1, "usage: test.exe [--negative pitch]");
+    } else {
+        require(argc == 1, "usage: test.exe [--negative pitch]");
+    }
     for (uint32_t selector : selectors) {
         const auto original = invoke(func_808000DC_bsbtrot_original, selector, 0, 0, false);
         require(original.de38.size() == 1 && original.dccc.empty(), "original leaf reaches DE38 only");
@@ -143,18 +166,35 @@ int main(int argc, char** argv) try {
         require(same(off.de38[0], original.de38[0]), "OFF tuple equals extracted original");
         ++off_cases;
         for (uint8_t slot : slots) {
-            const auto on = invoke(func_808000DC_bsbtrot, selector, slot, 1, true);
-            require(on.de38.empty() && on.dccc.size() == 1, "ON reaches DCCC exactly once only");
+            const auto on = invoke(func_808000DC_bsbtrot, selector, slot,
+                                    1,
+                                    true);
+            require(on.de38.empty() &&
+                    on.dccc.size() == 1,
+                    "ON reaches DCCC exactly once only");
             const auto& call = on.dccc[0];
-            require(call.owner == player && call.slot == uint32_t(slot) && call.sound == 0x4433 &&
-                    call.pitch == original.de38[0].pitch && call.volume == 0, "ON exact player/unsigned slot/sound/pitch/stack volume");
+            require(call.owner == player &&
+                    call.slot == uint32_t(slot) &&
+                    call.sound == 0x4433 &&
+                    call.pitch == original.de38[0].pitch &&
+                    call.volume == 0,
+                    "ON exact player/unsigned slot/sound/pitch/stack volume");
             ++on_cases;
-            const auto recovery = invoke(func_8009DE38_original, selector, slot, 0, false, true);
-            require(recovery.de38.empty() && recovery.dccc.size() == 1, "original wrapper reaches DCCC only");
+
+            const auto recovery = invoke(func_8009DE38_original, selector, slot,
+                                          0,
+                                          false,
+                                          true);
+            require(recovery.de38.empty() &&
+                    recovery.dccc.size() == 1,
+                    "original wrapper reaches DCCC only");
             const auto& recovered = recovery.dccc[0];
-            require(recovered.owner == call.owner && recovered.slot == call.slot &&
-                    recovered.sound == call.sound && recovered.pitch == call.pitch &&
-                    recovered.volume == 0x55F0, "original wrapper recovery differs only in volume");
+            require(recovered.owner == call.owner &&
+                    recovered.slot == call.slot &&
+                    recovered.sound == call.sound &&
+                    recovered.pitch == call.pitch &&
+                    recovered.volume == 0x55F0,
+                    "original wrapper recovery differs only in volume");
             ++recovery_cases;
         }
     }

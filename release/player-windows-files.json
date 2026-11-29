@@ -1,27 +1,16 @@
 {
   "schema": 1,
   "product": "Banjo-Tooie: Scurvy Dog Port",
-  "version": "0.1.0-alpha.4.5",
-  "tag": "v0.1.0-alpha.4.5",
-  "archive": "BanjoTooieScurvyDogPort-Alpha4.5-Windows-x64.zip",
+  "version": "0.1.0-alpha.5",
+  "tag": "v0.1.0-alpha.5",
+  "archive": "BanjoTooieScurvyDogPort-Alpha5-Windows-x64.zip",
   "executable": "BanjoTooieScurvyDogPort.exe",
   "reviewRule": "Package exactly these paths plus package-manifest.json. Build rows come from the gated build directory; source rows must be tracked files of the clean release commit. Keep every existing third-party notice; never prune attribution.",
-  "guest": {
-    "sha256": "6845c8ced20a737a46324e7d388cf9c73e07d6f32d8dda8a71467bb8661f5bc8",
-    "bytes": 1769616
-  },
-  "rawFunctionCount": 416,
   "build": {
     "target": "TooieBaseline",
     "executable": "baseline/player-bin/BanjoTooieScurvyDogPort.exe",
     "map": "baseline/player-bin/TooieBaseline.map",
-    "archive": "BaselineRecompiledFuncs.lib",
-    "raw": "baseline/render-bridge-camera-candidate/composition-v2/raw",
-    "guest": "baseline/render-bridge-camera-candidate/composition-v2/boot.bin",
-    "layout": "baseline/render-bridge-camera-candidate/composition-v2/render_bridge_layout.h",
-    "snapshot": "baseline/raw-qualification/qualified.json",
-    "nativeReceipt": "baseline/raw-qualification/native.json",
-    "llvmTools": "LLVM-19.1.3-Windows-X64/bin"
+    "guest": "guest/patch/boot.bin"
   },
   "dependencyCheckouts": {
     "N64ModernRuntime": "N64ModernRuntime",
@@ -29,49 +18,16 @@
   },
   "cmake": {
     "on": [
-      "TOOIE_BASELINE",
-      "TOOIE_BASELINE_PLAYER",
-      "TOOIE_BASELINE_BACKPACK621",
-      "TOOIE_BASELINE_BOOT_OBSERVER",
-      "TOOIE_BASELINE_BOOT_PI",
-      "TOOIE_BASELINE_CAMERA_IDENTITY",
-      "TOOIE_BASELINE_CORE1_PUBLICATION",
-      "TOOIE_BASELINE_CPU625",
-      "TOOIE_BASELINE_HEAP_PATCH",
-      "TOOIE_BASELINE_HOST",
-      "TOOIE_BASELINE_NPC665",
-      "TOOIE_BASELINE_RENDERER_CANDIDATE_OUTPUT",
-      "TOOIE_BASELINE_RENDER_BRIDGE",
-      "TOOIE_BASELINE_RT64_GENERIC_FIXES",
-      "TOOIE_BASELINE_SAVE_COMPOSITION",
-      "TOOIE_BASELINE_SILO_CANDIDATE",
-      "TOOIE_BASELINE_TERMINAL_FENCE",
-      "TOOIE_BASELINE_VI_CONTROLLER_CYCLE",
-      "TOOIE_BASELINE_PRESENT_TRACE",
-      "TOOIE_BASELINE_RT64_VULKAN_ACQUIRE_PACING",
-      "TOOIE_BASELINE_MATRIX_TRACE"
+      "TOOIE_BASELINE"
     ],
     "off": [
-      "TOOIE_BASELINE_CAMERA_CPU_OBSERVER",
-      "TOOIE_BASELINE_CAMERA_RUNTIME_OBSERVER",
-      "TOOIE_BASELINE_EXTERNAL_WAIT_FIXTURE",
-      "TOOIE_BASELINE_HONEY_EMIT",
-      "TOOIE_BASELINE_HONEY_PATCH",
-      "TOOIE_BASELINE_LIFECYCLE_FIXTURE",
       "TOOIE_BASELINE_MODEL_LABEL_EMIT",
       "TOOIE_BASELINE_MODEL_LABEL_EXPERIMENT",
-      "TOOIE_BASELINE_RENDERER_COMPARISON",
-      "TOOIE_BASELINE_RENDER_OBSERVER",
-      "TOOIE_BASELINE_SAVE_DRAIN_FIXTURE",
-      "TOOIE_BASELINE_SILO_ACQUISITION_OBSERVER",
-      "TOOIE_BASELINE_SILO_FAMILY_OBSERVER",
-      "TOOIE_BASELINE_SUCCESS_TRACE",
-      "TOOIE_BASELINE_PLAYER_BOUNDARY"
+      "TOOIE_BASELINE_PRESENT_TRACE",
+      "TOOIE_BASELINE_RT64_VULKAN_ACQUIRE_PACING"
     ],
     "exact": {
-      "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-      "TOOIE_BASELINE_FATAL_IMPORTS": "recomp_syscall_handler;__osGetSR_recomp;__osSetSR_recomp;__osSiRawReadIo_recomp;__osSiRawWriteIo_recomp;osMapTLBRdb_recomp;__osGetCause_recomp;__osSiGetAccess_recomp;__osSiRawStartDma_recomp;__osSiRelAccess_recomp;osViGetCurrentLine_recomp;osPfsInit_recomp",
-      "TOOIE_BASELINE_FATAL_PROVIDERS": "boot___osException;boot_handle_CpU;boot___osDispatchThread;boot_osWritebackDCache;boot_osInvalICache;boot_osUnmapTLBAll;boot_osMapTLBRdb;boot___osGetCause;boot___osProbeTLB;func_8001DDC0;ovl_entrypoint_alternate"
+      "CMAKE_BUILD_TYPE": "RelWithDebInfo"
     }
   },
   "files": [
@@ -102,6 +58,16 @@
       "path": "README.txt",
       "from": "source",
       "source": "release/README.txt"
+    },
+    {
+      "path": "RELEASE_NOTES.md",
+      "from": "source",
+      "source": "docs/RELEASE_NOTES.md"
+    },
+    {
+      "path": "PLAYER_GUIDE.md",
+      "from": "source",
+      "source": "docs/PLAYER_GUIDE.md"
     },
     {
       "path": "LICENSE",
@@ -269,6 +235,10 @@
     },
     {
       "path": "third_party/notices/BanjoRecomp-GPL-3.0.txt",
+      "from": "source"
+    },
+    {
+      "path": "third_party/notices/RmlUi-MIT.txt",
       "from": "source"
     }
   ]

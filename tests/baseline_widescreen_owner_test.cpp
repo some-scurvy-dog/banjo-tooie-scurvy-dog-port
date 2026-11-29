@@ -2,7 +2,7 @@
 #include "recomp.h"
 #include "widescreen_owner_facts.h"
 #include "widescreen_owner_functions.h"
-#include "../tools/baseline/guest/minimum-host/minimum_presentation_abi.h"
+#include "../include/minimum_presentation_abi.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -47,7 +47,11 @@ uint32_t word(uint32_t address) { return uint32_t(MEM_W(0, guest(address))); }
 void word(uint32_t address, uint32_t value) { MEM_W(0, guest(address)) = value; }
 uint32_t wide() { return uint16_t(MEM_H(0, guest(WIDE_OWNER_HALFWORD))); }
 void wide(uint32_t value) { MEM_H(0, guest(WIDE_OWNER_HALFWORD)) = value; }
-constexpr uint32_t state_bytes = 12; // generation, glcut cause, ticker owner
+// generation, glcut cause, ticker owner: the owners' only state words; the measured object never widens writes.
+constexpr uint32_t state_fields = 12;
+constexpr uint8_t state_initial[] = WIDE_OWNER_STATE_INITIAL;
+static_assert(sizeof(state_initial) == WIDE_OWNER_STATE_BYTES && WIDE_OWNER_STATE_BYTES >= state_fields,
+    "linked initializer covers the three owner words");
 uint32_t glcut() { return word(WIDE_OWNER_STATE + 4); }
 uint32_t owner() { return word(WIDE_OWNER_STATE + 8); }
 // Original chintroticker classifier byte: mode in bits4-7; low bits are not the mode.
@@ -73,8 +77,12 @@ void invoke(recomp_func_t* fn, uint32_t command = 0, unsigned samples = 1) {
     for (auto r : saved) c.*r = guest(0x81230000 + 4 * index++);
     index = 0;
     for (auto r : fsaved) (c.*r).u64 = 0xcafebabe12340000ull + index++;
-    c.r4 = guest(command); c.r29 = guest(stack); c.r31 = guest(0x80045678);
-    c.status_reg = 0xff01; c.mips3_float_mode = 0; c.f_odd = &c.f0.u32h;
+    c.r4 = guest(command);
+    c.r29 = guest(stack);
+    c.r31 = guest(0x80045678);
+    c.status_reg = 0xff01;
+    c.mips3_float_mode = 0;
+    c.f_odd = &c.f0.u32h;
     const auto before = c;
     const auto bytes = memory;
     const auto preference = remembered;
@@ -88,9 +96,15 @@ void invoke(recomp_func_t* fn, uint32_t command = 0, unsigned samples = 1) {
     require(settings_calls == settings_before + samples, "owner must sample settings exactly as expected");
     // Guest halfwords are XOR2-swizzled in host RDRAM; words are not.
     std::array<std::array<size_t, 2>, 3> allowed{{
-        {stack - 4096u - 0x80000000u, stack + 16u - 0x80000000u},
-        {WIDE_OWNER_STATE - 0x80000000u, WIDE_OWNER_STATE + state_bytes - 0x80000000u},
-        {(WIDE_OWNER_HALFWORD - 0x80000000u) ^ 2u, ((WIDE_OWNER_HALFWORD - 0x80000000u) ^ 2u) + 2u}}};
+
+        {stack - 4096u - 0x80000000u,
+         stack + 16u - 0x80000000u},
+
+        {WIDE_OWNER_STATE - 0x80000000u,
+         WIDE_OWNER_STATE + state_fields - 0x80000000u},
+
+        {(WIDE_OWNER_HALFWORD - 0x80000000u) ^ 2u,
+         ((WIDE_OWNER_HALFWORD - 0x80000000u) ^ 2u) + 2u}}};
     std::sort(allowed.begin(), allowed.end());
     size_t cursor = 0;
     for (auto [lo, hi] : allowed) {
@@ -109,7 +123,8 @@ void claim(uint32_t actor, unsigned samples = 1) { invoke(tooie_baseline_cutscen
 void retire(uint32_t actor) { invoke(tooie_baseline_cutscene_ticker_retire, actor, 0); }
 void reset(uint32_t mode = BASELINE_PRESENT_FORCE_ON, bool original = true, bool capable = true) {
     std::fill(memory.begin(), memory.end(), 0xcd);
-    for (uint32_t i = 0; i < state_bytes; i += 4) word(WIDE_OWNER_STATE + i, 0);
+    // The owned state starts as its linked initializer (same-run boot.elf), never a synthesized zero.
+    for (uint32_t i = 0; i < WIDE_OWNER_STATE_BYTES; ++i) MEM_BU(0, guest(WIDE_OWNER_STATE + i)) = state_initial[i];
     wide(0);
     settings = request(mode, original, capable); remembered = 0;
     getter_calls = settings_calls = 0; setters.clear(); publications.clear();
@@ -138,13 +153,24 @@ extern "C" void tooie_baseline_presentation_publish(uint8_t*, recomp_context* c)
 }
 
 int main() try {
-    reset(); settings = request(BASELINE_PRESENT_USE_GAME, true, true, 0);
-    frame(); command(2);
-    require(getter_calls == 0 && setters.empty() && publications.empty() &&
-        word(WIDE_OWNER_STATE) == 0 && glcut() == 0 && owner() == 0, "generation zero must be inert");
-    ticker_mode(0x80300000, 2); claim(0x80300000);
-    require(owner() == 0 && word(WIDE_OWNER_STATE) == 0 && publications.empty(),
-        "generation zero ticker claim must be inert"); ++cases;
+    reset();
+    settings = request(BASELINE_PRESENT_USE_GAME, true, true, 0);
+    frame();
+    command(2);
+    require(getter_calls == 0 &&
+            setters.empty() &&
+            publications.empty() &&
+            word(WIDE_OWNER_STATE) == 0 &&
+            glcut() == 0 &&
+            owner() == 0,
+            "generation zero must be inert");
+    ticker_mode(0x80300000, 2);
+    claim(0x80300000);
+    require(owner() == 0 &&
+            word(WIDE_OWNER_STATE) == 0 &&
+            publications.empty(),
+            "generation zero ticker claim must be inert");
+    ++cases;
 
     reset(BASELINE_PRESENT_USE_GAME); frame(); published(0);
     require(getter_calls == 1 && setters.empty(), "Use game OFF must avoid setter");
@@ -204,53 +230,116 @@ int main() try {
     require(glcut() == 1 && wide() == 0 && setters.empty(), "remembered OFF should not pillarbox"); ++cases;
 
     // Intro ticker: separately owned cause; the glcut field is never its owner.
-    constexpr uint32_t ticker = 0x80300000, other = 0x80301000;
-    reset(); frame(); published(2); ticker_mode(ticker, 2); claim(ticker); published(1);
-    require(owner() == ticker && glcut() == 0 && wide() == 0 && setters == std::vector<uint32_t>({1, 0}),
-        "eligible mode2 ticker claim must suppress at once");
+    constexpr uint32_t ticker = 0x80300000;
+    constexpr uint32_t other = 0x80301000;
+
+    reset();
+    frame();
+    published(2);
+    ticker_mode(ticker, 2);
+    claim(ticker);
+    published(1);
+    require(owner() == ticker &&
+            glcut() == 0 &&
+            wide() == 0 &&
+            setters == std::vector<uint32_t>({1, 0}),
+            "eligible mode2 ticker claim must suppress at once");
     {
-        const auto count = publications.size(); claim(ticker, 0);
-        require(publications.size() == count && setters.size() == 2, "owned ticker update must return before settings");
+        const auto count = publications.size();
+        claim(ticker, 0);
+        require(publications.size() == count &&
+                setters.size() == 2,
+                "owned ticker update must return before settings");
     }
-    command(2); published(1); command(1); published(1);
-    require(owner() == ticker && glcut() == 0 && wide() == 0, "glcut end cleared the ticker cause");
+    command(2);
+    published(1);
+    command(1);
+    published(1);
+    require(owner() == ticker &&
+            glcut() == 0 &&
+            wide() == 0,
+            "glcut end cleared the ticker cause");
     {
-        const auto count = publications.size(); retire(other);
-        require(owner() == ticker && publications.size() == count, "non-owner destruction changed the ticker cause");
+        const auto count = publications.size();
+        retire(other);
+        require(owner() == ticker &&
+                publications.size() == count,
+                "non-owner destruction changed the ticker cause");
         retire(ticker);
-        require(owner() == 0 && wide() == 0 && publications.size() == count && setters.size() == 2,
-            "destruction is state-only; the frame owner applies");
+        require(owner() == 0 &&
+                wide() == 0 &&
+                publications.size() == count &&
+                setters.size() == 2,
+                "destruction is state-only; the frame owner applies");
     }
-    frame(); published(2);
-    require(wide() == 1 && setters == std::vector<uint32_t>({1, 0, 1}), "next frame restores after ticker retire"); ++cases;
+    frame();
+    published(2);
+    require(wide() == 1 &&
+            setters == std::vector<uint32_t>({1, 0, 1}),
+            "next frame restores after ticker retire");
+    ++cases;
 
-    reset(); frame(); command(2); ticker_mode(ticker, 3); claim(ticker); published(1);
-    retire(ticker); frame(); published(1);
-    require(glcut() == 1 && owner() == 0 && wide() == 0, "ticker retire cleared the glcut cause");
-    command(1); published(2); require(wide() == 1, "glcut end restores once no ticker owns"); ++cases;
+    reset();
+    frame();
+    command(2);
+    ticker_mode(ticker, 3);
+    claim(ticker);
+    published(1);
+    retire(ticker);
+    frame();
+    published(1);
+    require(glcut() == 1 &&
+            owner() == 0 &&
+            wide() == 0,
+            "ticker retire cleared the glcut cause");
+    command(1);
+    published(2);
+    require(wide() == 1, "glcut end restores once no ticker owns");
+    ++cases;
 
-    reset(); frame(); published(2);
+    reset();
+    frame();
+    published(2);
     for (auto mode : {0u, 1u, 6u, 15u}) {
-        const auto count = publications.size(); ticker_mode(ticker, mode); claim(ticker, 0);
-        require(owner() == 0 && wide() == 1 && publications.size() == count,
-            "startup mode1 and non-cutscene modes must not claim");
+        const auto count = publications.size();
+        ticker_mode(ticker, mode);
+        claim(ticker, 0);
+        require(owner() == 0 &&
+                wide() == 1 &&
+                publications.size() == count,
+                "startup mode1 and non-cutscene modes must not claim");
     }
     for (auto mode : {3u, 4u, 5u}) {
-        ticker_mode(ticker, mode); claim(ticker); published(1);
-        require(owner() == ticker && wide() == 0, "listed cutscene groups3-5 must claim");
-        retire(ticker); frame(); published(2);
+        ticker_mode(ticker, mode);
+        claim(ticker);
+        published(1);
+        require(owner() == ticker &&
+                wide() == 0,
+                "listed cutscene groups3-5 must claim");
+        retire(ticker);
+        frame();
+        published(2);
     }
     ++cases;
 
     // One owner. A second live eligible ticker claims at its next update after
     // the owner retires; before the next frame no restore/suppress pair occurs.
-    reset(); frame(); ticker_mode(ticker, 2); ticker_mode(other, 4);
-    claim(ticker); claim(other, 0);
+    reset();
+    frame();
+    ticker_mode(ticker, 2);
+    ticker_mode(other, 4);
+    claim(ticker);
+    claim(other, 0);
     require(owner() == ticker, "second simultaneous ticker must not take ownership");
-    retire(ticker); require(owner() == 0, "owner retire clears ownership");
-    claim(other); published(1);
-    require(owner() == other && wide() == 0 && setters == std::vector<uint32_t>({1, 0}),
-        "handover before the next frame must not toggle wide"); ++cases;
+    retire(ticker);
+    require(owner() == 0, "owner retire clears ownership");
+    claim(other);
+    published(1);
+    require(owner() == other &&
+            wide() == 0 &&
+            setters == std::vector<uint32_t>({1, 0}),
+            "handover before the next frame must not toggle wide");
+    ++cases;
 
     reset(BASELINE_PRESENT_FORCE_ON, false); frame(); published(2);
     ticker_mode(ticker, 2); claim(ticker); published(2);

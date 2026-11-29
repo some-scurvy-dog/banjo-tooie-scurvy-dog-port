@@ -71,8 +71,8 @@ bool wait_for_game_started(uint8_t*, recomp_context*) {
     ++waits;
     if (inject == Inject::boot) throw std::runtime_error("startup boot injected");
     if (inject == Inject::quit_race) {
-        // recomp.cpp:704-747 Running branch with a mod-load error: message_box retains it and
-        // the SDL owner's quit lands before game_status.store(None). A second entry here
+        // recomp.cpp:704-747 Running branch with a mod-load error: an SDL-owner quit (close or
+        // deadline) lands before game_status.store(None). A second entry here
         // stands for the unfixed loop re-entering game_status.wait(None) with no further wake.
         if (waits != 1) std::_Exit(94);
         status.store(Status::Running);
@@ -138,7 +138,9 @@ int main(int argc, char** argv) {
         require(waits == ((inject == Inject::none || inject == Inject::boot || inject == Inject::quit_race) ? 1 : 0));
         require(exited.load() == (inject == Inject::quit_race || inject == Inject::quit_before));
         require(failures == (fails ? 1 : 0));
-        require(fails ? message(retained, inject == Inject::renderer ? "Failed to initialize the renderer" : "startup boot injected") : !retained);
+        if (inject == Inject::renderer) require(message(retained, "Failed to initialize the renderer"));
+        else if (inject == Inject::boot) require(message(retained, "startup boot injected"));
+        else require(!retained);
         return 0;
     }
     require(mode == "events-unstarted-vi" || mode == "events-started-vi");

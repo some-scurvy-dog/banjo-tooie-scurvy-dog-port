@@ -30,9 +30,14 @@ void set_native_thread_name(const char*) {}
 void set_native_thread_priority(ThreadPriority) {}
 namespace rsp {
 bool run_task(uint8_t*, OSTask* value) {
-    require(ready == 1 && pops == 1 && value == &task);
+    require(ready == 1 &&
+            pops == 1 &&
+            value == &task);
     ++runs;
-    if (throws) { escaping = true; std::rethrow_exception(injected); }
+    if (throws) {
+        escaping = true;
+        std::rethrow_exception(injected);
+    }
     return !unsupported;
 }
 }
@@ -49,16 +54,27 @@ void sp_complete() { ++completions; }
 
 int main(int argc, char** argv) {
     require(argc == 2);
-    const bool runtime_error = std::strcmp(argv[1], "runtime-error") == 0;
-    bad_alloc = std::strcmp(argv[1], "bad-alloc") == 0;
+    const bool runtime_error =
+        std::strcmp(argv[1], "runtime-error") == 0;
+    bad_alloc =
+        std::strcmp(argv[1], "bad-alloc") == 0;
+
     // run_task returns false: the stock worker would quick-exit (91) here.
-    unsupported = std::strcmp(argv[1], "unsupported") == 0;
-    require(runtime_error || bad_alloc || unsupported || std::strcmp(argv[1], "success") == 0);
+    unsupported =
+        std::strcmp(argv[1], "unsupported") == 0;
+    require(runtime_error ||
+            bad_alloc ||
+            unsupported ||
+            std::strcmp(argv[1], "success") == 0);
     throws = runtime_error || bad_alloc;
     const bool failed = throws || unsupported;
     if (throws) {
-        try { if (bad_alloc) throw std::bad_alloc{}; throw std::runtime_error("SP injected"); }
-        catch (...) { injected = std::current_exception(); }
+        try {
+            if (bad_alloc) throw std::bad_alloc{};
+            throw std::runtime_error("SP injected");
+        } catch (...) {
+            injected = std::current_exception();
+        }
     }
 #ifdef SP_TASK_PARENT
     require(runtime_error && expected(injected));
@@ -66,10 +82,19 @@ int main(int argc, char** argv) {
     moodycamel::LightweightSemaphore semaphore;
     std::thread worker([&semaphore] {
 #ifdef SP_TASK_PARENT
+
         // UCRT terminate handlers belong to the installing thread.
         std::set_terminate([] {
             const auto current = std::current_exception();
-            if (!escaping || ready != 1 || pops != 1 || runs != 1 || completions != 0 || failures != 0 || (current && !expected(current))) std::_Exit(92);
+            if (!escaping ||
+                ready != 1 ||
+                pops != 1 ||
+                runs != 1 ||
+                completions != 0 ||
+                failures != 0 ||
+                (current && !expected(current))) {
+                std::_Exit(92);
+            }
             std::fputs("SP_PARENT_TERMINATE_VERIFIED\n", stderr);
             std::fflush(stderr);
             std::_Exit(73);
@@ -79,7 +104,8 @@ int main(int argc, char** argv) {
     });
     worker.join();
     require(ready == 1 && runs == 1);
-    require(pops == (failed ? 1 : 2) && completions == (failed ? 0 : 1));
+    require(pops == (failed ? 1 : 2) &&
+            completions == (failed ? 0 : 1));
     require(failures == (failed ? 1 : 0));
     require(failed ? expected(retained) : !retained);
     return 0;

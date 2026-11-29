@@ -1,0 +1,86 @@
+--- a/librecomp/src/pi.cpp
++++ b/librecomp/src/pi.cpp
+@@ -1,3 +1,6 @@
++#include "runtime_lifecycle.hpp"
++#include "runtime_save_root.hpp"
++#include "save_persistence.hpp"
+ #include <memory>
+ #include <fstream>
+ #include <array>
+@@ -114,20 +117,28 @@
+ 
+ void update_save_file() {
+     bool saving_failed = false;
++    uint64_t saved_generation = 0;
+     {
+         std::ofstream save_file = recomp::open_output_file_with_backup(ultramodern::get_save_file_path(), std::ios_base::binary);
+ 
+         if (save_file.good()) {
+             std::lock_guard lock{ save_context.save_buffer_mutex };
+             save_file.write(save_context.save_buffer.data(), save_context.save_buffer.size());
++            saved_generation = tooie::save_persistence::generation();
++            if (tooie::lifecycle::enabled()) {
++                save_file.flush();
++                save_file.close();
++                saving_failed = !save_file.good();
++            }
+         }
+         else {
+             saving_failed = true;
+         }
+     }
+     if (!saving_failed) {
+-        saving_failed = !recomp::finalize_output_file_with_backup(ultramodern::get_save_file_path());
+-    }
++        saving_failed = !tooie::promote_save_file(ultramodern::get_save_file_path(), save_context.save_buffer.size());
++    }
++    tooie::save_persistence::acknowledge(saved_generation ? saved_generation : tooie::save_persistence::generation(), !saving_failed);
+     if (saving_failed) {
+         ultramodern::error_handling::message_box("Failed to write to the save file. Check your file permissions and whether the save folder has been moved to Dropbox or similar, as this can cause issues.");
+     }
+@@ -160,6 +171,21 @@
+             save_context.swap_file_ready_sempahore.signal();
+         }
+     }
++    if (tooie::lifecycle::enabled()) {
++        // Writes above are ordinary snapshots. The final tail drain waits for its admission:
++        // under the selected fence, startup join plus producer quiescence; otherwise the
++        // existing quiescence contract. This wait can begin before quiescence; ten seconds is
++        // its nominal inner limit, and the selected fence verdict or 5 s watchdog ends first.
++        if (!tooie::lifecycle::wait_for_final_drain(std::chrono::seconds{10})) {
++            tooie::lifecycle::fail(std::make_exception_ptr(std::runtime_error("Save drain requires shutdown quiescence")));
++            return;
++        }
++        bool pending_write = false;
++        while (save_context.write_sempahore.tryWait()) pending_write = true;
++        // Queued changes, or one retry of a latest generation whose write failed.
++        const uint64_t latest = tooie::save_persistence::generation();
++        if (pending_write || (latest != 0 && !tooie::save_persistence::complete(latest))) update_save_file();
++    }
+ }
+ 
+ void save_write_ptr(const void* in, uint32_t offset, uint32_t count) {
+@@ -168,6 +194,7 @@
+     {
+         std::lock_guard lock { save_context.save_buffer_mutex };
+         memcpy(&save_context.save_buffer[offset], in, count);
++        tooie::save_persistence::buffer_changed();
+     }
+     
+     save_context.write_sempahore.signal();
+@@ -181,6 +208,7 @@
+         for (gpr i = 0; i < count; i++) {
+             save_context.save_buffer[offset + i] = MEM_B(i, rdram_address);
+         }
++        tooie::save_persistence::buffer_changed();
+     }
+ 
+     save_context.write_sempahore.signal();
+@@ -201,6 +229,7 @@
+     {
+         std::lock_guard lock { save_context.save_buffer_mutex };
+         std::fill_n(save_context.save_buffer.begin() + start, size, value);
++        tooie::save_persistence::buffer_changed();
+     }
+ 
+     save_context.write_sempahore.signal();

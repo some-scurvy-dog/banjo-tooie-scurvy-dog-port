@@ -1,0 +1,15 @@
+--- a/ultramodern/src/events.cpp
++++ b/ultramodern/src/events.cpp
+@@ -185,6 +185,12 @@
+ // F6 player arm: the selected timer owns the applied guest clock.
+ #include "guest_clock.hpp"
+ 
++// The active VI mode's V_SYNC half-lines; update_vi writes regs under the VI owner's message_mutex.
++uint32_t tooie::guest_clock::vi_half_lines() noexcept {
++    std::lock_guard lock{ events_context.message_mutex };
++    return events_context.vi.regs.VI_V_SYNC_REG;
++}
++
+ void vi_thread_func() {
+     ultramodern::set_native_thread_name("VI Thread");
+     // This thread should be prioritized over every other thread in the application, as it's what allows

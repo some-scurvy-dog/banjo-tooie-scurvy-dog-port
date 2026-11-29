@@ -1,0 +1,32 @@
+--- a/ultramodern/src/events.cpp
++++ b/ultramodern/src/events.cpp
+@@ -182,6 +182,8 @@
+ extern moodycamel::LightweightSemaphore graphics_shutdown_ready;
+ 
+ void set_dummy_vi(bool odd);
++// F6 player arm: the selected timer owns the applied guest clock.
++#include "guest_clock.hpp"
+ 
+ void vi_thread_func() {
+     ultramodern::set_native_thread_name("VI Thread");
+@@ -193,6 +195,10 @@
+     int remaining_retraces = 1;
+ 
+     while (!exited) {
++        uint64_t new_total_vis;
++        if (tooie::guest_clock::owns_vi()) {
++            new_total_vis = tooie::guest_clock::wait_vi(total_vis, exited);
++        } else { // Raw upstream 1x VI wait (high_resolution_clock is steady_clock), until first acceleration.
+         // Determine the next VI time (more accurate than adding 16ms each VI interrupt)
+         auto next = ultramodern::get_start() + (total_vis * 1000000us) / (60 * ultramodern::get_speed_multiplier());
+         //if (next > std::chrono::high_resolution_clock::now()) {
+@@ -211,7 +217,8 @@
+         ultramodern::sleep_until(next);
+         auto time_now = ultramodern::time_since_start();
+         // Calculate how many VIs have passed
+-        uint64_t new_total_vis = (time_now * (60 * ultramodern::get_speed_multiplier()) / 1000ms) + 1;
++        new_total_vis = (time_now * (60 * ultramodern::get_speed_multiplier()) / 1000ms) + 1;
++        }
+         if (new_total_vis > total_vis + 1) {
+             //printf("Skipped % " PRId64 " frames in VI interupt thread!\n", new_total_vis - total_vis - 1);
+         }

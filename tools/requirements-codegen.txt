@@ -1,4 +1,6 @@
 # Frozen from the Step 0 Linux/WSL generator environment.
+# Checkout-local Linux CMake for the Windows guest-generation dependency map.
+cmake==3.28.3
 certifi==2026.7.22
 charset-normalizer==3.5.1
 colorama==0.4.6

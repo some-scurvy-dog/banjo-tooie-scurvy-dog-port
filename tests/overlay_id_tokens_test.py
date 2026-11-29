@@ -55,7 +55,7 @@ def main():
         need(tokens(b'.a .b\n*\n') == ['.a', '.b', '*'], 'several tokens on one line are separate IDs, as with >>')
     # 3. Source contract: the registry header reads tokens.
     source = (tools / 'prepare_camera_bridge.py').read_text(encoding='utf-8')
-    need("restoration_lines(sections,overlay_id_tokens(root/'config/overlay-ids.txt'))" in source and
+    need("restoration_lines(sections,overlay_id_tokens(root/'config/overlay-ids.txt')" in source and
          "overlay-ids.txt').read_text().splitlines()" not in source, 'registry header reads overlay IDs as tokens')
     if args.recompiler_main:
         recompiler = args.recompiler_main.read_text(encoding='utf-8')

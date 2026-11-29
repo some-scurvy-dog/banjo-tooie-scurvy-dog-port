@@ -100,22 +100,18 @@ static inline __attribute__((always_inline)) int tooie_wrapper_construction_matc
     struct TooieSubmittedRenderTuple t;
     unsigned int low, high;
     if (!worker || tooie_wrapper_state.constructionWorker != worker) return 0;
-    if (tooie_wrapper_state.boundSequence != tooie_wrapper_state.constructionSequence ||
-        !tooie_get_submitted_render_tuple(&t) ||
-        (t.taskLow == 0xFFFFFFFFu && t.taskHigh == 0xFFFFFFFFu)) {
-        tooie_wrapper_clear_history();
-        tooie_wrapper_state.constructionWorker = 0;
-        return 0;
+    if (tooie_wrapper_state.boundSequence == tooie_wrapper_state.constructionSequence &&
+        tooie_get_submitted_render_tuple(&t) &&
+        (t.taskLow != 0xFFFFFFFFu || t.taskHigh != 0xFFFFFFFFu)) {
+        low = t.taskLow + 1u;
+        high = t.taskHigh + (low == 0u);
+        if (low == tooie_wrapper_state.taskLow && high == tooie_wrapper_state.taskHigh &&
+            t.epochLow == tooie_wrapper_state.epochLow && t.epochHigh == tooie_wrapper_state.epochHigh)
+            return 1;
     }
-    low = t.taskLow + 1u;
-    high = t.taskHigh + (low == 0u);
-    if (low != tooie_wrapper_state.taskLow || high != tooie_wrapper_state.taskHigh ||
-        t.epochLow != tooie_wrapper_state.epochLow || t.epochHigh != tooie_wrapper_state.epochHigh) {
-        tooie_wrapper_clear_history();
-        tooie_wrapper_state.constructionWorker = 0;
-        return 0;
-    }
-    return 1;
+    tooie_wrapper_clear_history();
+    tooie_wrapper_state.constructionWorker = 0;
+    return 0;
 }
 
 /* Called only after A7840 original submission and tail have completed. */

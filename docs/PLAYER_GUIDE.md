@@ -1,7 +1,7 @@
 # Banjo-Tooie: Scurvy Dog Port player guide
 
-For Alpha 4.5 on Windows x64. Scurvy Dog Port
-is unofficial and the game is not included.
+For the maintained Windows x64 player. Scurvy Dog Port is unofficial and the
+game is not included. Released ZIPs may precede the current source changes.
 
 ## Install and first launch
 
@@ -106,7 +106,7 @@ settings**. **Resume** returns to the game and **Quit** exits.
   which follows the drawable window size as it resizes within that range.
   Widescreen **On/Off** overrides the original game's option. **Use game setting**
   follows that option. Gameplay aspect applies when the game is wide.
-  **Cutscene aspect** changes take effect the next time you start the game. If fullscreen
+  **Cutscene aspect** changes also apply during play, without restarting. If fullscreen
   cannot change, the menu shows an error and keeps the actual window state.
 - Default (Original) uses the game's original output rate. This label replaces
   Current; it does not change an existing output-rate choice.
@@ -151,13 +151,23 @@ settings**. **Resume** returns to the game and **Quit** exits.
 | C buttons | Arrow keys | Right stick |
 | Settings | Escape | Back |
 
+## Function keys
+
+- **F4:** mark a graphics issue and request the local report described below.
+- **F6:** hold for 2x fast-forward; release to return to normal speed. Audio is
+  suppressed while accelerated. The binding can be changed in Controls.
+- **F3:** the diagnostics display is not present in this player; its return is
+  planned after Alpha 5.
+- **F5 and F7-F12:** no built-in utility actions in this player. Old save-progress,
+  cutscene and practice shortcuts are not supported here. A key explicitly bound
+  to an ordinary game action still follows that binding.
+
 ## Known issues
 
 - The backpack shadow can appear detached in some situations.
 - The warp menu can jitter while it opens.
 - Deferred: a shadow issue on the tent slope and the Clockwork view.
 - Texture packs are untested.
-- F6 fast-forward is not available in this player.
 - The full game has not been verified start to finish.
 
 ## Troubleshooting
@@ -187,22 +197,12 @@ F4 does not take a screenshot or video.
 If F4 is assigned to an action or a binding capture is active, that input
 takes precedence and no marker is added.
 
-To send an F4 report:
+To report an issue, include the version, marker number, scene, action, settings
+and reproduction steps. Share only a short reviewed log excerpt with personal
+paths removed. For private delivery, email **somescurvydog@gmail.com** with the
+issue number and game version.
 
-1. Press F4 while the problem is visible. Note the marker number. For a visual
-   problem, also record a short video; F4 does not record it.
-2. Close the game. Before starting it again, press Win+R and open
-   `%LOCALAPPDATA%\BanjoTooieScurvyDogPort`.
-3. Copy `player.log` and the matching `issue-evidence-*.jsonl` report to a separate
-   folder. Check them for usernames and local paths; redact them if needed.
-   ZIP **only those reviewed copies**. The next launch
-   moves the current log to `player-previous.log`; later launches replace it.
-4. Attach the ZIP and video to the GitHub issue. Include the marker number,
-   scene, action and settings. If private delivery is preferable, email them to
-   **somescurvydog@gmail.com** with the issue number and game version in the subject.
-
-Keep large videos separate from the small log ZIP. Never send the whole profile
-folder: it includes your ROM and saves. Do not upload ROMs, saves or generated
-game files. The marker identifies the time and requested settings. The separate
-evidence report contains selected actor, matrix, vertex and history diagnostics;
-it is not a GPU image or proof that every draw was captured.
+Keep `issue-evidence-*.jsonl` local: these files can contain game-derived rendering
+data, not just settings and error messages. Never upload the whole profile,
+ROMs, saves or generated game files. F4 evidence does not prove that every draw
+was captured.

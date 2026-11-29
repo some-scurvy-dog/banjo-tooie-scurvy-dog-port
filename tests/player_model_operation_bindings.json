@@ -1,0 +1,636 @@
+{
+  "schema": 1,
+  "operation": "selected_player_model",
+  "status": "MEASURED_PLAYER_MODEL_OPERATION_INPUT_NOT_OPERATION_PASS",
+  "pins": {
+    "source_sha256": "1141b02b56611bf9e8c1d18332f55065d344cc2b52230c1ca8ad8f2cc3d834ab",
+    "image_sha256": "ad3946cd05437b711a75f761317b5b842d1d2fa44adbd46a0c56e9f9c91e69ee",
+    "elf_sha256": "cdb6e01bd5469f78e238b2e0f146123e81e514bd5da7eee6343523087b345e00",
+    "player_source_sha256": "aab5f4b7090ed0a9aa3afa8cff599161ccd5c166b6f1d14ebbfd05a75a6afe61",
+    "player_header_sha256": "caffc0c42719baa6d0d79a48f629b99c4b9ba77ef26fff21a508b8d49e6f8d87",
+    "player_object_sha256": "81a74cd426929a2557843388ee09c8e8f77e208e1e4df6a2b3f9300385800ae2",
+    "runtime_header_sha256": "190dd64184df17e3f24a78b761cda8bbfe639f9106d0d98ecc760ee84fe0616a",
+    "library_sha256": "1d179936538afd98f7f882c3a5c26fcce0697c3a451093b965dcc59ae748cb08"
+  },
+  "sources": {
+    "patches/player_model_patches.c": "aab5f4b7090ed0a9aa3afa8cff599161ccd5c166b6f1d14ebbfd05a75a6afe61",
+    "patches/player_model_layout.h": "caffc0c42719baa6d0d79a48f629b99c4b9ba77ef26fff21a508b8d49e6f8d87",
+    "patches/silo/bk_attach.inc": "0cd26c55014977e817e5b48005f1bb94bcf187bfda2143c5bd5a4b8c29916123",
+    "patches/silo/bk_cut.inc": "2d97bb623cd4f7127ada16f5f68e0072129ecf50b549c17a9b04084b9ba73e52",
+    "patches/silo/bk_float.inc": "8f4d7a6da7c060a90bcb8d38ac2c8914fa0873a808c0533a0e430996bdf42442",
+    "patches/silo/bk_graph.inc": "1c3f922dd4cb52f655ecd86d353655cabd33c0b8c7527ec9c3fe1033f872c041",
+    "patches/silo/bk_pipeline.c": "a6dd93b4a6ca2467f9fa25dd6c41b0e5e59d4feaa5a6d092263a04503989a0bc",
+    "patches/silo/bk_pipeline.h": "b97a162240a9e3787ad4e72ccd93e27dedad0bcfe18e74fe3199c8cedc8edd8c",
+    "patches/silo/bk_select.inc": "137e83ce226b9f1ddf6721cf47349af7e743791c3ba59f0c80e9e42fa9a98594",
+    "patches/silo/bk_shadow_attach.inc": "67d6d399ca7c5becf68243fb8937d18117922d35089f1bed4726afb7d3e2f4de",
+    "patches/silo/bk_sort.inc": "8dedb67a59ec5a0ef25b02c9662e7b99b01c137d0588cbd9bdb55b176d613c35",
+    "patches/silo/bk_text.inc": "92506caac75a4ec706aa1f52c253dfc7da3f854bb21b38436495685e7ae5791e",
+    "patches/silo/render_bridge.h": "d401d486f4717f8cb184b12c21416f94da8bbe4540a78c2db25dc74d6a5105a5",
+    "patches/silo/silo_bridge.h": "03f463815b8bdd4ebbcab7c8b9a4021b084a8ddd5d79bf3c0a4e08e4e4ac50cc",
+    "patches/camera/camera_state.c": "94b97dcf3210f90a578afb3e86d1e713b723fac6453f70b13b76de142c4146c3"
+  },
+  "profile": {
+    "TOOIE_BK_PIPELINE": 1,
+    "TOOIE_ACTOR_PALETTE": 1,
+    "TOOIE_PRE_BACKGROUND": 1,
+    "TOOIE_BASELINE_HOST": 1,
+    "TOOIE_PLAYER_BOUNDARY": 0,
+    "TOOIE_HAND862": 0,
+    "TOOIE_BRIDGE_REQUIRED_STOP": 1
+  },
+  "image": {
+    "origin": 2155876352,
+    "bytes": 2198000
+  },
+  "player_functions": [
+    "func_80093F30",
+    "func_800941C8",
+    "func_80093FD4",
+    "func_800942D0",
+    "func_80094070",
+    "func_80092444"
+  ],
+  "policy_roots": [
+    "tooie_bk_player_lod_tier",
+    "tooie_bk_player_lod_distance",
+    "tooie_bk_attachment_begin",
+    "tooie_bk_attachment_end"
+  ],
+  "forwarder_roots": [
+    "tooie_bk_de448_begin",
+    "tooie_bk_de448_end"
+  ],
+  "helper_closure": [
+    "tooie_bk_root_end",
+    "tooie_bk_scope_end"
+  ],
+  "functions": {
+    "func_80093F30": {
+      "elf_symbol": "func_80093F30",
+      "source_owner": "patches/player_model_patches.c",
+      "section": ".recomp_force_patch",
+      "address": 2158055384,
+      "bytes": 96,
+      "frame_bytes": 32,
+      "direct_calls": [
+        "func_8009EA2C"
+      ],
+      "indirect_count": 0,
+      "body_sha256": "1f0892f8d97ebabfafe6f1cc1e34b502ac2858517a34396ff86a30e4f31dc1ae"
+    },
+    "func_800941C8": {
+      "elf_symbol": "func_800941C8",
+      "source_owner": "patches/player_model_patches.c",
+      "section": ".recomp_force_patch",
+      "address": 2158055480,
+      "bytes": 244,
+      "frame_bytes": 48,
+      "direct_calls": [
+        "func_800D70F8",
+        "func_800D6CEC",
+        "func_80100E18",
+        "func_80093F7C",
+        "func_800D70F8",
+        "func_800B26F0",
+        "func_800A25D0",
+        "func_80100D24"
+      ],
+      "indirect_count": 0,
+      "body_sha256": "506f5206e2af9b26e825efdf259feba99e04c5aa1d50395b5921057fba75f959"
+    },
+    "func_80093FD4": {
+      "elf_symbol": "func_80093FD4",
+      "source_owner": "patches/player_model_patches.c",
+      "section": ".recomp_force_patch",
+      "address": 2158055724,
+      "bytes": 196,
+      "frame_bytes": 32,
+      "direct_calls": [
+        "func_800EA05C",
+        "tooie_bk_player_lod_tier",
+        "func_80093F30",
+        "func_800941C8"
+      ],
+      "indirect_count": 0,
+      "body_sha256": "7bc41abbfc8d2f8660982436128103b2a67c9056748737c365e603661b908602"
+    },
+    "func_800942D0": {
+      "elf_symbol": "func_800942D0",
+      "source_owner": "patches/player_model_patches.c",
+      "section": ".recomp_force_patch",
+      "address": 2158055920,
+      "bytes": 124,
+      "frame_bytes": 40,
+      "direct_calls": [
+        "func_8001BDAC"
+      ],
+      "indirect_count": 0,
+      "body_sha256": "374c3079f3ecfa9deef18f17d32dd9621de500cb495ec33215bc65464d9c95b0"
+    },
+    "func_80094070": {
+      "elf_symbol": "func_80094070",
+      "source_owner": "patches/player_model_patches.c",
+      "section": ".recomp_force_patch",
+      "address": 2158056044,
+      "bytes": 380,
+      "frame_bytes": 48,
+      "direct_calls": [
+        "func_800D90A4",
+        "func_800E3980",
+        "func_800EEAD4",
+        "tooie_bk_player_lod_distance",
+        "func_80093F30",
+        "func_800E4BB8",
+        "func_800942D0",
+        "func_800E4BB8",
+        "func_800E488C",
+        "func_800941C8",
+        "func_800E4BB8"
+      ],
+      "indirect_count": 0,
+      "body_sha256": "2873f01c3a9aa0c3421bf54a92661aa43e2d983ad76a7af11db4641fb9da9069"
+    },
+    "func_80092444": {
+      "elf_symbol": "func_80092444",
+      "source_owner": "patches/player_model_patches.c",
+      "section": ".recomp_force_patch",
+      "address": 2158056424,
+      "bytes": 784,
+      "frame_bytes": 104,
+      "direct_calls": [
+        "func_80093AB8",
+        "func_800A89F8",
+        "func_800A4C68",
+        "func_800A7108",
+        "func_800A7130",
+        "func_8009216C",
+        "func_80094070",
+        "func_800EE7F8",
+        "func_800EF04C",
+        "func_800EF04C",
+        "func_800E3E8C",
+        "func_800A9CAC",
+        "func_80092B04",
+        "func_8008CA98",
+        "func_800B27E0",
+        "baanim_getAnimCtrlPtr",
+        "func_8008AEDC",
+        "func_8008C200",
+        "func_800A06E8",
+        "func_800EFA4C",
+        "func_800DF4CC",
+        "func_80100A74",
+        "func_800DF818",
+        "func_800AE080",
+        "func_800DF72C",
+        "func_800DF47C",
+        "func_800923A8",
+        "func_80100AC4",
+        "func_800DF720",
+        "func_800DF440",
+        "func_800DE448",
+        "func_800923A8",
+        "tooie_bk_attachment_begin",
+        "_babackpack_entrypoint_3",
+        "tooie_bk_attachment_end",
+        "tooie_demo_animation_prepare"
+      ],
+      "indirect_count": 0,
+      "body_sha256": "b13090840dcaa7644bb5be0e8a86f41b252bcd818cedb331eac843e6f34d0bd5"
+    },
+    "tooie_bk_player_lod_tier": {
+      "elf_symbol": "tooie_bk_player_lod_tier",
+      "source_owner": "patches/silo/bk_pipeline.c",
+      "section": ".player_helper",
+      "address": 2155973896,
+      "bytes": 180,
+      "frame_bytes": 8,
+      "direct_calls": [],
+      "indirect_count": 0,
+      "body_sha256": "f15452f7f73597b6a61c3fb4fa19ee6956d48960a7b7b499dc4f590fcfb2d970"
+    },
+    "tooie_bk_player_lod_distance": {
+      "elf_symbol": "tooie_bk_player_lod_distance",
+      "source_owner": "patches/silo/bk_pipeline.c",
+      "section": ".player_helper",
+      "address": 2155973688,
+      "bytes": 208,
+      "frame_bytes": 8,
+      "direct_calls": [],
+      "indirect_count": 0,
+      "body_sha256": "d79c708de12f26bf6f80ecd458eeaa475923ae98521c9d4bbe909ffb573d6c95"
+    },
+    "tooie_bk_attachment_begin": {
+      "elf_symbol": "tooie_bk_attachment_begin",
+      "source_owner": "patches/silo/bk_pipeline.c",
+      "section": ".player_helper",
+      "address": 2155965828,
+      "bytes": 660,
+      "frame_bytes": 40,
+      "direct_calls": [
+        "func_800A89F8",
+        "func_800EB854"
+      ],
+      "indirect_count": 0,
+      "body_sha256": "8e57d30c3ae5ecefdcb8c60b845939954ba36631cc74cf6d68ef9bfbe14f61cd"
+    },
+    "tooie_bk_attachment_end": {
+      "elf_symbol": "tooie_bk_attachment_end",
+      "source_owner": "patches/silo/bk_pipeline.c",
+      "section": ".player_helper",
+      "address": 2155966488,
+      "bytes": 68,
+      "frame_bytes": 24,
+      "direct_calls": [
+        "tooie_bk_scope_end"
+      ],
+      "indirect_count": 0,
+      "body_sha256": "99a29660cfb5e6a37e81bc5f2184f3babdd67e5825533713ab001edc29b90fd4"
+    },
+    "tooie_bk_de448_begin": {
+      "elf_symbol": "tooie_bk_de448_begin",
+      "source_owner": "patches/silo/bk_pipeline.c",
+      "section": ".player_helper",
+      "address": 2155958876,
+      "bytes": 2308,
+      "frame_bytes": 48,
+      "direct_calls": [
+        "func_800A89F8",
+        "func_800EB854",
+        "func_800A89F8",
+        "func_800EB854"
+      ],
+      "indirect_count": 0,
+      "body_sha256": "7d39cb5566bace7cbffe9c30a208dfa517114905ef2316f5ec042070701afbd8"
+    },
+    "tooie_bk_de448_end": {
+      "elf_symbol": "tooie_bk_de448_end",
+      "source_owner": "patches/silo/bk_pipeline.c",
+      "section": ".player_helper",
+      "address": 2155961184,
+      "bytes": 284,
+      "frame_bytes": 56,
+      "direct_calls": [
+        "tooie_bk_root_end",
+        "tooie_bk_scope_end",
+        "tooie_bk_scope_end"
+      ],
+      "indirect_count": 0,
+      "body_sha256": "1c23a1979c0ccf8471d91184b4011c2c2568460078130ac0cb3a7c02cd83eb54"
+    },
+    "tooie_bk_root_end": {
+      "elf_symbol": "tooie_bk_root_end",
+      "source_owner": "patches/silo/bk_pipeline.c",
+      "section": ".player_helper",
+      "address": 2155956604,
+      "bytes": 888,
+      "frame_bytes": 8,
+      "direct_calls": [],
+      "indirect_count": 0,
+      "body_sha256": "340f58fc24750926b9e874e36a13c33888c7ed57d83ebf0796a3a18320c7be80"
+    },
+    "tooie_bk_scope_end": {
+      "elf_symbol": "tooie_bk_scope_end",
+      "source_owner": "patches/silo/bk_pipeline.c",
+      "section": ".player_helper",
+      "address": 2155957492,
+      "bytes": 180,
+      "frame_bytes": 8,
+      "direct_calls": [],
+      "indirect_count": 0,
+      "body_sha256": "fba2f007cb6f313eabeda2e9108d4923fa65e72643f5d5d579466bf5cebf1b0e"
+    }
+  },
+  "external_services": [
+    {
+      "name": "_babackpack_entrypoint_3",
+      "route": "component"
+    },
+    {
+      "name": "baanim_getAnimCtrlPtr",
+      "route": "original"
+    },
+    {
+      "name": "func_8001BDAC",
+      "route": "original"
+    },
+    {
+      "name": "func_8008AEDC",
+      "route": "original"
+    },
+    {
+      "name": "func_8008C200",
+      "route": "original"
+    },
+    {
+      "name": "func_8008CA98",
+      "route": "original"
+    },
+    {
+      "name": "func_8009216C",
+      "route": "original"
+    },
+    {
+      "name": "func_800923A8",
+      "route": "original"
+    },
+    {
+      "name": "func_80092B04",
+      "route": "original"
+    },
+    {
+      "name": "func_80093AB8",
+      "route": "original"
+    },
+    {
+      "name": "func_80093F7C",
+      "route": "original"
+    },
+    {
+      "name": "func_8009EA2C",
+      "route": "original"
+    },
+    {
+      "name": "func_800A06E8",
+      "route": "original"
+    },
+    {
+      "name": "func_800A25D0",
+      "route": "original"
+    },
+    {
+      "name": "func_800A4C68",
+      "route": "original"
+    },
+    {
+      "name": "func_800A7108",
+      "route": "original"
+    },
+    {
+      "name": "func_800A7130",
+      "route": "original"
+    },
+    {
+      "name": "func_800A89F8",
+      "route": "original"
+    },
+    {
+      "name": "func_800A9CAC",
+      "route": "original"
+    },
+    {
+      "name": "func_800AE080",
+      "route": "original"
+    },
+    {
+      "name": "func_800B26F0",
+      "route": "original"
+    },
+    {
+      "name": "func_800B27E0",
+      "route": "original"
+    },
+    {
+      "name": "func_800D6CEC",
+      "route": "original"
+    },
+    {
+      "name": "func_800D70F8",
+      "route": "original"
+    },
+    {
+      "name": "func_800D90A4",
+      "route": "original"
+    },
+    {
+      "name": "func_800DE448",
+      "route": "component"
+    },
+    {
+      "name": "func_800DF440",
+      "route": "original"
+    },
+    {
+      "name": "func_800DF47C",
+      "route": "original"
+    },
+    {
+      "name": "func_800DF4CC",
+      "route": "original"
+    },
+    {
+      "name": "func_800DF720",
+      "route": "original"
+    },
+    {
+      "name": "func_800DF72C",
+      "route": "original"
+    },
+    {
+      "name": "func_800DF818",
+      "route": "original"
+    },
+    {
+      "name": "func_800E3980",
+      "route": "original"
+    },
+    {
+      "name": "func_800E3E8C",
+      "route": "original"
+    },
+    {
+      "name": "func_800E488C",
+      "route": "original"
+    },
+    {
+      "name": "func_800E4BB8",
+      "route": "original"
+    },
+    {
+      "name": "func_800EA05C",
+      "route": "original"
+    },
+    {
+      "name": "func_800EB854",
+      "route": "original"
+    },
+    {
+      "name": "func_800EE7F8",
+      "route": "original"
+    },
+    {
+      "name": "func_800EEAD4",
+      "route": "original"
+    },
+    {
+      "name": "func_800EF04C",
+      "route": "original"
+    },
+    {
+      "name": "func_800EFA4C",
+      "route": "original"
+    },
+    {
+      "name": "func_80100A74",
+      "route": "original"
+    },
+    {
+      "name": "func_80100AC4",
+      "route": "original"
+    },
+    {
+      "name": "func_80100D24",
+      "route": "original"
+    },
+    {
+      "name": "func_80100E18",
+      "route": "original"
+    },
+    {
+      "name": "tooie_demo_animation_prepare",
+      "route": "component"
+    }
+  ],
+  "component_boundaries": {
+    "func_800DE448": {
+      "route": "selected_de448_recording_forwarder",
+      "limit": "Captures arguments and calls the actual tooie_bk_de448_begin/end around no model algorithm. DE448, DE498 and the graph are never executed here."
+    },
+    "_babackpack_entrypoint_3": {
+      "route": "original_backpack_recording_boundary",
+      "limit": "Records arguments and makes one declared draw through the DE448 forwarder, plus one controlled nested forwarder. No backpack traversal is executed here."
+    },
+    "tooie_demo_animation_prepare": {
+      "route": "demo_animation_preparation_component",
+      "limit": "Recording boundary here; tests/demo_render_test.cpp executes the actual maintained preparation helper."
+    }
+  },
+  "state_ranges": {
+    "bk_state": {
+      "symbol": "tooie_bk_state",
+      "address": 2156018252,
+      "bytes": 3412,
+      "section": ".tooie_bk_state",
+      "initializer": [
+        {
+          "offset": 0,
+          "word": 1112231985
+        },
+        {
+          "offset": 4,
+          "word": 1
+        }
+      ]
+    },
+    "bk_shadow": {
+      "symbol": "tooie_bk_shadow",
+      "address": 2156824800,
+      "bytes": 1144,
+      "section": ".tooie_bk_shadow",
+      "initializer": [
+        {
+          "offset": 0,
+          "word": 1112232753
+        },
+        {
+          "offset": 4,
+          "word": 2
+        }
+      ]
+    },
+    "bridge_state": {
+      "symbol": "tooie_render_bridge_state",
+      "address": 2155995216,
+      "bytes": 23036,
+      "section": ".tooie_render_bridge_state",
+      "initializer": [
+        {
+          "offset": 0,
+          "word": 1112688433
+        },
+        {
+          "offset": 4,
+          "word": 5
+        }
+      ]
+    },
+    "bk_float": {
+      "symbol": "tooie_bk_float",
+      "address": 2156021664,
+      "bytes": 803072,
+      "section": ".tooie_bk_float",
+      "initializer": []
+    },
+    "bk_cut": {
+      "symbol": "tooie_bk_cut",
+      "address": 2156824736,
+      "bytes": 64,
+      "section": ".tooie_bk_cut",
+      "initializer": []
+    },
+    "camera_state": {
+      "symbol": "tooie_camera_state",
+      "address": 2156827816,
+      "bytes": 1380,
+      "section": ".tooie_camera_state",
+      "initializer": []
+    },
+    "demo_render_only": {
+      "symbol": "tooie_demo_render_only",
+      "address": 0,
+      "bytes": 4,
+      "section": ".data",
+      "initializer": [
+        {
+          "offset": 0,
+          "word": 0
+        }
+      ]
+    }
+  },
+  "original_data": {
+    "D_80117DD0": "0x80117dd0",
+    "D_80117DD4": "0x80117dd4",
+    "D_80117DD8": "0x80117dd8",
+    "D_80117DDC": "0x80117ddc",
+    "D_80117DF0": "0x80117df0",
+    "D_8012C948": "0x8012c948"
+  },
+  "callback": {
+    "name": "func_80092234",
+    "address": "0x80092234"
+  },
+  "callback_context": {
+    "symbol": "D_8012C948",
+    "callback_word": 24,
+    "player_word": 25
+  },
+  "roster": {
+    "address": "0x80135490",
+    "slot_offset": 388,
+    "slots": 8
+  },
+  "stack": {
+    "direct_bytes": 200,
+    "direct_chain": [
+      "func_80092444",
+      "func_80094070",
+      "func_800941C8"
+    ],
+    "forwarder_bytes": 168,
+    "forwarder_chain": [
+      "func_80092444",
+      "tooie_bk_de448_end",
+      "tooie_bk_root_end"
+    ],
+    "home_bytes": 16,
+    "concurrent_bytes": 200
+  },
+  "measured_at": "2026-11-05T04:12:55.484158+00:00",
+  "limits": [
+    "Actual measured player/helper fixture input only; original services, DE448 and backpack are declared doubles.",
+    "All subject ELF/image differences reconciled to exact original-reference fixups; no body patching.",
+    "No native/provider/RT64/pixels/player or whole E acceptance.",
+    "Demo state uses 0 only as unmeasured-history sentinel; the current ELF supplies its real address. New preparation component executes in tests/demo_render_test.cpp; ordinary original-service boundaries stay doubled."
+  ]
+}

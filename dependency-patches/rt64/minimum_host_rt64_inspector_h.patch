@@ -1,0 +1,10 @@
+--- a/src/gui/rt64_inspector.h
++++ b/src/gui/rt64_inspector.h
+@@ -30,6 +30,7 @@
+         std::mutex frameMutex;
+ 
+         Inspector(RenderDevice *device, const RenderSwapChain *swapChain, UserConfiguration::GraphicsAPI graphicsAPI, SDL_Window *sdlWindow);
++        Inspector(RenderDevice *device, const RenderSwapChain *swapChain, UserConfiguration::GraphicsAPI graphicsAPI, SDL_Window *sdlWindow, bool externalMouseDisplay);
+         ~Inspector();
+         void setIniPath(const std::filesystem::path &path);
+         void newFrame(RenderWorker *worker);

@@ -77,11 +77,15 @@ static inline __attribute__((always_inline)) int tooie_wrapper_scene_read(struct
 
 static inline __attribute__((always_inline)) int tooie_wrapper_scene_admits(const struct TooieSceneSample* s) {
     u32 flags = s->tuple.rawFlags;
-    return (s->level < 0x0Fu || (s->level < 0x1Cu && s->level != 0x11u)) &&
-        (s->saveSlot >= 0 || (s->frontendMode == 2u && s->tuple.replayRate != 0)) &&
-        s->gameType != 3u && (flags & TOOIE_SCENE_MAP) &&
-        !(flags & (TOOIE_SCENE_ACTIVATION | TOOIE_SCENE_INTRO)) &&
-        !((flags & TOOIE_SCENE_CUTSCENE) && (flags & TOOIE_SCENE_ORIGINAL_MOTION));
+    /* Guest values, as written (the first level test is subsumed by the second). */
+    if (!(s->level < 0x0Fu || (s->level < 0x1Cu && s->level != 0x11u))) return 0;
+    if (!(s->saveSlot >= 0 || (s->frontendMode == 2u && s->tuple.replayRate != 0))) return 0;
+    if (s->gameType == 3u) return 0;
+    /* Host scene flags. */
+    if (!(flags & TOOIE_SCENE_MAP)) return 0;
+    if (flags & (TOOIE_SCENE_ACTIVATION | TOOIE_SCENE_INTRO)) return 0;
+    if ((flags & TOOIE_SCENE_CUTSCENE) && (flags & TOOIE_SCENE_ORIGINAL_MOTION)) return 0;
+    return 1;
 }
 
 static inline __attribute__((always_inline)) int tooie_wrapper_scene_equal(const struct TooieSceneSample* a,
@@ -174,12 +178,16 @@ static inline __attribute__((always_inline)) int tooie_wrapper_pool(TooieGraphic
 }
 
 static inline __attribute__((always_inline)) void tooie_wrapper_group(GfxCommand* group, u32 id) {
-    u32 component = id == G_EX_ID_IGNORE ? G_EX_COMPONENT_SKIP : G_EX_COMPONENT_INTERPOLATE;
-    gEXMatrixGroup(group, id, G_EX_INTERPOLATE_SIMPLE, G_EX_PUSH, 0,
-        component, component, component, component, component,
-        G_EX_COMPONENT_SKIP, id == G_EX_ID_IGNORE ? G_EX_COMPONENT_SKIP : G_EX_COMPONENT_AUTO,
+    u32 ignored = id == G_EX_ID_IGNORE;
+    u32 interpolateOrSkip = ignored ? G_EX_COMPONENT_SKIP : G_EX_COMPONENT_INTERPOLATE;
+    u32 autoOrSkip = ignored ? G_EX_COMPONENT_SKIP : G_EX_COMPONENT_AUTO;
+    /* Arguments are locals only: the macro may evaluate each more than once. */
+    gEXMatrixGroup(group, id, G_EX_INTERPOLATE_SIMPLE, G_EX_PUSH, G_MTX_MODELVIEW,
+        interpolateOrSkip, interpolateOrSkip, interpolateOrSkip,
+        interpolateOrSkip, interpolateOrSkip,
+        G_EX_COMPONENT_SKIP, autoOrSkip,
         G_EX_ORDER_LINEAR, G_EX_EDIT_NONE, G_EX_ASPECT_AUTO,
-        G_EX_COMPONENT_SKIP, id == G_EX_ID_IGNORE ? G_EX_COMPONENT_SKIP : G_EX_COMPONENT_AUTO);
+        G_EX_COMPONENT_SKIP, autoOrSkip);
 }
 
 /* The selected original closure and synchronous imports cannot submit or yield.

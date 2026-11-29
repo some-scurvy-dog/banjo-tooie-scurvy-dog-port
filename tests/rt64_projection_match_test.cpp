@@ -56,12 +56,17 @@ void output(OwnerFixture &f, const char *name, uint8_t order, unsigned previousC
 }
 void later(uint8_t order, unsigned previousCount, float x, uint32_t laterId, const char *name) {
     OwnerFixture f;
-    add(f,0,1,0,stableId,order); add(f,0,2,x,laterId,order);
-    add(f,2,1,0,stableId,order);
-    if (previousCount == 2) add(f,2,2,0,stableId,order);
+    add(f, 0, 1, 0, stableId, order);
+    add(f, 0, 2, x, laterId, order);
+    add(f, 2, 1, 0, stableId, order);
+    if (previousCount == 2) {
+        add(f, 2, 2, 0, stableId, order);
+    }
     f.set();
-    if (x != 0) assert(f.queue.workloads[0].drawData.viewTransforms[2][3][0] !=
-        f.queue.workloads[0].drawData.viewTransforms[1][3][0]);
+    if (x != 0) {
+        assert(f.queue.workloads[0].drawData.viewTransforms[2][3][0] !=
+            f.queue.workloads[0].drawData.viewTransforms[1][3][0]);
+    }
     assert(f.current.perspectiveScenes.size() == 1 && f.previous.perspectiveScenes.size() == 1);
     const auto &cs = f.current.perspectiveScenes[0];
     const auto &ps = f.previous.perspectiveScenes[0];
@@ -74,7 +79,9 @@ void later(uint8_t order, unsigned previousCount, float x, uint32_t laterId, con
     assert(f.current.frameMap.workloads[0].prevWorkloadIndex == 2);
     assert(f.map(0,1).mapped && f.map(0,1).prevTransformIndex == 1);
     assert(f.map(0,2).mapped == (laterId == stableId));
-    if (f.map(0,2).mapped) assert(f.map(0,2).prevTransformIndex == 1);
+    if (f.map(0,2).mapped) {
+        assert(f.map(0,2).prevTransformIndex == 1);
+    }
     output(f,name,order,previousCount,x,0,2);
 }
 void controls(uint8_t order) {
@@ -129,23 +136,40 @@ void controls(uint8_t order) {
 // Grow-only variant of maintained OwnerFixture::projection. Index 3 must not be
 // shrunk away by a later insertion at index 1/2, including repeated indices.
 void grow(OwnerFixture &f,uint32_t owner,uint32_t index,uint32_t id) {
-    auto &work=f.queue.workloads[owner];
-    work.debuggerCamera.enabled=false;work.fbPairCount=1;work.fbPairs.resize(1);
-    auto &pair=work.fbPairs[0];
-    pair.colorImage.address=4096;pair.colorImage.fmt=0;pair.colorImage.siz=2;pair.colorImage.width=320;
-    pair.depthRead=pair.depthWrite=false;pair.scissorRect=RT64::FixedRect(0,0,1280,960);
-    auto &d=work.drawData;
-    const size_t size=std::max(d.viewTransforms.size(),size_t(index+1));
-    d.viewTransforms.resize(size);d.projTransforms.resize(size);d.viewProjTransforms.resize(size);
-    d.viewportOrigins.resize(size);d.viewProjTransformGroups.resize(size);d.transformGroups.resize(size);
-    d.viewTransforms[index]=RT64::matrixTranslation(hlslpp::float3(0,0,0));
-    d.projTransforms[index]=hlslpp::float4x4(2,0,0,0, 0,2,0,0, 0,0,-1,-1, 0,0,-2,0);
-    d.viewProjTransforms[index]=hlslpp::mul(d.viewTransforms[index],d.projTransforms[index]);
-    d.viewProjTransformGroups[index]=index;d.transformGroups[index].matrixId=id;
-    policy(f,owner,index,G_EX_ORDER_LINEAR);
-    RT64::Projection projection;projection.type=RT64::Projection::Type::Perspective;
-    projection.transformsIndex=index;projection.scissorRect=pair.scissorRect;
-    pair.projections.push_back(projection);pair.projectionCount=uint32_t(pair.projections.size());
+    auto &workload = f.queue.workloads[owner];
+    workload.debuggerCamera.enabled = false;
+    workload.fbPairCount = 1;
+    workload.fbPairs.resize(1);
+    auto &pair = workload.fbPairs[0];
+    pair.colorImage.address = 4096;
+    pair.colorImage.fmt = 0;
+    pair.colorImage.siz = 2;
+    pair.colorImage.width = 320;
+    pair.depthRead = pair.depthWrite = false;
+    pair.scissorRect = RT64::FixedRect(0, 0, 1280, 960);
+
+    auto &draw = workload.drawData;
+    const size_t size = std::max(draw.viewTransforms.size(), size_t(index + 1));
+    draw.viewTransforms.resize(size);
+    draw.projTransforms.resize(size);
+    draw.viewProjTransforms.resize(size);
+    draw.viewportOrigins.resize(size);
+    draw.viewProjTransformGroups.resize(size);
+    draw.transformGroups.resize(size);
+    draw.viewTransforms[index] = RT64::matrixTranslation(hlslpp::float3(0, 0, 0));
+    draw.projTransforms[index] = hlslpp::float4x4(2,0,0,0, 0,2,0,0, 0,0,-1,-1, 0,0,-2,0);
+    draw.viewProjTransforms[index] = hlslpp::mul(draw.viewTransforms[index], draw.projTransforms[index]);
+    draw.viewProjTransformGroups[index] = index;
+    draw.transformGroups[index].matrixId = id;
+    policy(f, owner, index, G_EX_ORDER_LINEAR);
+
+    // Every call appends one projection, even when `index` was already used.
+    RT64::Projection projection;
+    projection.type = RT64::Projection::Type::Perspective;
+    projection.transformsIndex = index;
+    projection.scissorRect = pair.scissorRect;
+    pair.projections.push_back(projection);
+    pair.projectionCount = uint32_t(pair.projections.size());
 }
 auto &group(OwnerFixture &f,uint32_t owner,uint32_t index) {
     return f.queue.workloads[owner].drawData.transformGroups[index];
@@ -178,21 +202,36 @@ void mandatory() {
     // N1: fallback B and repeated-index shortcut must not replace first anchor A.
     {
         OwnerFixture f;
-        grow(f,0,1,stableId);grow(f,0,2,cutId);grow(f,0,2,cutId);grow(f,0,3,stableId);
-        grow(f,2,1,stableId);grow(f,2,2,cutId);grow(f,2,2,cutId);
-        skip(f,0,2);group(f,0,2).decompose=false;
-        scene(f,4,3);f.match();
+        grow(f, 0, 1, stableId);
+        grow(f, 0, 2, cutId);
+        grow(f, 0, 2, cutId);
+        grow(f, 0, 3, stableId);
+        grow(f, 2, 1, stableId);
+        grow(f, 2, 2, cutId);
+        grow(f, 2, 2, cutId);
+        skip(f, 0, 2);
+        group(f, 0, 2).decompose = false;
+        scene(f, 4, 3);
+        f.match();
         assert(f.map(0,2).mapped && f.map(0,2).prevTransformIndex==2);
-        flags(f,2,false,false);assert(f.map(0,2).rigidBody.transformIndex==1);
-        assert(f.map(0,3).mapped && f.map(0,3).prevTransformIndex==1);flags(f,3,true,true);
-        finish(f,"N1-first-anchor-shortcut",3,3);
+        flags(f, 2, false, false);
+        assert(f.map(0,2).rigidBody.transformIndex==1);
+        assert(f.map(0,3).mapped && f.map(0,3).prevTransformIndex==1);
+        flags(f, 3, true, true);
+        finish(f, "N1-first-anchor-shortcut", 3, 3);
     }
     {
         OwnerFixture f;
-        grow(f,0,1,stableId);grow(f,0,2,cutId);grow(f,0,3,cutId);
-        grow(f,2,1,stableId);grow(f,2,2,cutId);scene(f,3,2);f.match();
+        grow(f, 0, 1, stableId);
+        grow(f, 0, 2, cutId);
+        grow(f, 0, 3, cutId);
+        grow(f, 2, 1, stableId);
+        grow(f, 2, 2, cutId);
+        scene(f, 3, 2);
+        f.match();
         assert(f.map(0,2).mapped && f.map(0,2).prevTransformIndex==2);
-        assert(!f.map(0,3).mapped);finish(f,"N2-secondary-count-limit",2,3);
+        assert(!f.map(0,3).mapped);
+        finish(f, "N2-secondary-count-limit", 2, 3);
     }
     const char* names[]={"N3a-decompose","N3a-position","N3a-rotation","N3a-scale","N3a-skew","N3a-perspective"};
     for(unsigned field=0;field<6;field++) {
@@ -228,8 +267,18 @@ void mandatory() {
         flags(f,1,false,true);flags(f,2,false,true);finish(f,"N4-AUTO-normalization",1,2);
     }
     for(bool autoFirst:{false,true}) {
-        OwnerFixture f;uint32_t first=autoFirst?G_EX_ID_AUTO:stableId,second=autoFirst?stableId:G_EX_ID_AUTO;
-        grow(f,0,1,first);grow(f,0,2,second);grow(f,2,1,first);scene(f,2,1);f.match();
+        OwnerFixture f;
+        uint32_t firstId = stableId;
+        uint32_t secondId = G_EX_ID_AUTO;
+        if (autoFirst) {
+            firstId = G_EX_ID_AUTO;
+            secondId = stableId;
+        }
+        grow(f, 0, 1, firstId);
+        grow(f, 0, 2, secondId);
+        grow(f, 2, 1, firstId);
+        scene(f, 2, 1);
+        f.match();
         assert(f.map(0,1).mapped && !f.map(0,2).mapped);
         finish(f,autoFirst?"N4-AUTO-to-explicit":"N4-explicit-to-AUTO",1,2);
     }

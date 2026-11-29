@@ -18,13 +18,12 @@ LOCAL_ONLY = {'src/frontend_graphics_tab.cpp', 'src/frontend_file.cpp',
               'src/frontend_config_page_options_menu.cpp', 'src/frontend_input_events.cpp',
               'src/recompinput/input_types.h', 'tests/fixtures/audio_pacing_functions.inc',
               'config/selected.syms.toml', 'config/tooie.us.toml',
-              'config/overlay-ids.txt', 'config/symbol_renames.json'}
+              'config/overlay-ids.txt', 'config/symbol_renames.json', 'config/guest_data.syms.toml'}
 # Public documentation boundary: player, contributor, build and licensing
 # material only. Plans, audits, handoffs, investigations and status logs stay
 # in ignored local/ storage.
-PUBLIC_DOCS = {'docs/ARCHITECTURE.md', 'docs/CHECKSUM_PROVENANCE.md', 'docs/CODEGEN.md',
-               'docs/PLAYER_GUIDE.md', 'docs/RELEASE_NOTES.md', 'docs/RENDERING.md', 'docs/WINDOWS.md'}
-LOCAL_INSTRUCTIONS = {'AGENTS.md', 'CLAUDE.md'}
+PUBLIC_DOCS = {'docs/ARCHITECTURE.md', 'docs/BUILDING.md', 'docs/PLAYER_GUIDE.md', 'docs/RELEASE_NOTES.md'}
+LOCAL_INSTRUCTIONS = {'CLAUDE.md'}
 
 def main():
     names = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT).decode().split('\0')

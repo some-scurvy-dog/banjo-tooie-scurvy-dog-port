@@ -1,0 +1,578 @@
+{
+  "created_utc": "2026-10-10T18:22:23.791595+00:00",
+  "governing_review_sha256": "37be51ab57fd50c8f1c7afb843c9ce7de0587449a2a7ad2df32206c0cd9f33a2",
+  "accepted_provider_source": {
+    "path": "tools/baseline/prepare_render_bridge.py",
+    "sha256": "60b3ec0d058feadd4fb2441e5878c81accfcdac6432456280cd3b18d5bc79cff"
+  },
+  "prior_camera_roster": {
+    "path": "patches/camera-candidate/camera_roster.json",
+    "sha256": "f441bf483388fc32d34edcbd72a47fcd92559bd7b3aceb24a669ba79c6287579"
+  },
+  "retained_bridge_aliases": [
+    {
+      "name": "func_800EBED4",
+      "section": ".core2",
+      "offset": "0x6A914",
+      "extent": "0xB8"
+    },
+    {
+      "name": "func_800DCF48",
+      "section": ".core2",
+      "offset": "0x5B988",
+      "extent": "0xDC"
+    },
+    {
+      "name": "func_80101808",
+      "section": ".core2",
+      "offset": "0x80248",
+      "extent": "0x68"
+    },
+    {
+      "name": "func_800DE448",
+      "section": ".core2",
+      "offset": "0x5CE88",
+      "extent": "0x50"
+    }
+  ],
+  "branches": {
+    "hook": {
+      "providers": [
+        "boot_osInitialize",
+        "tooie_core1_osInitialize",
+        "heap_realloc",
+        "func_800EBED4",
+        "func_80800380_chhoneycarrier",
+        "func_800DCF48",
+        "func_80101808",
+        "func_800DE448",
+        "func_800CA314",
+        "func_800CA334",
+        "func_800CA364",
+        "func_800CA384",
+        "func_800CA440",
+        "func_8010FB34",
+        "func_8010F9C0",
+        "func_8010FBD4",
+        "func_80110068",
+        "func_8010FD08",
+        "ncpod_entrypoint_12",
+        "ncpod_entrypoint_14",
+        "func_800E9F20",
+        "func_800E44FC",
+        "func_800E4640",
+        "func_800E4628",
+        "func_800E41CC",
+        "func_800E4208",
+        "func_800E42F0",
+        "func_800BC948",
+        "func_800BC690",
+        "func_800BC8A0",
+        "func_800BC8F8",
+        "func_8001A3A0",
+        "func_8001A324",
+        "tooie_camera_construction_begin",
+        "tooie_camera_construction_end",
+        "tooie_camera_de498_ignore"
+      ],
+      "omissions": [
+        "func_80800380_chhoneycarrier",
+        "ncpod_entrypoint_12",
+        "ncpod_entrypoint_14"
+      ],
+      "alias_names": [
+        "func_800EBED4",
+        "func_800DCF48",
+        "func_80101808",
+        "func_800DE448",
+        "func_800CA314",
+        "func_800CA334",
+        "func_800CA364",
+        "func_800CA384",
+        "func_800CA440",
+        "func_8010FB34",
+        "func_8010F9C0",
+        "func_8010FBD4",
+        "func_80110068",
+        "func_8010FD08",
+        "ncpod_entrypoint_12",
+        "ncpod_entrypoint_14",
+        "func_800E9F20",
+        "func_800E44FC",
+        "func_800E4640",
+        "func_800E4628",
+        "func_800E41CC",
+        "func_800E4208",
+        "func_800E42F0",
+        "func_800BC948",
+        "func_800BC690",
+        "func_800BC8A0",
+        "func_800BC8F8",
+        "func_8001A3A0",
+        "func_8001A324"
+      ],
+      "game_owner_coordinates": [
+        {
+          "name": "func_800CA314",
+          "section": ".core2",
+          "vram": "0x800ca314",
+          "section_offset": "0x48d54",
+          "extent": "0x20"
+        },
+        {
+          "name": "func_800CA334",
+          "section": ".core2",
+          "vram": "0x800ca334",
+          "section_offset": "0x48d74",
+          "extent": "0x30"
+        },
+        {
+          "name": "func_800CA364",
+          "section": ".core2",
+          "vram": "0x800ca364",
+          "section_offset": "0x48da4",
+          "extent": "0x20"
+        },
+        {
+          "name": "func_800CA384",
+          "section": ".core2",
+          "vram": "0x800ca384",
+          "section_offset": "0x48dc4",
+          "extent": "0x20"
+        },
+        {
+          "name": "func_800CA440",
+          "section": ".core2",
+          "vram": "0x800ca440",
+          "section_offset": "0x48e80",
+          "extent": "0xd0"
+        },
+        {
+          "name": "func_8010FB34",
+          "section": ".core2",
+          "vram": "0x8010fb34",
+          "section_offset": "0x8e574",
+          "extent": "0xa0"
+        },
+        {
+          "name": "func_8010F9C0",
+          "section": ".core2",
+          "vram": "0x8010f9c0",
+          "section_offset": "0x8e400",
+          "extent": "0x124"
+        },
+        {
+          "name": "func_8010FBD4",
+          "section": ".core2",
+          "vram": "0x8010fbd4",
+          "section_offset": "0x8e614",
+          "extent": "0x64"
+        },
+        {
+          "name": "func_80110068",
+          "section": ".core2",
+          "vram": "0x80110068",
+          "section_offset": "0x8eaa8",
+          "extent": "0x7c"
+        },
+        {
+          "name": "func_8010FD08",
+          "section": ".core2",
+          "vram": "0x8010fd08",
+          "section_offset": "0x8e748",
+          "extent": "0x30"
+        },
+        {
+          "name": "ncpod_entrypoint_12",
+          "section": ".ncpod",
+          "vram": "0x808005c0",
+          "section_offset": "0x5c0",
+          "extent": "0xd8"
+        },
+        {
+          "name": "ncpod_entrypoint_14",
+          "section": ".ncpod",
+          "vram": "0x808006a0",
+          "section_offset": "0x6a0",
+          "extent": "0x138"
+        },
+        {
+          "name": "func_800E9F20",
+          "section": ".core2",
+          "vram": "0x800e9f20",
+          "section_offset": "0x68960",
+          "extent": "0x13c"
+        },
+        {
+          "name": "func_800E44FC",
+          "section": ".core2",
+          "vram": "0x800e44fc",
+          "section_offset": "0x62f3c",
+          "extent": "0x12c"
+        },
+        {
+          "name": "func_800E4640",
+          "section": ".core2",
+          "vram": "0x800e4640",
+          "section_offset": "0x63080",
+          "extent": "0x64"
+        },
+        {
+          "name": "func_800E4628",
+          "section": ".core2",
+          "vram": "0x800e4628",
+          "section_offset": "0x63068",
+          "extent": "0x18"
+        },
+        {
+          "name": "func_800E41CC",
+          "section": ".core2",
+          "vram": "0x800e41cc",
+          "section_offset": "0x62c0c",
+          "extent": "0x3c"
+        },
+        {
+          "name": "func_800E4208",
+          "section": ".core2",
+          "vram": "0x800e4208",
+          "section_offset": "0x62c48",
+          "extent": "0x3c"
+        },
+        {
+          "name": "func_800E42F0",
+          "section": ".core2",
+          "vram": "0x800e42f0",
+          "section_offset": "0x62d30",
+          "extent": "0x14c"
+        },
+        {
+          "name": "func_800BC948",
+          "section": ".core2",
+          "vram": "0x800bc948",
+          "section_offset": "0x3b388",
+          "extent": "0x2e0"
+        },
+        {
+          "name": "func_800BC690",
+          "section": ".core2",
+          "vram": "0x800bc690",
+          "section_offset": "0x3b0d0",
+          "extent": "0x210"
+        },
+        {
+          "name": "func_800BC8A0",
+          "section": ".core2",
+          "vram": "0x800bc8a0",
+          "section_offset": "0x3b2e0",
+          "extent": "0x58"
+        },
+        {
+          "name": "func_800BC8F8",
+          "section": ".core2",
+          "vram": "0x800bc8f8",
+          "section_offset": "0x3b338",
+          "extent": "0x50"
+        },
+        {
+          "name": "func_8001A3A0",
+          "section": ".core1",
+          "vram": "0x8001a3a0",
+          "section_offset": "0x8370",
+          "extent": "0xa0"
+        },
+        {
+          "name": "func_8001A324",
+          "section": ".core1",
+          "vram": "0x8001a324",
+          "section_offset": "0x82f4",
+          "extent": "0x7c"
+        }
+      ],
+      "helper_exports": [
+        "tooie_camera_construction_begin",
+        "tooie_camera_construction_end",
+        "tooie_camera_de498_ignore"
+      ],
+      "helper_lookup": "Each named helper must be registered exactly once at its actual linked patch VRAM in generated patch lookup; no original-address alias. Assert generated entries and runtime lookup, never invent addresses.",
+      "raw_DE498_present": true,
+      "DEFB0_hook_present": true,
+      "pair_callees_rule": "Original PAIR_CALLEES subset of raw; no DE448 provider-union exception"
+    },
+    "full_body_fallback": {
+      "providers": [
+        "boot_osInitialize",
+        "tooie_core1_osInitialize",
+        "heap_realloc",
+        "func_800EBED4",
+        "func_80800380_chhoneycarrier",
+        "func_800DCF48",
+        "func_80101808",
+        "func_800DE448",
+        "func_800CA314",
+        "func_800CA334",
+        "func_800CA364",
+        "func_800CA384",
+        "func_800CA440",
+        "func_8010FB34",
+        "func_8010F9C0",
+        "func_8010FBD4",
+        "func_80110068",
+        "func_8010FD08",
+        "ncpod_entrypoint_12",
+        "ncpod_entrypoint_14",
+        "func_800E9F20",
+        "func_800E44FC",
+        "func_800E4640",
+        "func_800E4628",
+        "func_800E41CC",
+        "func_800E4208",
+        "func_800E42F0",
+        "func_800BC948",
+        "func_800DE498",
+        "func_800BC690",
+        "func_800BC8A0",
+        "func_800BC8F8",
+        "func_8001A3A0",
+        "func_8001A324",
+        "tooie_camera_construction_begin",
+        "tooie_camera_construction_end"
+      ],
+      "omissions": [
+        "func_800EBED4",
+        "func_80800380_chhoneycarrier",
+        "func_800DCF48",
+        "func_80101808",
+        "func_800DE448",
+        "ncpod_entrypoint_12",
+        "ncpod_entrypoint_14",
+        "func_800DE498"
+      ],
+      "alias_names": [
+        "func_800EBED4",
+        "func_800DCF48",
+        "func_80101808",
+        "func_800DE448",
+        "func_800CA314",
+        "func_800CA334",
+        "func_800CA364",
+        "func_800CA384",
+        "func_800CA440",
+        "func_8010FB34",
+        "func_8010F9C0",
+        "func_8010FBD4",
+        "func_80110068",
+        "func_8010FD08",
+        "ncpod_entrypoint_12",
+        "ncpod_entrypoint_14",
+        "func_800E9F20",
+        "func_800E44FC",
+        "func_800E4640",
+        "func_800E4628",
+        "func_800E41CC",
+        "func_800E4208",
+        "func_800E42F0",
+        "func_800BC948",
+        "func_800DE498",
+        "func_800BC690",
+        "func_800BC8A0",
+        "func_800BC8F8",
+        "func_8001A3A0",
+        "func_8001A324"
+      ],
+      "game_owner_coordinates": [
+        {
+          "name": "func_800CA314",
+          "section": ".core2",
+          "vram": "0x800ca314",
+          "section_offset": "0x48d54",
+          "extent": "0x20"
+        },
+        {
+          "name": "func_800CA334",
+          "section": ".core2",
+          "vram": "0x800ca334",
+          "section_offset": "0x48d74",
+          "extent": "0x30"
+        },
+        {
+          "name": "func_800CA364",
+          "section": ".core2",
+          "vram": "0x800ca364",
+          "section_offset": "0x48da4",
+          "extent": "0x20"
+        },
+        {
+          "name": "func_800CA384",
+          "section": ".core2",
+          "vram": "0x800ca384",
+          "section_offset": "0x48dc4",
+          "extent": "0x20"
+        },
+        {
+          "name": "func_800CA440",
+          "section": ".core2",
+          "vram": "0x800ca440",
+          "section_offset": "0x48e80",
+          "extent": "0xd0"
+        },
+        {
+          "name": "func_8010FB34",
+          "section": ".core2",
+          "vram": "0x8010fb34",
+          "section_offset": "0x8e574",
+          "extent": "0xa0"
+        },
+        {
+          "name": "func_8010F9C0",
+          "section": ".core2",
+          "vram": "0x8010f9c0",
+          "section_offset": "0x8e400",
+          "extent": "0x124"
+        },
+        {
+          "name": "func_8010FBD4",
+          "section": ".core2",
+          "vram": "0x8010fbd4",
+          "section_offset": "0x8e614",
+          "extent": "0x64"
+        },
+        {
+          "name": "func_80110068",
+          "section": ".core2",
+          "vram": "0x80110068",
+          "section_offset": "0x8eaa8",
+          "extent": "0x7c"
+        },
+        {
+          "name": "func_8010FD08",
+          "section": ".core2",
+          "vram": "0x8010fd08",
+          "section_offset": "0x8e748",
+          "extent": "0x30"
+        },
+        {
+          "name": "ncpod_entrypoint_12",
+          "section": ".ncpod",
+          "vram": "0x808005c0",
+          "section_offset": "0x5c0",
+          "extent": "0xd8"
+        },
+        {
+          "name": "ncpod_entrypoint_14",
+          "section": ".ncpod",
+          "vram": "0x808006a0",
+          "section_offset": "0x6a0",
+          "extent": "0x138"
+        },
+        {
+          "name": "func_800E9F20",
+          "section": ".core2",
+          "vram": "0x800e9f20",
+          "section_offset": "0x68960",
+          "extent": "0x13c"
+        },
+        {
+          "name": "func_800E44FC",
+          "section": ".core2",
+          "vram": "0x800e44fc",
+          "section_offset": "0x62f3c",
+          "extent": "0x12c"
+        },
+        {
+          "name": "func_800E4640",
+          "section": ".core2",
+          "vram": "0x800e4640",
+          "section_offset": "0x63080",
+          "extent": "0x64"
+        },
+        {
+          "name": "func_800E4628",
+          "section": ".core2",
+          "vram": "0x800e4628",
+          "section_offset": "0x63068",
+          "extent": "0x18"
+        },
+        {
+          "name": "func_800E41CC",
+          "section": ".core2",
+          "vram": "0x800e41cc",
+          "section_offset": "0x62c0c",
+          "extent": "0x3c"
+        },
+        {
+          "name": "func_800E4208",
+          "section": ".core2",
+          "vram": "0x800e4208",
+          "section_offset": "0x62c48",
+          "extent": "0x3c"
+        },
+        {
+          "name": "func_800E42F0",
+          "section": ".core2",
+          "vram": "0x800e42f0",
+          "section_offset": "0x62d30",
+          "extent": "0x14c"
+        },
+        {
+          "name": "func_800BC948",
+          "section": ".core2",
+          "vram": "0x800bc948",
+          "section_offset": "0x3b388",
+          "extent": "0x2e0"
+        },
+        {
+          "name": "func_800DE498",
+          "section": ".core2",
+          "vram": "0x800de498",
+          "section_offset": "0x5ced8",
+          "extent": "0xe8c"
+        },
+        {
+          "name": "func_800BC690",
+          "section": ".core2",
+          "vram": "0x800bc690",
+          "section_offset": "0x3b0d0",
+          "extent": "0x210"
+        },
+        {
+          "name": "func_800BC8A0",
+          "section": ".core2",
+          "vram": "0x800bc8a0",
+          "section_offset": "0x3b2e0",
+          "extent": "0x58"
+        },
+        {
+          "name": "func_800BC8F8",
+          "section": ".core2",
+          "vram": "0x800bc8f8",
+          "section_offset": "0x3b338",
+          "extent": "0x50"
+        },
+        {
+          "name": "func_8001A3A0",
+          "section": ".core1",
+          "vram": "0x8001a3a0",
+          "section_offset": "0x8370",
+          "extent": "0xa0"
+        },
+        {
+          "name": "func_8001A324",
+          "section": ".core1",
+          "vram": "0x8001a324",
+          "section_offset": "0x82f4",
+          "extent": "0x7c"
+        }
+      ],
+      "helper_exports": [
+        "tooie_camera_construction_begin",
+        "tooie_camera_construction_end"
+      ],
+      "helper_lookup": "Each named helper must be registered exactly once at its actual linked patch VRAM in generated patch lookup; no original-address alias. Assert generated entries and runtime lookup, never invent addresses.",
+      "raw_DE498_present": false,
+      "DEFB0_hook_present": false,
+      "pair_callees_rule": "Explicit sole-provider union for DE498; direct and indirect aliases verified"
+    }
+  },
+  "layout2_freeze_sha256": "037242da0c654066a85281d57fa6c627c4db4bca6a954f8c1fee875bc3a5a39b",
+  "status": "Frozen authoring contract; actual generator/link/runtime identities pending, no enabling"
+}

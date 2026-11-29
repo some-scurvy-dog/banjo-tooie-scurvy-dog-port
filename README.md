@@ -1,99 +1,56 @@
 # Banjo-Tooie: Scurvy Dog Port
 
-Banjo-Tooie: Scurvy Dog Port is an unofficial PC port of Banjo-Tooie. It
-statically recompiles the original game code with
-[N64Recomp](https://github.com/N64Recomp/N64Recomp) and renders it with
-[RT64](https://github.com/rt64/rt64). It is an alpha. The game is not
-included: you need your own NTSC-U 1.0 ROM.
+A Windows port of Banjo-Tooie, a static recompilation using
+[N64Recomp](https://github.com/N64Recomp/N64Recomp) and
+[RT64](https://github.com/rt64/rt64). This is an alpha.
 
-This project is a work in progress. The design is not final, and improvements are continually evaluated.
-
-The current release is for Windows x64.
-
-**This project is not affiliated with BanjoRecomp.**
+**This project is not affiliated with [BanjoRecomp](https://github.com/BanjoRecomp/BanjoRecomp).**
 
 ## AI disclosure
 
-AI tools generated substantial portions of this project's code and assisted
-with engineering and review. The project owner directs development, tests the
-game and checks its behavior. Some upstream projects do not accept AI-generated
-contributions. Respect their policies when you contribute to them.
+**AI tools generated substantial portions of this project's code.** The project
+owner directs development and tests the game. Respect upstream projects' policies
+on AI-generated contributions.
 
 ## Play
 
 Download the latest ZIP from
-[Releases](https://github.com/some-scurvy-dog/banjo-tooie-scurvy-dog-port/releases).
-Extract all of it into one folder and run `BanjoTooieScurvyDogPort.exe`. On
-first launch, choose your ROM when asked.
+[Releases](https://github.com/some-scurvy-dog/banjo-tooie-scurvy-dog-port/releases),
+extract the whole folder and run `BanjoTooieScurvyDogPort.exe`. Choose your ROM
+when asked. The [player guide](docs/PLAYER_GUIDE.md) covers controls, settings,
+saves and troubleshooting. Released packages may precede the source changes here.
 
-- [Player guide](docs/PLAYER_GUIDE.md): supported ROM, saves, bringing over an
-  Alpha 3 save, controls, settings and troubleshooting.
-- [Release notes](docs/RELEASE_NOTES.md): changes and known issues.
+Only the NTSC-U 1.0 big-endian `.z64` ROM with this SHA-256 is supported:
 
-## Renderer direction
+```text
+9ec37fba6890362eba86fb855697a9cff1519275531b172083a1a6a045483583
+```
 
-The port draws through the original game's recompiled code. Smoother output
-comes from labelling that output for RT64, not from running the game faster.
-The renderer work follows three principles:
+Windows x64 is the supported player platform.
+Linux source is retained but needs its own build and runtime qualification.
+macOS is not supported by this engine.
 
-- **Stable history.** Each object, model part and view keeps a consistent
-  identity across game updates, so interpolation pairs the right transforms.
-- **Shared handling.** Deformation, attachments and split play follow common
-  rules rather than fixes for individual characters.
-- **Correct ownership.** Game behavior stays in patches to the game's own
-  code; the runtime and renderer provide services, not game policy.
+## Alpha 5
 
-Player testing has accepted ordinary models, split play, camera movement,
-save-select animation and widescreen zone transitions. Known issues are in the
-[release notes](docs/RELEASE_NOTES.md), and [Rendering](docs/RENDERING.md)
-describes the current design and its limits. Texture pack support is in the
-source but untested; code mods and ROM patches are not supported.
+Alpha 5 (`0.1.0-alpha.5`) is the current release candidate. 
+See the [release notes](docs/RELEASE_NOTES.md) for the changes, known issues and follow-up priorities.
 
-## Looking ahead to Alpha 5
+- Game and rendering patches are maintained in guest C, with native PC services
+  for input, audio, saving and Tooie's relocated overlays.
+- The player uses the ordinary compile, link and N64Recomp build path.
+- Rendering work covers camera/aspect handling, model and effect interpolation,
+  weather, map water, HUD/text and transitions.
 
-These are general aims, not promises or a schedule:
-
-- Make maintained game patches, runtime integration and build tools easier to
-  understand and change.
-- Simplify duplicated handling while preserving established game behavior and
-  renderer lifetimes.
-- Prove improvements on small, independently reviewed examples before expanding
-  them across the port.
-
-## Build and contribute
-
-- [Windows build guide](docs/WINDOWS.md): the maintained way to build and
-  package the port from source.
-- [Contributing](CONTRIBUTING.md): reporting problems and proposing changes.
-- [Architecture](docs/ARCHITECTURE.md): what is built, who owns each
-  behavior, and the rules for changes.
-
-`python tools/check_repository.py` runs the ROM-free source checks.
-
-### Agents: start here
-
-If you are an AI agent or automated tool working in this repository:
-
-1. Read [CONTRIBUTING.md](CONTRIBUTING.md). Its rules on checks, private
-   files and AI disclosure apply to you.
-2. Read [Rules for changes](docs/ARCHITECTURE.md#rules-for-changes) before
-   you edit code.
-3. Use
-   [How to find what is selected](docs/ARCHITECTURE.md#how-to-find-what-is-selected)
-   to confirm that a file is in the player before you change it.
-
-## Report a problem
-
-See [how to report a problem](CONTRIBUTING.md#report-a-problem).
+See [Building from source](docs/BUILDING.md) for prerequisites and build instructions.
 
 ## Credits and license
 
-The port uses N64Recomp, N64ModernRuntime, RT64, Dear ImGui, SDL2 and other
-projects listed in [third-party notices](THIRD_PARTY_NOTICES.md). The
-[Banjo-Tooie decompilation](https://github.com/Mr-Wiseguy/banjo-tooie) provides
-symbols and reverse-engineering groundwork. Credit for that work stays with
-their contributors.
+Built on [N64Recomp](https://github.com/N64Recomp/N64Recomp),
+[N64ModernRuntime](https://github.com/N64Recomp/N64ModernRuntime), RT64 and the
+[Banjo-Tooie decompilation](https://github.com/Mr-Wiseguy/banjo-tooie). Their
+contributors are credited for their work. They have no association with or
+endorsement of this project. Other libraries are listed in
+[third-party notices](THIRD_PARTY_NOTICES.md).
 
-Project material that its authors can license is under
-[GPL-3.0-only](LICENSE). Dependencies and game-derived material keep their own
-terms. Banjo-Tooie belongs to its rights holders.
+Project code is [GPL-3.0-only](LICENSE); dependencies keep their own licenses.
+See [Contributing](CONTRIBUTING.md) for reports and proposed changes.

@@ -1,0 +1,129 @@
+--- a/src/hle/rt64_present_queue.cpp
++++ b/src/hle/rt64_present_queue.cpp
+@@ -3,6 +3,9 @@
+ //
+ 
+ #include "rt64_present_queue.h"
++#if TOOIE_RT64_PRESENT_TRACE
++#include "pacing_present_probe.hpp"
++#endif
+ 
+ #include "common/rt64_thread.h"
+ #include "rhi/rt64_render_hooks.h"
+@@ -267,14 +270,29 @@
+         }
+         
+         for (int32_t i = 0; i < framesToPresent; i++) {
++#if TOOIE_RT64_PRESENT_TRACE
++            const bool traceStages = tooie_rt64_present_trace_enabled();
++            tooie::pacing::PresentStageTimes traceTimes{};
++            const auto tracePhaseStart = traceStages ? tooie_rt64_present_trace_clock_ns() : 0;
++            std::uint64_t traceStageStart = 0;
++#endif
+             uint32_t frameCountersNextPresented = 0;
+             if ((framesToPresent > 1) && (usingMSAA || (i > 0))) {
+                 // Stall until the interpolated color target is available.
++#if TOOIE_RT64_PRESENT_TRACE
++                if (traceStages) traceStageStart = tooie_rt64_present_trace_clock_ns();
++#endif
+                 const uint32_t targetIndex = usingMSAA ? i : (i - 1);
+                 std::unique_lock<std::mutex> interpolatedLock(ext.sharedResources->interpolatedMutex);
+                 ext.sharedResources->interpolatedCondition.wait(interpolatedLock, [&]() {
+                     return (frameCounters.available > targetIndex) || ((frameCounters.available == targetIndex) && frameCounters.skipped);
+                 });
++#if TOOIE_RT64_PRESENT_TRACE
++                if (traceStages) {
++                    traceTimes.interp_ns = tooie_rt64_present_trace_clock_ns() - traceStageStart;
++                    traceTimes.measured |= 1u;
++                }
++#endif
+ 
+                 // Do not present any more frames after this one after reaching the last available frame if the workload was skipped.
+                 if ((frameCounters.available == targetIndex) && frameCounters.skipped) {
+@@ -300,7 +318,16 @@
+             uint32_t swapChainIndex = 0;
+             const bool presentFrame = (i < framesToPresent) && swapChainValid;
+             if (presentFrame) {
++#if TOOIE_RT64_PRESENT_TRACE
++                if (traceStages) traceStageStart = tooie_rt64_present_trace_clock_ns();
++#endif
+                 swapChainValid = ext.swapChain->acquireTexture(acquiredSemaphore.get(), &swapChainIndex);
++#if TOOIE_RT64_PRESENT_TRACE
++                if (traceStages) {
++                    traceTimes.acquire_ns = tooie_rt64_present_trace_clock_ns() - traceStageStart;
++                    traceTimes.measured |= 2u;
++                }
++#endif
+             }
+ 
+             if (presentFrame && swapChainValid) {
+@@ -365,7 +392,16 @@
+                     RenderCommandSemaphore *waitSemaphore = acquiredSemaphore.get();
+                     RenderCommandSemaphore *signalSemaphore = drawSemaphores[swapChainIndex].get();
+                     ext.presentGraphicsWorker->commandQueue->executeCommandLists(&commandList, 1, &waitSemaphore, 1, &signalSemaphore, 1, ext.presentGraphicsWorker->commandFence.get());
++#if TOOIE_RT64_PRESENT_TRACE
++                    if (traceStages) traceStageStart = tooie_rt64_present_trace_clock_ns();
++#endif
+                     ext.presentGraphicsWorker->wait();
++#if TOOIE_RT64_PRESENT_TRACE
++                    if (traceStages) {
++                        traceTimes.worker_ns = tooie_rt64_present_trace_clock_ns() - traceStageStart;
++                        traceTimes.measured |= 4u;
++                    }
++#endif
+                 }
+             }
+ 
+@@ -391,16 +427,52 @@
+             if (presentFrame && swapChainValid) {
+                 // Wait until the approximate time the next present should be at the current intended rate.
+                 if ((presentTimestamp != Timestamp()) && (targetRate > 0) && (targetRate > viOriginalRate)) {
++#if TOOIE_RT64_PRESENT_TRACE
++                    if (traceStages) traceStageStart = tooie_rt64_present_trace_clock_ns();
++#endif
+                     Timer::preciseSleepUntil(presentTimestamp + std::chrono::nanoseconds(1'000'000'000 / targetRate));
++#if TOOIE_RT64_PRESENT_TRACE
++                    if (traceStages) {
++                        traceTimes.sleep_ns = tooie_rt64_present_trace_clock_ns() - traceStageStart;
++                        traceTimes.measured |= 8u;
++                    }
++#endif
+                 }
+ 
+                 if (presentWaitEnabled) {
++#if TOOIE_RT64_PRESENT_TRACE
++                    if (traceStages) traceStageStart = tooie_rt64_present_trace_clock_ns();
++#endif
+                     ext.swapChain->wait();
++#if TOOIE_RT64_PRESENT_TRACE
++                    if (traceStages) {
++                        traceTimes.present_wait_ns = tooie_rt64_present_trace_clock_ns() - traceStageStart;
++                        traceTimes.measured |= 16u;
++                    }
++#endif
+                 }
+ 
+                 RenderCommandSemaphore *waitSemaphore = drawSemaphores[swapChainIndex].get();
+                 presentTimestamp = Timer::current();
++#if TOOIE_RT64_PRESENT_TRACE
++                if (traceStages) traceStageStart = tooie_rt64_present_trace_clock_ns();
++#endif
+                 swapChainValid = ext.swapChain->present(swapChainIndex, &waitSemaphore, 1);
++#if TOOIE_RT64_PRESENT_TRACE
++                if (traceStages) {
++                    const auto traceEnd = tooie_rt64_present_trace_clock_ns();
++                    traceTimes.present_ns = traceEnd - traceStageStart;
++                    traceTimes.phase_ns = traceEnd - tracePhaseStart;
++                    traceTimes.measured |= 32u | 64u;
++                }
++                // color_fb remains unobserved: no target pointer after workload unlock.
++                tooie_rt64_present_trace_staged(present.presentId, present.workloadId, uint32_t(presentationMode),
++                    present.screenVI.origin, present.screenVI.fbAddress(), 0,
++                    present.screenVI.xTransform.word, present.screenVI.yTransform.word,
++                    present.screenVI.hRegion.word, present.screenVI.vRegion.word,
++                    uint32_t(i), uint32_t(framesToPresent), viOriginalRate, targetRate,
++                    swapChainValid, ext.swapChain->isVsyncEnabled(), traceStages ? &traceTimes : nullptr);
++#endif
+                 presentProfiler.logAndRestart();
+             }
+         }

@@ -5,26 +5,35 @@ namespace tooie::rt64_match {
 template <typename Workload>
 bool same_projection_prefix(const Workload& current, const Workload& previous,
     uint32_t pair, uint32_t projection) noexcept {
-    if (pair >= current.fbPairCount || pair >= previous.fbPairCount ||
-        current.fbPairCount > current.fbPairs.size() ||
+    constexpr uint32_t perspective_type = 1U;
+    if (pair >= current.fbPairCount || pair >= previous.fbPairCount) return false;
+    if (current.fbPairCount > current.fbPairs.size() ||
         previous.fbPairCount > previous.fbPairs.size()) return false;
+
     for (uint32_t f = 0; f <= pair; ++f) {
-        const auto& a = current.fbPairs[f];
-        const auto& b = previous.fbPairs[f];
-        if (a.projectionCount > a.projections.size() ||
-            b.projectionCount > b.projections.size()) return false;
-        if (f < pair && a.projectionCount != b.projectionCount) return false;
-        if (f == pair && (projection >= a.projectionCount ||
-            projection >= b.projectionCount)) return false;
-        // Only perspective passes have stable camera ordinals. The pause HUD
-        // inserts orthographic counter views mid-list while retaining the same
-        // type prefix, so its slot number is not a persistent element identity.
-        // Projection::Type::Perspective is 1 in the pinned RT64 dependency.
-        if (f == pair && (static_cast<uint32_t>(a.projections[projection].type) != 1U ||
-            static_cast<uint32_t>(b.projections[projection].type) != 1U)) return false;
-        const uint32_t count = f < pair ? a.projectionCount : projection + 1;
-        for (uint32_t p = 0; p < count; ++p)
-            if (a.projections[p].type != b.projections[p].type) return false;
+        const auto& cur = current.fbPairs[f];
+        const auto& prev = previous.fbPairs[f];
+        if (cur.projectionCount > cur.projections.size() ||
+            prev.projectionCount > prev.projections.size()) return false;
+
+        uint32_t comparedCount = 0;
+        if (f < pair) {
+            // Earlier passes must match completely.
+            if (cur.projectionCount != prev.projectionCount) return false;
+            comparedCount = cur.projectionCount;
+        } else {
+            // Only perspective passes have stable camera ordinals. The pause
+            // HUD inserts orthographic counter views mid-list while keeping
+            // the same type prefix, so its slot is not a persistent identity.
+            if (projection >= cur.projectionCount ||
+                projection >= prev.projectionCount) return false;
+            if (static_cast<uint32_t>(cur.projections[projection].type) != perspective_type ||
+                static_cast<uint32_t>(prev.projections[projection].type) != perspective_type) return false;
+            comparedCount = projection + 1;
+        }
+        for (uint32_t p = 0; p < comparedCount; ++p) {
+            if (cur.projections[p].type != prev.projections[p].type) return false;
+        }
     }
     return true;
 }

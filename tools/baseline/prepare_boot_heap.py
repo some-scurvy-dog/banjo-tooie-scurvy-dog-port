@@ -1,23 +1,25 @@
-"""Prepare the fixed boot/core1 initializers with the accepted M2 heap body.
+"""Prepare the fixed boot/core1 initializer objects for the one selected image link.
 
 Maintained successor of the A-BOOT/A-CORE1-INIT/M2 preparation: the same authored
-guest C, placement and N64Recomp patch mode, bound to the accepted combined image
-instead of the historical intermediate images. Run under the existing WSL codegen
-environment after tools/prepare_codegen.py and prepare_baseline_raw.py.
+guest C and its validated objects. The selected camera image passes them, with the
+accepted canonical heap object, straight to its one final link; this stage
+links and generates nothing. Run under the existing WSL codegen environment after
+tools/prepare_codegen.py and prepare_baseline_raw.py. The boot and core1 compile rows
+are owned by guest_build_inputs; this preparer keeps their output custody and every
+object validation. data_symbols() is the constant data reference of these objects.
 """
 import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
-import toml
 from elftools.elf.elffile import ELFFile
 from elftools.elf.relocation import RelocationSection
+import guest_build_inputs
+import prepare_codegen_fp as codegen_fp
 
 OUTPUT = 'build/windows-dev/baseline/heap-patch'
-SOURCE = 'tools/baseline/guest/boot-initializer'
 DATA = {'boot___osFinalrom': 0x80006F50, 'boot_osClockRate': 0x80004250,
         'boot_osViClock': 0x80004258, 'boot___Dom1SpeedParam': 0x80006F60,
         'boot___Dom2SpeedParam': 0x80006FD8, 'boot___osExceptionPreamble': 0x80001C90,
@@ -28,19 +30,29 @@ CORE1_DATA = {'__osFinalrom': 0x8007EAD0, 'osClockRate': 0x80041390,
               '__Dom2SpeedParam': 0x8007EB58, '__osExceptionPreamble': 0x80031FE0,
               **{n: DATA[n] for n in ('osTvType', 'osResetType', 'osAppNMIBuffer')}}
 HEAP_DATA = {'D_8003F750': 0x8003F750}
-FUNCTIONS = ['boot_osInitialize', 'tooie_core1_osInitialize', 'heap_realloc']
+# Each boot role's validated data imports, in link order; its source, compile and definitions are the role row's.
+OBJECT_DATA = {guest_build_inputs.BOOT_INITIALIZE_ROLE: DATA, guest_build_inputs.CORE1_INITIALIZE_ROLE: CORE1_DATA}
+# Linked image definitions in emission order: the boot roles, then the accepted canonical heap object.
+FUNCTIONS = [name for role in guest_build_inputs.BOOT_IMAGE_ROLES for name in guest_build_inputs.role_definitions(role)]
 PINS = {'deps/banjo-tooie/build/us/banjotooie_decompressed.elf': '331fe74764f14ef480688da128bb0c75ee388c416e6af7de38beff7defb8373f',
         'config/selected.syms.toml': '37998003f59c74676667c898ef960641f195bfdefb4b47181665e75a8aada395',
-        # Canonical prepare_codegen heap_realloc object accepted into the M2 image.
-        'generated/heap-patch-products/heap.o': 'ed96838f19baceeab975fcd2bec9a3f24893879539a83dc4dad5bc32ba38d3e2',
         'deps/LLVM-19.1.3-Windows-X64/bin/clang.exe': '6ac72dac3eb54eb7f807b0c4428c8a61cf73fe77d00be8aec8bc07ab94cdcf23',
-        'deps/LLVM-19.1.3-Windows-X64/bin/ld.lld.exe': '91da6d00511f43b86c8f9800888e6c66939a864e860bfda6594c1c186fd97a77',
-        'deps/N64Recomp-codegen/build/N64Recomp': '34958d6ae8c047adb772090c75fdcc051036646a1db58595694f814c3a4a09b6'}
-# Accepted combined image; the Silo and camera images keep it as their exact prefix.
-ACCEPTED = {'boot.bin': '7b0b5a18e4d9ffb4ddf4bfd3bce2166d060b7da0c03792eff4b8dcaa644ddd42',
-            'boot.c': '1ba3f809964fc715e3ca92e1d1a8cfb805170b4b0ad834774177533e720a5184'}
-IMAGE_BYTES = 2760
+        'deps/LLVM-19.1.3-Windows-X64/bin/ld.lld.exe': '91da6d00511f43b86c8f9800888e6c66939a864e860bfda6594c1c186fd97a77'}
+# The original generator is the pinned checkout's own clean source build (prepare_codegen_fp.verify_generator); its
+# host-built bytes are recorded in this stage's inputs. This stage links and generates nothing.
+# Private freshness record of this stage under its explicit output; never acceptance or a receipt input.
+STAGE_SUCCESS = 'boot-stage.success.json'
+STAGE_SUCCESS_TEMP = STAGE_SUCCESS + '.tmp'
+STAGE_SCHEMA = 'boot-stage-success/2'
+# The only products that record binds: the two role objects the selected image links.
+STAGE_PRODUCTS = ('boot.o', 'core1.o')
 sha = lambda p: hashlib.sha256(Path(p).read_bytes()).hexdigest()
+
+
+def data_symbols():
+    data = DATA | CORE1_DATA | HEAP_DATA
+    return {'section': [dict(name='.absolute_boot_data', vram=0, size=0,
+                             symbols=[dict(name=n, vram=a) for n, a in data.items()])]}
 
 
 def win(path):
@@ -48,7 +60,30 @@ def win(path):
     return str(path) if os.name == 'nt' else subprocess.check_output(['wslpath', '-w', str(path)], text=True).strip()
 
 
-def validate(path, data, functions, callees, linked=False):
+def write_text_if_changed(path, text):
+    """Path.write_text(text), skipped when path already holds exactly the bytes that call would write."""
+    try:
+        with path.open(newline='') as stream:
+            current = stream.read()
+    except (FileNotFoundError, UnicodeDecodeError):
+        current = None
+    if current != text.replace('\n', os.linesep):
+        path.write_text(text)
+
+
+def publish_stage_success(path, temporary, record):
+    """Publish record at path through its fixed sibling temporary and os.replace, unless path already holds it."""
+    data = (json.dumps(record, indent=2) + '\n').encode('utf-8')
+    try:
+        current = path.read_bytes()
+    except FileNotFoundError:
+        current = None
+    if current != data:
+        temporary.write_bytes(data)
+        os.replace(temporary, path)
+
+
+def validate(path, data, functions, callees):
     with path.open('rb') as stream:
         elf = ELFFile(stream)
         if elf.elfclass != 32 or elf.little_endian or elf['e_machine'] != 'EM_MIPS':
@@ -62,8 +97,8 @@ def validate(path, data, functions, callees, linked=False):
             raise ValueError(f'function definition drift: {definitions}')
         code_index = next(i for i, s in enumerate(elf.iter_sections()) if s.name == '.recomp_patch')
         code = elf.get_section(code_index).data()
+        allowed_sections = {'.recomp_patch', '.reginfo', '.MIPS.abiflags'}
         for section in elf.iter_sections():
-            allowed_sections = {'.recomp_patch'} if linked else {'.recomp_patch', '.reginfo', '.MIPS.abiflags'}
             if section.name.startswith('.got') or (section['sh_flags'] & 2 and section['sh_size'] and section.name not in allowed_sections):
                 raise ValueError(f'unexpected allocated storage: {section.name}')
             if isinstance(section, RelocationSection) and section['sh_info'] == code_index:
@@ -72,12 +107,9 @@ def validate(path, data, functions, callees, linked=False):
                     symbol = table.get_symbol(reloc['r_info_sym'])
                     name, kind = symbol.name, reloc['r_info_type']
                     if kind == 4 and symbol['st_info']['type'] == 'STT_SECTION' and symbol['st_shndx'] == code_index:
-                        offset = reloc['r_offset'] - (elf.get_section(code_index)['sh_addr'] if linked else 0)
+                        offset = reloc['r_offset']
                         target = (int.from_bytes(code[offset:offset+4], 'big') & 0x03FFFFFF) << 2
-                        origin = elf.get_section(code_index)['sh_addr'] if linked else 0
-                        if linked:
-                            target |= (origin + offset + 4) & 0xF0000000
-                        if not origin <= target < origin + len(code):
+                        if not 0 <= target < len(code):
                             raise ValueError('local jump leaves patch')
                     elif name not in callees | set(data) or kind not in {4, 5, 6} or (kind == 4 and name not in callees):
                         raise ValueError(f'unsupported relocation: {name} type {kind}')
@@ -87,13 +119,13 @@ def validate(path, data, functions, callees, linked=False):
                 raise ValueError(f'GP dependency at {offset:x}')
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--root', type=Path, default=Path.cwd())
-    root = parser.parse_args().root.resolve()
-    output, source = root / OUTPUT, root / SOURCE
-    if output.exists() and any(output.iterdir()):
-        raise ValueError('heap image requires a fresh output; preserve prior evidence')
+def prepare(root, output):
+    """Run the boot/core1 preparation into output and return its written receipt; every validation is enforced.
+
+    It compiles and validates the two role objects only. The selected camera image links them in its one final link,
+    and data_symbols() is their constant data reference."""
+    root, output = Path(root).resolve(), Path(output).resolve()
+    codegen_fp.verify_generator(root)
     for name, digest in PINS.items():
         if sha(root / name) != digest:
             raise ValueError(f'pinned heap image input changed: {name}')
@@ -117,61 +149,85 @@ def main():
                         if s.name and s['st_shndx'] == 'SHN_UNDEF'}
     if not set(HEAP_DATA) <= heap_imports:
         raise ValueError('accepted heap object data import changed')
-    # The pinned object fixes its own callees; the linked image imports exactly these.
-    callees = CALLEES | (heap_imports - set(HEAP_DATA))
-    includes = [root / 'deps/banjo-tooie/include', root / 'deps/banjo-tooie/lib/ultralib/include']
+    # One declared A7 maintained-guest header domain; the original ELF/selected symbols above stay Wiseguy inputs.
+    headers = guest_build_inputs.patch_headers(root)
+    output.mkdir(parents=True, exist_ok=True)
+    # The boot and core1 compile rows (source, flags, dependency target, include profile, object and log names)
+    # come from their owner in link order; this preparer keeps output custody and the object validation.
+    rows = guest_build_inputs.role_rows(root, output, guest_build_inputs.BOOT_STAGE, compiler, win, headers)
+    if (tuple(row.unit.id for row in rows) != tuple(OBJECT_DATA)
+            or any(row.object != row.link_object for row in rows)):
+        raise ValueError('boot compile rows differ from the boot object validation rows')
+    includes = list(dict.fromkeys(directory for row in rows for directory in row.include_roots))
     inputs = [original, selected, heap_object, generator, compiler, linker, raw_header, Path(__file__).resolve(),
-              source / 'boot_initialize.c', source / 'core1_init.c', source / 'boot_initialize.ld']
+              *(row.source for row in rows), *guest_build_inputs.provenance_paths(root)]
+    for row in rows:
+        for path in row.inputs:
+            if path not in inputs:
+                inputs.append(path)
     initial = {p.resolve(): sha(p) for p in inputs}
     initial.update({p.resolve(): sha(p) for directory in includes for p in directory.rglob('*.h')})
-    output.mkdir(parents=True, exist_ok=True)
     commands = []
+    success = output / STAGE_SUCCESS
+    success_temp = output / STAGE_SUCCESS_TEMP
     def run(command, name):
+        # Every actual compile command first retires this stage's success.
+        success.unlink(missing_ok=True)
         commands.append([str(a) for a in command])
         with (output / name).open('w') as log:
             subprocess.run([str(a) for a in command], cwd=root, stdout=log, stderr=subprocess.STDOUT, check=True)
-    for stem, filename, object_data, object_functions in [
-            ('boot', 'boot_initialize.c', DATA, ['boot_osInitialize']),
-            ('core1', 'core1_init.c', CORE1_DATA, ['tooie_core1_osInitialize'])]:
-        run([compiler, '-target', 'mips', '-EB', '-mips2', '-mabi=32', '-O2', '-G0', '-mno-abicalls',
-             '-mno-odd-spreg', '-nostdinc', '-D_LANGUAGE_C', '-DMIPS', '-fno-builtin', '-MMD', '-MT', stem,
-             '-MF', win(output / (stem + '.d'))] + ['-I' + win(p) for p in includes] +
-            ['-c', win(source / filename), '-o', win(output / (stem + '.o'))], stem + '-compile.log')
-        validate(output / (stem + '.o'), object_data, object_functions, CALLEES)
-        dependencies = (output / (stem + '.d')).read_text().replace('\\\n', '').split(':', 1)[1]
-        for token in re.findall(r'(?:\\.|[^\s])+', dependencies):
-            token = token.replace('\\ ', ' ').replace('\\\\', '\\')
-            path = Path(token) if os.name == 'nt' else Path(subprocess.check_output(['wslpath', '-u', token], text=True).strip())
-            path = path.resolve()
-            if path not in initial:
-                raise ValueError(f'unexpected included header: {path}')
-            if path not in inputs:
-                inputs.append(path)
-    run([linker, '-m', 'elf32btsmip', '-T', win(source / 'boot_initialize.ld'), '--unresolved-symbols=ignore-all',
-         '--emit-relocs', '--orphan-handling=error', win(output / 'boot.o'), win(output / 'core1.o'), win(heap_object),
-         '-o', win(output / 'boot.elf')], 'link.log')
-    validate(output / 'boot.elf', data, FUNCTIONS, callees, linked=True)
-    (output / 'data.syms.toml').write_text(toml.dumps({'section': [dict(name='.absolute_boot_data', vram=0, size=0,
-        symbols=[dict(name=n, vram=a) for n, a in data.items()])]}))
-    config = {'input': dict(elf_path=str(output / 'boot.elf'), output_func_path=str(output), single_file_output=True,
-        func_reference_syms_file=str(selected), data_reference_syms_files=[str(output / 'data.syms.toml')],
-        output_binary_path=str(output / 'boot.bin'), strict_patch_mode=True, unpaired_lo16_warnings=False,
-        recomp_include='#include "recomp.h"')}
-    (output / 'boot.toml').write_text(toml.dumps(config))
-    run([generator, output / 'boot.toml'], 'codegen.log')
-    if re.findall(r'^RECOMP_FUNC void (\w+)\(', (output / 'boot.c').read_text(), re.M) != FUNCTIONS:
-        raise ValueError('generated definition drift')
-    if (output / 'boot.bin').stat().st_size != IMAGE_BYTES or any(sha(output / n) != d for n, d in ACCEPTED.items()):
-        raise ValueError('combined initializer/heap image differs from the accepted M2 image')
+    compile_rows = []
+    for row in rows:
+        # The owned producer compiles row.object and its depfile unless they are its current success; a hit runs no
+        # compiler and records no command, and the object validation below runs either way.
+        (result,) = guest_build_inputs.produce_compiles(root, [row], run)
+        validate(row.object, OBJECT_DATA[row.unit.id], list(row.unit.public_definitions), CALLEES)
+        # Every true compile input must already be admitted and pre-hashed above; none is baselined here.
+        unexpected = [str(path) for path in result['dependencies'] if path.resolve() not in initial]
+        if unexpected:
+            raise ValueError(f'unexpected compile inputs of {row.unit.id}: {unexpected}')
+        inputs += [path for path in result['dependencies'] if path not in inputs]
+        compile_rows.append(dict(unit=row.unit.id, source=str(row.source), object=str(row.object),
+                                 depfile=str(row.depfile), compile_argv=[str(arg) for arg in row.argv],
+                                 compiled=result['compiled'],
+                                 dependencies=[str(path) for path in result['dependencies']]))
+    # The selected camera image links these role objects, with the heap object, in its one final link;
+    # this stage links and generates nothing. data_symbols() is their constant data reference.
+    role_objects = [row.object for row in rows]
+    own_names = [*STAGE_PRODUCTS, 'receipt.json', STAGE_SUCCESS, STAGE_SUCCESS_TEMP]
+    own_outputs = {(output / name).resolve() for name in own_names}
+    for row in rows:
+        own_outputs.update(path.resolve() for path in (row.object, row.link_object, row.depfile, output / row.log))
+    # Ordered semantic inputs and producer-returned compile prerequisites, never this stage's own outputs.
+    dependencies = [path for path in dict.fromkeys(p.resolve() for p in inputs) if path not in own_outputs]
+    stage_fields = dict(schema=STAGE_SCHEMA, root=str(root), output=str(output),
+                        inputs={str(path): initial[path] for path in dependencies},
+                        objects=[[str(path), sha(path)] for path in role_objects])
     # BaselineBootPatch force-includes raw funcs.h; the FCSR helper ABI must be declared there.
     if 'void boot___osSetFpcCsr(uint8_t* rdram, recomp_context* ctx);' not in raw_header.read_text():
         raise ValueError('raw corpus lacks the boot FCSR helper prototype')
     if any(sha(p) != initial[p.resolve()] for p in inputs):
         raise ValueError('preparation inputs changed')
+    outputs = {p.name: sha(p) for p in sorted(output.iterdir())
+               if p.is_file() and p.name not in ('receipt.json', STAGE_SUCCESS, STAGE_SUCCESS_TEMP)}
     receipt = dict(condition='BASELINE-BOOT-CORE1-M2/code-only', inputs={str(p): initial[p.resolve()] for p in inputs},
-                   commands=commands, config=config,
-                   outputs={p.name: sha(p) for p in sorted(output.iterdir()) if p.is_file() and p.name != 'receipt.json'})
-    (output / 'receipt.json').write_text(json.dumps(receipt, indent=2) + '\n')
+                   commands=commands, compile_rows=compile_rows, guest_header_domain=headers.record(),
+                   outputs=outputs, dependencies=[str(path) for path in dependencies])
+    write_text_if_changed(output / 'receipt.json', json.dumps(receipt, indent=2) + '\n')
+    if all(name in outputs for name in STAGE_PRODUCTS):
+        products = {name: outputs[name] for name in STAGE_PRODUCTS}
+        publish_stage_success(success, success_temp, dict(stage_fields, products=products))
+    return receipt
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--root', type=Path, default=Path.cwd())
+    root = parser.parse_args().root.resolve()
+    output = root / OUTPUT
+    if output.exists() and any(output.iterdir()):
+        raise ValueError('heap image requires a fresh output; preserve prior evidence')
+    prepare(root, output)
 
 
 if __name__ == '__main__':

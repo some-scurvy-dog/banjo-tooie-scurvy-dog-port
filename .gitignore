@@ -1,4 +1,8 @@
 # Licensed/local inputs, generated game material, and reusable build caches.
+# Public contributor instructions; overrides a historical local exclusion.
+!/AGENTS.md
+/.temp
+/imgui.ini
 /inputs/
 /deps/
 /downloads/
@@ -31,6 +35,7 @@
 /config/tooie.us.toml
 /config/overlay-ids.txt
 /config/symbol_renames.json
+/config/guest_data.syms.toml
 **/__pycache__/
 *.py[cod]
 .venv/

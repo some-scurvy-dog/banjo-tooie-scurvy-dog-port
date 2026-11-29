@@ -1,0 +1,30 @@
+--- a/librecomp/src/ultra_translation.cpp
++++ b/librecomp/src/ultra_translation.cpp
+@@ -2,6 +2,10 @@
+ #include <ultramodern/ultra64.h>
+ #include <ultramodern/ultramodern.hpp>
+ #include "recomp.h"
++#include "runtime_lifecycle.hpp"
++
++// The selected lifecycle mesgqueue child's existing nonblocking external-message drain (global in mesgqueue.cpp).
++void dequeue_external_messages(RDRAM_ARG1);
+ 
+ extern "C" void osInitialize_recomp(uint8_t * rdram, recomp_context * ctx) {
+     osInitialize();
+@@ -29,8 +33,14 @@
+ }
+ 
+ extern "C" void osYieldThread_recomp(uint8_t * rdram, recomp_context * ctx) {
+-    assert(false);
+-    // osYieldThread(rdram);
++    // Explicit yield (N64 manual: a runnable thread of equal or higher priority runs, otherwise the caller continues).
++    // Terminal poll before any queue mutation; nonblocking delivery of already-pending host messages; then the caller is
++    // queued behind its equal-priority peers (selected FIFO threadqueue) and the ready head runs. With no equal or higher
++    // peer the head is the caller itself, which resumes through the existing signal/wait path.
++    tooie::lifecycle::poll();
++    dequeue_external_messages(rdram);
++    ultramodern::schedule_running_thread(rdram, ultramodern::this_thread());
++    ultramodern::run_next_thread_and_wait(rdram);
+ }
+ 
+ extern "C" void osSetThreadPri_recomp(uint8_t* rdram, recomp_context* ctx) {

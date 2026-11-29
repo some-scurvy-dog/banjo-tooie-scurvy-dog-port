@@ -1,0 +1,132 @@
+--- a/src/hle/rt64_game_frame.cpp
++++ b/src/hle/rt64_game_frame.cpp
+@@ -336,6 +336,8 @@
+             matchCandidates.clear();
+             for (uint32_t i = 0; i < curScenes.size(); i++) {
+                 const GameIndices::Projection curFirstProj = curScenes[i].projections[0];
++                const GameFrameMap::WorkloadMap &curWorkloadMap = frameMap.workloads[curFirstProj.workloadIndex];
++                if (!curWorkloadMap.mapped) continue;
+                 const Workload &curWorkload = workloadQueue.workloads[curFirstProj.workloadIndex];
+                 const FramebufferPair &curFbPair = curWorkload.fbPairs[curFirstProj.fbPairIndex];
+                 const Projection &curProj = curFbPair.projections[curFirstProj.projectionIndex];
+@@ -343,6 +345,7 @@
+                 const hlslpp::float4x4 &curProjTransform = curWorkload.drawData.projTransforms[curProj.transformsIndex];
+                 for (uint32_t j = 0; j < prevScenes.size(); j++) {
+                     const GameIndices::Projection prevFirstProj = prevScenes[j].projections[0];
++                    if (prevFirstProj.workloadIndex != curWorkloadMap.prevWorkloadIndex) continue;
+                     const Workload &prevWorkload = workloadQueue.workloads[prevFirstProj.workloadIndex];
+                     const FramebufferPair &prevFbPair = prevWorkload.fbPairs[prevFirstProj.fbPairIndex];
+                     const Projection &prevProj = prevFbPair.projections[prevFirstProj.projectionIndex];
+@@ -412,6 +415,8 @@
+         const GameIndices::Projection &firstCurProjIndices = curScene.projections[0];
+         const GameIndices::Projection &firstPrevProjIndices = prevScene.projections[0];
+         GameFrameMap::WorkloadMap &firstCurWorkloadMap = frameMap.workloads[firstCurProjIndices.workloadIndex];
++        if (!firstCurWorkloadMap.mapped ||
++            firstCurWorkloadMap.prevWorkloadIndex != firstPrevProjIndices.workloadIndex) return;
+         Workload &firstCurWorkload = workloadQueue.workloads[firstCurProjIndices.workloadIndex];
+         const FramebufferPair &firstCurFbPair = firstCurWorkload.fbPairs[firstCurProjIndices.fbPairIndex];
+         const Projection &firstCurProj = firstCurFbPair.projections[firstCurProjIndices.projectionIndex];
+@@ -431,10 +436,41 @@
+             const FramebufferPair &curFbPair = curWorkload.fbPairs[curProjIndices.fbPairIndex];
+             const Projection &curProj = curFbPair.projections[curProjIndices.projectionIndex];
+             buildCallHashMap(p, curWorkload, curProj, curCallHashMap);
+-
+-            // Projection for the entire scene has been matched already, copy the mapping.
++            if (curProjIndices.workloadIndex != firstCurProjIndices.workloadIndex) continue;
++
++            const uint32_t currentGroupIndex = curWorkload.drawData.viewProjTransformGroups[curProj.transformsIndex];
++            const TransformGroup &currentGroup = curWorkload.drawData.transformGroups[currentGroupIndex];
++            // IGNORE projections keep no mapping and are never recorded as the anchor.
++            if (currentGroup.matrixId == G_EX_ID_IGNORE) {
++                firstCurWorkloadMap.viewProjections[curProj.transformsIndex] = GameFrameMap::ViewProjectionMap();
++                continue;
++            }
++
++            // Reuse the first mapped projection only when its policy matches this one.
+             if (mappedViewProjIndex < UINT32_MAX) {
+-                firstCurWorkloadMap.viewProjections[curProj.transformsIndex] = firstCurWorkloadMap.viewProjections[mappedViewProjIndex];
++                const uint32_t anchorGroupIndex = firstCurWorkload.drawData.viewProjTransformGroups[mappedViewProjIndex];
++                const TransformGroup &anchorGroup = firstCurWorkload.drawData.transformGroups[anchorGroupIndex];
++                const auto sameProjectionKey = [](const TransformGroup &current, const TransformGroup &anchor) {
++                    if (current.matrixId == G_EX_ID_IGNORE || anchor.matrixId == G_EX_ID_IGNORE) {
++                        return false;
++                    }
++                    if (current.matrixId != anchor.matrixId) {
++                        return false;
++                    }
++                    if (current.matrixId == G_EX_ID_AUTO) {
++                        return true;
++                    }
++                    return (current.decompose == anchor.decompose) &&
++                        (current.positionInterpolation == anchor.positionInterpolation) &&
++                        (current.rotationInterpolation == anchor.rotationInterpolation) &&
++                        (current.scaleInterpolation == anchor.scaleInterpolation) &&
++                        (current.skewInterpolation == anchor.skewInterpolation) &&
++                        (current.perspectiveInterpolation == anchor.perspectiveInterpolation);
++                };
++                if (sameProjectionKey(currentGroup, anchorGroup)) {
++                    firstCurWorkloadMap.viewProjections[curProj.transformsIndex] = firstCurWorkloadMap.viewProjections[mappedViewProjIndex];
++                    continue;
++                }
+             }
+ 
+             // Can't map to a previous projection.
+@@ -442,14 +478,15 @@
+                 continue;
+             }
+ 
+-            if (mappedViewProjIndex == UINT32_MAX) {
++            {
+                 GameFrameMap::ViewProjectionMap &viewProjMap = firstCurWorkloadMap.viewProjections[curProj.transformsIndex];
+                 if (viewProjMap.mapped) {
+-                    mappedViewProjIndex = curProj.transformsIndex;
++                    if (mappedViewProjIndex == UINT32_MAX) mappedViewProjIndex = curProj.transformsIndex;
+                     continue;
+                 }
+ 
+                 const GameIndices::Projection &prevProjIndices = prevScene.projections[p];
++                if (prevProjIndices.workloadIndex != firstPrevProjIndices.workloadIndex) continue;
+                 const Workload &prevWorkload = workloadQueue.workloads[prevProjIndices.workloadIndex];
+                 const FramebufferPair &prevFbPair = prevWorkload.fbPairs[prevProjIndices.fbPairIndex];
+                 const Projection &prevProj = prevFbPair.projections[prevProjIndices.projectionIndex];
+@@ -495,7 +532,7 @@
+                     viewProjMap.rigidBody = RigidBody();
+                 }
+ 
+-                if (viewProjMap.mapped) {
++                if (viewProjMap.mapped && (mappedViewProjIndex == UINT32_MAX)) {
+                     mappedViewProjIndex = curProj.transformsIndex;
+                 }
+             }
+@@ -531,9 +568,12 @@
+                 const FramebufferPair &prevFbPair = prevWorkload.fbPairs[prevProjIndices.fbPairIndex];
+                 const Projection &prevProj = prevFbPair.projections[prevProjIndices.projectionIndex];
+                 const GameCall &prevCall = prevProj.gameCalls[prevIt->second.callIndex];
++                const bool callOwnersMatch =
++                    (curProjIndices.workloadIndex == firstCurProjIndices.workloadIndex) &&
++                    (prevProjIndices.workloadIndex == firstPrevProjIndices.workloadIndex);
+                 const uint32_t curWorldMatrixCount = (curCall.callDesc.maxWorldMatrix - curCall.callDesc.minWorldMatrix) + 1;
+                 const uint32_t prevWorldMatrixCount = (prevCall.callDesc.maxWorldMatrix - prevCall.callDesc.minWorldMatrix) + 1;
+-                if ((curWorldMatrixCount == prevWorldMatrixCount) && curIt.second.doTransformMatching && prevIt->second.doTransformMatching) {
++                if (callOwnersMatch && (curWorldMatrixCount == prevWorldMatrixCount) && curIt.second.doTransformMatching && prevIt->second.doTransformMatching) {
+                     for (uint32_t w = 0; w < curWorldMatrixCount; w++) {
+                         const uint32_t curWorldMatrix = curCall.callDesc.minWorldMatrix + w;
+                         const uint32_t curGroupIndex = curWorkload.drawData.worldTransformGroups[curWorldMatrix];
+@@ -547,7 +587,7 @@
+                     }
+                 }
+ 
+-                if ((curCall.callDesc.tileCount == prevCall.callDesc.tileCount) && (curIt.second.doTileInterpolation && prevIt->second.doTileInterpolation)) {
++                if (callOwnersMatch && (curCall.callDesc.tileCount == prevCall.callDesc.tileCount) && (curIt.second.doTileInterpolation && prevIt->second.doTileInterpolation)) {
+                     for (uint32_t t = 0; t < curCall.callDesc.tileCount; t++) {
+                         const DrawCallTile &curCallTile = curWorkload.drawData.callTiles[curCall.callDesc.tileIndex + t];
+                         const DrawCallTile &prevCallTile = prevWorkload.drawData.callTiles[prevCall.callDesc.tileIndex + t];
+@@ -563,7 +603,7 @@
+                 const uint32_t textureGenMask = G_LIGHTING | G_TEXTURE_GEN;
+                 const bool curUsesTextureGen = (curCall.callDesc.geometryMode & textureGenMask) == textureGenMask;
+                 const bool prevUsesTextureGen = (prevCall.callDesc.geometryMode & textureGenMask) == textureGenMask;
+-                if (curUsesTextureGen && prevUsesTextureGen && (true && true)) { // TODO: Do look at matching condition.
++                if (callOwnersMatch && curUsesTextureGen && prevUsesTextureGen && (true && true)) { // TODO: Do look at matching condition.
+                     // FIXME: We assume the same look at is used throughout the entire draw call, so we only check the first vertex.
+                     const uint32_t curVertexIndex = curWorkload.drawData.faceIndices[curCall.meshDesc.faceIndicesStart];
+                     const uint32_t prevVertexIndex = prevWorkload.drawData.faceIndices[prevCall.meshDesc.faceIndicesStart];

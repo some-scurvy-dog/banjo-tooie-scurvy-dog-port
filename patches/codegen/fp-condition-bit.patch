@@ -1,0 +1,177 @@
+diff --git a/include/recompiler/operations.h b/include/recompiler/operations.h
+--- a/include/recompiler/operations.h
++++ b/include/recompiler/operations.h
+@@ -120,6 +120,15 @@
+         // Fixed result
+         True,
+         False,
++        // Unordered float comparisons: true when either input is NaN or the named relation holds.
++        UnorderedFloat,
++        UnorderedEqualFloat,
++        UnorderedLessFloat,
++        UnorderedLessEqFloat,
++        UnorderedDouble,
++        UnorderedEqualDouble,
++        UnorderedLessDouble,
++        UnorderedLessEqDouble,
+ 
+         COUNT,
+     };
+diff --git a/src/operations.cpp b/src/operations.cpp
+--- a/src/operations.cpp
++++ b/src/operations.cpp
+@@ -111,14 +111,14 @@
+         { InstrId::cpu_c_lt_s,  { BinaryOpType::LessFloat, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::Fs, Operand::Ft }}, true } },
+         { InstrId::cpu_c_le_s,  { BinaryOpType::LessEqFloat, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::Fs, Operand::Ft }}, true } },
+         //  Single Unordered
+-        { InstrId::cpu_c_un_s,   { BinaryOpType::False, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::Fs, Operand::Ft }}, true } },
+-        { InstrId::cpu_c_ueq_s,  { BinaryOpType::EqualFloat, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::Fs, Operand::Ft }}, true } },
+-        { InstrId::cpu_c_ult_s,  { BinaryOpType::LessFloat, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::Fs, Operand::Ft }}, true } },
+-        { InstrId::cpu_c_ule_s,  { BinaryOpType::LessEqFloat, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::Fs, Operand::Ft }}, true } },
+-        { InstrId::cpu_c_ngle_s, { BinaryOpType::False, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::Fs, Operand::Ft }}, true } },
+-        { InstrId::cpu_c_ngl_s,  { BinaryOpType::EqualFloat, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::Fs, Operand::Ft }}, true } },
+-        { InstrId::cpu_c_nge_s,  { BinaryOpType::LessFloat, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::Fs, Operand::Ft }}, true } },
+-        { InstrId::cpu_c_ngt_s,  { BinaryOpType::LessEqFloat, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::Fs, Operand::Ft }}, true } },
++        { InstrId::cpu_c_un_s,   { BinaryOpType::UnorderedFloat, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::Fs, Operand::Ft }}, true } },
++        { InstrId::cpu_c_ueq_s,  { BinaryOpType::UnorderedEqualFloat, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::Fs, Operand::Ft }}, true } },
++        { InstrId::cpu_c_ult_s,  { BinaryOpType::UnorderedLessFloat, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::Fs, Operand::Ft }}, true } },
++        { InstrId::cpu_c_ule_s,  { BinaryOpType::UnorderedLessEqFloat, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::Fs, Operand::Ft }}, true } },
++        { InstrId::cpu_c_ngle_s, { BinaryOpType::UnorderedFloat, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::Fs, Operand::Ft }}, true } },
++        { InstrId::cpu_c_ngl_s,  { BinaryOpType::UnorderedEqualFloat, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::Fs, Operand::Ft }}, true } },
++        { InstrId::cpu_c_nge_s,  { BinaryOpType::UnorderedLessFloat, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::Fs, Operand::Ft }}, true } },
++        { InstrId::cpu_c_ngt_s,  { BinaryOpType::UnorderedLessEqFloat, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::Fs, Operand::Ft }}, true } },
+         //  Double Ordered
+         { InstrId::cpu_c_f_d,   { BinaryOpType::False, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::FsDouble, Operand::FtDouble }}, true } },
+         { InstrId::cpu_c_eq_d,  { BinaryOpType::EqualDouble, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::FsDouble, Operand::FtDouble }}, true } },
+@@ -131,14 +131,14 @@
+         { InstrId::cpu_c_lt_d,  { BinaryOpType::LessDouble, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::FsDouble, Operand::FtDouble }}, true } },
+         { InstrId::cpu_c_le_d,  { BinaryOpType::LessEqDouble, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::FsDouble, Operand::FtDouble }}, true } },
+         //  Double Unordered
+-        { InstrId::cpu_c_un_d,   { BinaryOpType::False, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::FsDouble, Operand::FtDouble }}, true } },
+-        { InstrId::cpu_c_ueq_d,  { BinaryOpType::EqualDouble, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::FsDouble, Operand::FtDouble }}, true } },
+-        { InstrId::cpu_c_ult_d,  { BinaryOpType::LessDouble, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::FsDouble, Operand::FtDouble }}, true } },
+-        { InstrId::cpu_c_ule_d,  { BinaryOpType::LessEqDouble, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::FsDouble, Operand::FtDouble }}, true } },
+-        { InstrId::cpu_c_ngle_d, { BinaryOpType::False, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::FsDouble, Operand::FtDouble }}, true } },
+-        { InstrId::cpu_c_ngl_d,  { BinaryOpType::EqualDouble, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::FsDouble, Operand::FtDouble }}, true } },
+-        { InstrId::cpu_c_nge_d,  { BinaryOpType::LessDouble, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::FsDouble, Operand::FtDouble }}, true } },
+-        { InstrId::cpu_c_ngt_d,  { BinaryOpType::LessEqDouble, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::FsDouble, Operand::FtDouble }}, true } },
++        { InstrId::cpu_c_un_d,   { BinaryOpType::UnorderedDouble, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::FsDouble, Operand::FtDouble }}, true } },
++        { InstrId::cpu_c_ueq_d,  { BinaryOpType::UnorderedEqualDouble, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::FsDouble, Operand::FtDouble }}, true } },
++        { InstrId::cpu_c_ult_d,  { BinaryOpType::UnorderedLessDouble, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::FsDouble, Operand::FtDouble }}, true } },
++        { InstrId::cpu_c_ule_d,  { BinaryOpType::UnorderedLessEqDouble, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::FsDouble, Operand::FtDouble }}, true } },
++        { InstrId::cpu_c_ngle_d, { BinaryOpType::UnorderedDouble, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::FsDouble, Operand::FtDouble }}, true } },
++        { InstrId::cpu_c_ngl_d,  { BinaryOpType::UnorderedEqualDouble, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::FsDouble, Operand::FtDouble }}, true } },
++        { InstrId::cpu_c_nge_d,  { BinaryOpType::UnorderedLessDouble, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::FsDouble, Operand::FtDouble }}, true } },
++        { InstrId::cpu_c_ngt_d,  { BinaryOpType::UnorderedLessEqDouble, Operand::Cop1cs, {{ UnaryOpType::None, UnaryOpType::None }, { Operand::FsDouble, Operand::FtDouble }}, true } },
+ 
+         // Loads
+         { InstrId::cpu_ld,   { BinaryOpType::LD,  Operand::Rt,    {{ UnaryOpType::None, UnaryOpType::None }, { Operand::Base, Operand::ImmS16 }}} },
+diff --git a/src/cgenerator.cpp b/src/cgenerator.cpp
+--- a/src/cgenerator.cpp
++++ b/src/cgenerator.cpp
+@@ -69,6 +69,15 @@
+     setup_op(N64Recomp::BinaryOpType::LWR,       "do_lwr", "");
+     setup_op(N64Recomp::BinaryOpType::True,      "", "");
+     setup_op(N64Recomp::BinaryOpType::False,     "", "");
++    // Unordered float comparisons are emitted as dedicated expressions in get_binary_expr_string.
++    setup_op(N64Recomp::BinaryOpType::UnorderedFloat,        "", "");
++    setup_op(N64Recomp::BinaryOpType::UnorderedEqualFloat,   "", "");
++    setup_op(N64Recomp::BinaryOpType::UnorderedLessFloat,    "", "");
++    setup_op(N64Recomp::BinaryOpType::UnorderedLessEqFloat,  "", "");
++    setup_op(N64Recomp::BinaryOpType::UnorderedDouble,       "", "");
++    setup_op(N64Recomp::BinaryOpType::UnorderedEqualDouble,  "", "");
++    setup_op(N64Recomp::BinaryOpType::UnorderedLessDouble,   "", "");
++    setup_op(N64Recomp::BinaryOpType::UnorderedLessEqDouble, "", "");
+ 
+     // Ensure every operation has been setup.
+     for (char is_set : ops_setup) {
+@@ -371,6 +380,19 @@
+     else if (type == BinaryOpType::LWL || type == BinaryOpType::LWR || type == BinaryOpType::LDL || type == BinaryOpType::LDR) {
+         expr_string = fmt::format("{}(rdram, {}, {}, {})", func_string, output, input_a, input_b);
+     }
++    // Unordered float comparisons: true when either input is NaN or the named ordered relation holds.
++    else if (type == BinaryOpType::UnorderedFloat || type == BinaryOpType::UnorderedDouble) {
++        expr_string = fmt::format("isunordered({}, {}) != 0", input_a, input_b);
++    }
++    else if (type == BinaryOpType::UnorderedEqualFloat || type == BinaryOpType::UnorderedEqualDouble) {
++        expr_string = fmt::format("!({} < {} || {} > {})", input_a, input_b, input_a, input_b);
++    }
++    else if (type == BinaryOpType::UnorderedLessFloat || type == BinaryOpType::UnorderedLessDouble) {
++        expr_string = fmt::format("!({} >= {})", input_a, input_b);
++    }
++    else if (type == BinaryOpType::UnorderedLessEqFloat || type == BinaryOpType::UnorderedLessEqDouble) {
++        expr_string = fmt::format("!({} > {})", input_a, input_b);
++    }
+     else if (!func_string.empty() && !infix_string.empty()) {
+         expr_string = fmt::format("{}({} {} {})", func_string, input_a, infix_string, input_b);
+     }
+@@ -417,7 +439,12 @@
+ void N64Recomp::CGenerator::emit_function_call_reference_symbol(const Context& context, uint16_t section_index, size_t symbol_index, uint32_t target_section_offset) const {
+     (void)target_section_offset;
+     const N64Recomp::ReferenceSymbol& sym = context.get_reference_symbol(section_index, symbol_index);
+-    fmt::print(output_file, "{}(rdram, ctx);\n", sym.name);
++    // Regular original functions in the canonical rename list are provided as name_recomp, as on the ELF/symbol-file path.
++    std::string call_name = sym.name;
++    if (context.is_regular_reference_section(section_index) && sym.is_function && N64Recomp::renamed_funcs.contains(sym.name)) {
++        call_name = sym.name + "_recomp";
++    }
++    fmt::print(output_file, "{}(rdram, ctx);\n", call_name);
+ }
+ 
+ void N64Recomp::CGenerator::emit_function_call(const Context& context, size_t function_index) const {
+diff --git a/LiveRecomp/live_generator.cpp b/LiveRecomp/live_generator.cpp
+--- a/LiveRecomp/live_generator.cpp
++++ b/LiveRecomp/live_generator.cpp
+@@ -757,22 +757,46 @@
+             do_compare_op(SLJIT_GREATER_EQUAL, SLJIT_SIG_GREATER_EQUAL);
+             break;
+         case BinaryOpType::EqualFloat:
+-            do_float_compare_op(SLJIT_F_EQUAL, SLJIT_SET_F_EQUAL, false);
++            do_float_compare_op(SLJIT_ORDERED_EQUAL, SLJIT_SET_ORDERED_EQUAL, false);
+             break;
+         case BinaryOpType::LessFloat:
+-            do_float_compare_op(SLJIT_F_LESS, SLJIT_SET_F_LESS, false);
++            do_float_compare_op(SLJIT_ORDERED_LESS, SLJIT_SET_ORDERED_LESS, false);
+             break;
+         case BinaryOpType::LessEqFloat:
+-            do_float_compare_op(SLJIT_F_LESS_EQUAL, SLJIT_SET_F_LESS_EQUAL, false);
++            do_float_compare_op(SLJIT_ORDERED_LESS_EQUAL, SLJIT_SET_ORDERED_LESS_EQUAL, false);
+             break;
+         case BinaryOpType::EqualDouble:
+-            do_float_compare_op(SLJIT_F_EQUAL, SLJIT_SET_F_EQUAL, true);
++            do_float_compare_op(SLJIT_ORDERED_EQUAL, SLJIT_SET_ORDERED_EQUAL, true);
+             break;
+         case BinaryOpType::LessDouble:
+-            do_float_compare_op(SLJIT_F_LESS, SLJIT_SET_F_LESS, true);
++            do_float_compare_op(SLJIT_ORDERED_LESS, SLJIT_SET_ORDERED_LESS, true);
+             break;
+         case BinaryOpType::LessEqDouble:
+-            do_float_compare_op(SLJIT_F_LESS_EQUAL, SLJIT_SET_F_LESS_EQUAL, true);
++            do_float_compare_op(SLJIT_ORDERED_LESS_EQUAL, SLJIT_SET_ORDERED_LESS_EQUAL, true);
++            break;
++        case BinaryOpType::UnorderedFloat:
++            do_float_compare_op(SLJIT_UNORDERED, SLJIT_SET_UNORDERED, false);
++            break;
++        case BinaryOpType::UnorderedEqualFloat:
++            do_float_compare_op(SLJIT_UNORDERED_OR_EQUAL, SLJIT_SET_UNORDERED_OR_EQUAL, false);
++            break;
++        case BinaryOpType::UnorderedLessFloat:
++            do_float_compare_op(SLJIT_UNORDERED_OR_LESS, SLJIT_SET_UNORDERED_OR_LESS, false);
++            break;
++        case BinaryOpType::UnorderedLessEqFloat:
++            do_float_compare_op(SLJIT_UNORDERED_OR_LESS_EQUAL, SLJIT_SET_UNORDERED_OR_LESS_EQUAL, false);
++            break;
++        case BinaryOpType::UnorderedDouble:
++            do_float_compare_op(SLJIT_UNORDERED, SLJIT_SET_UNORDERED, true);
++            break;
++        case BinaryOpType::UnorderedEqualDouble:
++            do_float_compare_op(SLJIT_UNORDERED_OR_EQUAL, SLJIT_SET_UNORDERED_OR_EQUAL, true);
++            break;
++        case BinaryOpType::UnorderedLessDouble:
++            do_float_compare_op(SLJIT_UNORDERED_OR_LESS, SLJIT_SET_UNORDERED_OR_LESS, true);
++            break;
++        case BinaryOpType::UnorderedLessEqDouble:
++            do_float_compare_op(SLJIT_UNORDERED_OR_LESS_EQUAL, SLJIT_SET_UNORDERED_OR_LESS_EQUAL, true);
+             break;
+         case BinaryOpType::False:
+             // Load 0 into condition destination

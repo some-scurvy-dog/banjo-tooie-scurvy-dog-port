@@ -113,6 +113,8 @@ void check_existing_modified_path(bool debugger_camera, MappedCase mode = Mapped
     const bool interpolated = mode != MappedCase::NonInterpolated;
     const bool stationary = mode == MappedCase::StationaryInterior;
     const bool moving = mode == MappedCase::MovingInterior;
+    const bool previous_endpoint_differs =
+        mode == MappedCase::InterpolatedEndpoints || mode == MappedCase::MovingInterior;
     RT64::WorkloadQueue queue;
     RT64::Workload &workload = queue.workloads[0];
     workload.debuggerCamera.enabled = debugger_camera;
@@ -153,13 +155,16 @@ void check_existing_modified_path(bool debugger_camera, MappedCase mode = Mapped
         previous_draw.viewTransforms.resize(2);
         previous_draw.projTransforms.resize(2);
         previous_draw.viewProjTransforms.resize(2);
-        hlslpp::float4x4 previous_view = view, previous_projection = projection_matrix;
-        const auto &previous_source = stationary ? bad_view_projection : good_view_projection;
-        if (interpolated)
+        const hlslpp::float4x4 &previous_source =
+            previous_endpoint_differs ? good_view_projection : bad_view_projection;
+        hlslpp::float4x4 previous_view = view;
+        hlslpp::float4x4 previous_projection = projection_matrix;
+        if (interpolated) {
             RT64::matrixDecomposeViewProj(previous_source, previous_view, previous_projection);
+        }
         previous_draw.viewTransforms[1] = previous_view;
         previous_draw.projTransforms[1] = previous_projection;
-        previous_draw.viewProjTransforms[1] = interpolated ? previous_source : bad_view_projection;
+        previous_draw.viewProjTransforms[1] = previous_source;
         auto &mapping = frame.frameMap.workloads[0];
         mapping.mapped = true;
         mapping.prevWorkloadIndex = 1;
@@ -184,14 +189,17 @@ void check_existing_modified_path(bool debugger_camera, MappedCase mode = Mapped
     params.workloadQueue = &queue;
     params.curFrame = &frame;
     params.prevFrame = debugger_camera ? nullptr : &previous_frame;
-    if (interpolated) {
-        params.curFrameWeight = stationary || moving ? 0.5f : 1.0f;
-        params.prevFrameWeight = stationary || moving ? 0.25f : 0.0f;
+    if (mode == MappedCase::InterpolatedEndpoints) {
+        params.curFrameWeight = 1.0f;
+        params.prevFrameWeight = 0.0f;
+    } else if (stationary || moving) {
+        params.curFrameWeight = 0.5f;
+        params.prevFrameWeight = 0.25f;
     }
     processor.process(params);
     const hlslpp::float4x4 expected = debugger_camera
         ? hlslpp::float4x4::identity() : bad_view_projection;
-    const hlslpp::float4x4 expected_previous = interpolated && !stationary ? good_view_projection : expected;
+    const hlslpp::float4x4 expected_previous = previous_endpoint_differs ? good_view_projection : expected;
     const float tolerance = interpolated ? 1.0e-4f : 1.0e-5f;
     const auto &modified = draw.modViewProjTransforms[1];
     const auto &previous = draw.prevViewProjTransforms[1];
@@ -236,6 +244,49 @@ void check_existing_modified_path(bool debugger_camera, MappedCase mode = Mapped
             std::fprintf(stderr, "stationary previous clip z-W: %.9g\n", previous_margin);
             if (!std::isfinite(previous_margin) || previous_margin >= -2.0f)
                 throw std::runtime_error("stationary previous sky vertex crossed the far clip plane");
+        }
+    }
+    if (!debugger_camera && mode == MappedCase::NonInterpolated) {
+        // Merged from the outer tree: exact constant-base temporal residual cases. They exercise the selected
+        // projection_residual repair (dependency-patches/rt64/projection_residual.patch, its weighted mapped
+        // branch); the default NonInterpolated mapped setup above is their precondition.
+        // Constant base isolates the mapped authoritative endpoint correction.
+        auto &old = queue.workloads[1].drawData;
+        for (auto *data : {&draw, &old}) {
+            data->viewTransforms[1] = hlslpp::float4x4::identity();
+            data->projTransforms[1] = hlslpp::float4x4::identity();
+            data->viewProjTransforms[1] = hlslpp::float4x4::identity();
+        }
+        draw.viewProjTransforms[1][0][0] = 1.0f + std::ldexp(1.0f, -6);
+        old.viewProjTransforms[1][0][0] = 1.0f + std::ldexp(1.0f, -8);
+        auto &body = frame.frameMap.workloads[0].viewProjections[1].rigidBody;
+        body.lerpDecompose = false;
+        body.lerpRotation = false;
+        struct TemporalCase {
+            float currentWeight, previousWeight, currentCorrection, previousCorrection;
+            bool interpolate;
+        };
+        const TemporalCase cases[] = {
+            {1.0f, 0.0f, std::ldexp(1.0f, -6), std::ldexp(1.0f, -8), true},
+            {0.5f, 0.25f, std::ldexp(5.0f, -9), std::ldexp(7.0f, -10), true},
+            {0.5f, 0.25f, std::ldexp(1.0f, -6), std::ldexp(1.0f, -6), false},
+        };
+        for (const auto &test : cases) {
+            body.lerpTranslation = test.interpolate;
+            params.curFrameWeight = test.currentWeight;
+            params.prevFrameWeight = test.previousWeight;
+            processor.process(params);
+            const auto base = hlslpp::mul(draw.modViewTransforms[1], draw.modProjTransforms[1]);
+            if (float(base[0][0]) != 1.0f)
+                throw std::runtime_error("constant-base temporal control unavailable");
+            const float actualCurrent = float(draw.modViewProjTransforms[1][0][0]);
+            const float actualPrevious = float(draw.prevViewProjTransforms[1][0][0]);
+            if (actualCurrent != 1.0f + test.currentCorrection ||
+                actualPrevious != 1.0f + test.previousCorrection)
+                throw std::runtime_error("mapped temporal correction selection changed");
+            std::fprintf(stderr, "mapped temporal: flags=%u weights=%.9g/%.9g outputs=%.9g/%.9g base=1\n",
+                unsigned(test.interpolate), test.currentWeight, test.previousWeight,
+                actualCurrent, actualPrevious);
         }
     }
 }
@@ -352,16 +403,19 @@ void check_auxiliary_camera_fallback(float weight, bool ignore, bool mapped,
     params.prevFrameWeight = 0.25f;
     params.aspectRatioScale = 2.0f;
     processor.process(params);
+    const bool auxiliary_aspect_is_adjust = !different_aspect && !auto_narrow_auxiliary;
+    const bool expected_smooth = !ignore && !different_lens && !original_main &&
+        auxiliary_aspect_is_adjust;
     for (int endpoint = 0; endpoint < 2; ++endpoint) {
         const auto &actual = endpoint ? draw.prevViewProjTransforms[2] : draw.modViewProjTransforms[2];
-        const bool expected_smooth = !ignore && !different_lens && !original_main &&
-            !different_aspect && !auto_narrow_auxiliary;
         hlslpp::float4x4 expected = expected_smooth
             ? hlslpp::mul(relative, endpoint ? draw.prevViewProjTransforms[1] : draw.modViewProjTransforms[1])
             : hlslpp::float4x4(draw.viewProjTransforms[2]);
-        if (!expected_smooth && !different_aspect && !auto_narrow_auxiliary)
+        if (expected_smooth) {
+            expected[2][2] += 0.00002f;
+        } else if (auxiliary_aspect_is_adjust) {
             for (int row = 0; row < 4; ++row) expected[row][0] *= 0.5f;
-        if (expected_smooth) expected[2][2] += 0.00002f;
+        }
         for (int row = 0; row < 4; ++row) for (int col = 0; col < 4; ++col) {
             if (std::abs(actual[row][col] - expected[row][col]) > 0.001f)
                 throw std::runtime_error("auxiliary lost coherent camera interpolation or bypassed opt-out");
@@ -413,13 +467,13 @@ int main(int argc, char **argv) {
                 check_auxiliary_camera_fallback(weight, false, false, false, false);
             // A current auxiliary lens matches the current main lens even while
             // the mapped main projection interpolates from the previous lens.
-            check_auxiliary_camera_fallback(0.25f, false, false, false, false, true);
-            check_auxiliary_camera_fallback(0.5f, true, false, false, false);
-            check_auxiliary_camera_fallback(0.5f, false, false, true, false);
-            check_auxiliary_camera_fallback(0.5f, false, false, false, true);
-            check_auxiliary_camera_fallback(0.5f, false, true, false, false);
-            check_auxiliary_camera_fallback(0.5f, false, false, false, false, false, true);
-            check_auxiliary_camera_fallback(0.5f, false, false, false, false, false, false, true);
+            check_auxiliary_camera_fallback(0.25f, false, false, false, false, /*changing_lens=*/true);
+            check_auxiliary_camera_fallback(0.5f, /*ignore=*/true, false, false, false);
+            check_auxiliary_camera_fallback(0.5f, false, false, /*different_lens=*/true, false);
+            check_auxiliary_camera_fallback(0.5f, false, false, false, /*original_main=*/true);
+            check_auxiliary_camera_fallback(0.5f, false, /*mapped=*/true, false, false);
+            check_auxiliary_camera_fallback(0.5f, false, false, false, false, false, /*different_aspect=*/true);
+            check_auxiliary_camera_fallback(0.5f, false, false, false, false, false, false, /*auto_narrow_auxiliary=*/true);
         }
 #endif
         return 0;

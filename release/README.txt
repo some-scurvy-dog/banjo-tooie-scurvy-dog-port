@@ -1,7 +1,8 @@
-Banjo-Tooie: Scurvy Dog Port 0.1.0-alpha.4.5 - Windows x64
+Banjo-Tooie: Scurvy Dog Port 0.1.0-alpha.5 - Windows x64
 ================================================
 
 Unofficial alpha release.
+See RELEASE_NOTES.md for changes, validation limits and follow-up work.
 The game is not included; you need your own copy.
 There is no installer.
 
@@ -43,13 +44,19 @@ default. Enter Trot, release Z, then press Z again to stop. Enabling during Trot
 applies on the next fresh entry; disabling restores hold-Z at the next game
 input/state check. No restart is needed.
 
+FUNCTION KEYS
+F4 writes a local issue report. F6 is a 2x hold-to-fast-forward binding;
+release it to resume normal speed. Audio is suppressed during acceleration.
+F3 diagnostics are absent. F5 and F7-F12 have no built-in utility action.
+Restoring F3 and simplifying shortcuts are follow-up work, not included here.
+
 VIDEO
 Output rate defaults to Original. Output rate, resolution scale, widescreen, gameplay aspect,
 VSync and fullscreen changes apply during play. Gameplay aspect has fixed ratios
 and Fit window (16:9–32:9), which follows the drawable window size on resize.
 Widescreen On/Off overrides the original game's option; Use game setting follows
 that option. Gameplay aspect applies when the game is wide. Cutscene aspect
-changes need a restart.
+also applies during play, without restarting.
 Default (Original) is the former Current choice.
 
 TEXTURE PACKS (EXPERIMENTAL, UNTESTED)
@@ -67,7 +74,6 @@ KNOWN ISSUES
 - The warp menu can jitter while it opens.
 - Deferred: a shadow issue on the tent slope and the Clockwork view.
 - Texture packs are untested.
-- F6 fast-forward is not available in this player.
 - The full game has not been verified start to finish.
 
 Report problems:
@@ -75,11 +81,11 @@ https://github.com/some-scurvy-dog/banjo-tooie-scurvy-dog-port/issues
 Press F4 as soon as the problem appears. It marks player.log and saves bounded
 recent rendering evidence to issue-evidence-*.jsonl in the profile folder.
 F4 does not take a screenshot or video; record visual problems separately.
-After closing the game, copy player.log and the matching evidence report.
-Review them for usernames/local paths, then ZIP only those copies and attach to the
-issue. For private delivery, email somescurvydog@gmail.com with the issue number,
-version and marker number. Include a short video separately for visual problems.
-Never attach ROMs, saves, the whole profile or unreviewed logs.
+Include the version, marker number, scene, settings and reproduction steps.
+Share only a short reviewed log excerpt with personal paths removed. For private
+delivery, email somescurvydog@gmail.com with the issue number and game version.
+Keep issue-evidence-*.jsonl local; it can contain game-derived rendering data.
+Never attach ROMs, saves, the whole profile, generated game files or raw logs.
 
 License: LICENSE. Third-party notices: THIRD_PARTY_NOTICES.md and
 third_party/notices. Unofficial; not affiliated with Nintendo, Rare or

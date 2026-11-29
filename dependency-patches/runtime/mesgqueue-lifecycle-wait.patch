@@ -1,0 +1,23 @@
+--- a/ultramodern/src/mesgqueue.cpp
++++ b/ultramodern/src/mesgqueue.cpp
+@@ -1,3 +1,4 @@
++#include "runtime_lifecycle.hpp"
+ #include <thread>
+ 
+ #include "blockingconcurrentqueue.h"
+@@ -35,7 +36,14 @@
+ 
+ void ultramodern::wait_for_external_message(RDRAM_ARG1) {
+     QueuedMessage to_send;
+-    external_messages.wait_dequeue(to_send);
++    if (tooie::lifecycle::enabled()) {
++        while (!external_messages.wait_dequeue_timed(to_send, std::chrono::milliseconds{10})) {
++            tooie::lifecycle::poll();
++        }
++        tooie::lifecycle::poll();
++    } else {
++        external_messages.wait_dequeue(to_send);
++    }
+     if (!do_send(PASS_RDRAM to_send.mq, to_send.mesg, to_send.jam, false) && to_send.requeue_if_blocked) {
+         external_messages.enqueue(to_send);
+     }

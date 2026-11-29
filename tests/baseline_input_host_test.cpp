@@ -4,10 +4,11 @@
 #include "widescreen.hpp"
 #include "virtual_clock.hpp"
 #include <json/json.hpp>
-#include "../tools/baseline/guest/minimum-host/first_person_aim_abi.h"
+#include "../include/first_person_aim_abi.h"
 #include <SDL.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -69,15 +70,23 @@ struct Fixture {
         host::shutdown();
         fixture_focus = nullptr;
         fixture_keys.fill(0);
-        for (auto* controller : controllers) if (controller) SDL_GameControllerClose(controller);
-        for (auto* pad : pads) if (pad) {
+        for (auto* controller : controllers) {
+            if (controller) {
+                SDL_GameControllerClose(controller);
+            }
+        }
+        for (auto* pad : pads) {
+            if (!pad) {
+                continue;
+            }
             const auto instance = SDL_JoystickInstanceID(pad);
             SDL_JoystickClose(pad);
-            for (int index = 0; index < SDL_NumJoysticks(); ++index)
+            for (int index = 0; index < SDL_NumJoysticks(); ++index) {
                 if (SDL_JoystickGetDeviceInstanceID(index) == instance) {
                     SDL_JoystickDetachVirtual(index);
                     break;
                 }
+            }
         }
         if (window) SDL_DestroyWindow(window);
         if (sdl) SDL_Quit();
@@ -118,9 +127,22 @@ struct Fixture {
         // must retain/change the normal-priority transport hint itself.
         require(SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS,
             "1", SDL_HINT_NORMAL) == SDL_TRUE, "fixture virtual event transport hint rejected");
+        // Physical-controller isolation (fixture only). Automatic selection is order-based,
+        // so an admitted physical controller can outrank both virtual fixtures. In the linked
+        // SDL 2.26.3 the ignore-except list loads before joystick drivers start; HIDAPI,
+        // XInput, DirectInput and WGI then skip every other VID/PID. RawInput ignores that
+        // list, so it is off; Steam's virtual-gamepad bypass of the list is off. SDL's virtual
+        // driver is unaffected.
+        require(SDL_SetHintWithPriority(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT,
+                "0x1209/0x4200,0x1209/0x4201,0x1209/0x4210", SDL_HINT_OVERRIDE) == SDL_TRUE &&
+            SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_RAWINPUT, "0", SDL_HINT_OVERRIDE) == SDL_TRUE &&
+            SDL_SetHintWithPriority("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD", "0",
+                SDL_HINT_OVERRIDE) == SDL_TRUE, "fixture physical controller isolation hint rejected");
         require(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_JOYSTICK |
             SDL_INIT_GAMECONTROLLER) == 0, "fixture SDL dummy initialization failed");
         sdl = true;
+        for (int i = 0; i < SDL_NumJoysticks(); ++i) // production opens game controllers only
+            require(!SDL_IsGameController(i), "fixture physical controller isolation incomplete");
         for (unsigned i = 0; i < pads.size(); ++i) {
             SDL_VirtualJoystickDesc desc{};
             desc.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
@@ -422,15 +444,20 @@ void check_rumble(Fixture& fixture) {
     };
     const auto reload = [&] {
         require(settings::flush(), "rumble preference flush failed");
-        host::shutdown(); host::initialize(fixture.window, fixture.profile, true);
-        host::publish_ready(true); fixture.focus();
-        tooie::input::host().set_menu_open(true); host::tick(false);
+        host::shutdown();
+        host::initialize(fixture.window, fixture.profile, true);
+        host::publish_ready(true);
+        fixture.focus();
+        tooie::input::host().set_menu_open(true);
+        host::tick(false);
     };
     const auto resume = [&] {
-        const auto first = fixture.rumble_commands.size();
-        host::request_close(); host::tick(true); host::tick(true);
+        const auto commands_before_resume = fixture.rumble_commands.size();
+        host::request_close();
+        host::tick(true);
+        host::tick(true);
         require(!host::menu_open() && !tooie::input::input_suppressed(), "rumble gameplay admission failed");
-        require(std::none_of(fixture.rumble_commands.begin() + first, fixture.rumble_commands.end(),
+        require(std::none_of(fixture.rumble_commands.begin() + commands_before_resume, fixture.rumble_commands.end(),
             [](const auto& command) { return command.low || command.high; }), "rumble replayed while gameplay resumed");
     };
     const auto expect_last = [&](unsigned pad, Uint16 intensity, const char* message) {
@@ -1491,20 +1518,15 @@ void check_profile_preservation(Fixture& fixture) {
     auto& fields = extra_devices.at(identity).at(original);
     fields["trigger_press"] = "x";
     fields["future"] = Json::array({1, 2});
-    // A readable profile with an opaque (null) extras entry, and the supported legacy
-    // object form whose embedded modified layer is unreadable, with no overriding extras.
-    extra_devices.at(identity)["Keep"] = nullptr;
+    // Keep's readable extras entry; opaque profile extras are covered by the mixed case below,
+    // because under the current policy they make the whole device session-only.
+    const auto keep_extras = extra_devices.at(identity).at("Keep");
+    // The supported legacy object form whose embedded modified layer is unreadable, with no
+    // overriding extras.
     Json legacy = Json::object();
     legacy["base"] = keep;
     legacy["modified"] = broken;
     devices.at(identity).at("profiles")["Legacy"] = legacy;
-    // Valid embedded modified rows (held Menu on Y) whose extras entry is opaque: the
-    // legacy form is their only persisted copy.
-    Json legacy_valid = Json::object();
-    legacy_valid["base"] = keep;
-    legacy_valid["modified"] = fields.at("modified");
-    devices.at(identity).at("profiles")["Legacy valid"] = legacy_valid;
-    extra_devices.at(identity)["Legacy valid"] = Json::array({"opaque"});
     // Wrong-typed metadata once discarded every device; this one's only profile is an unreadable Default.
     devices[other_identity] = Json::object();
     devices[other_identity]["friendly_name"] = 7;
@@ -1535,7 +1557,6 @@ void check_profile_preservation(Fixture& fixture) {
     const auto saved_extras = Json::parse(settings::get_string("tooie_input_profile_extras_v1", "")).at("devices");
     require(saved.at(identity).at("profiles").at("Keep") == keep &&
         saved.at(identity).at("profiles").at("Legacy") == legacy &&
-        saved.at(identity).at("profiles").at("Legacy valid") == legacy_valid &&
         saved.at(identity).at("profiles").at("Broken") == broken &&
         saved.at(other_identity).at("profiles").at("Default") == broken &&
         saved.at(other_identity).at("profiles").contains("Default 2") &&
@@ -1544,8 +1565,7 @@ void check_profile_preservation(Fixture& fixture) {
     require(saved_extras.at(identity).at(original).at("trigger_press") == "x" &&
         saved_extras.at(identity).at(original).at("future") == Json::array({1, 2}) &&
         saved_extras.at(identity).at("Broken") == Json{{"future", "kept"}} &&
-        saved_extras.at(identity).at("Keep").is_null() &&
-        saved_extras.at(identity).at("Legacy valid") == Json::array({"opaque"}) &&
+        saved_extras.at(identity).at("Keep") == keep_extras &&
         saved_extras.at(other_identity).at("Default") == Json{{"solo", 1}} &&
         saved_extras.at("unreadable-device") == extra_devices.at("unreadable-device"),
         "an unrelated edit overwrote unread stored extras");
@@ -1561,14 +1581,8 @@ void check_profile_preservation(Fixture& fixture) {
     const auto stored_extra_devices = [] {
         return Json::parse(settings::get_string("tooie_input_profile_extras_v1", "")).at("devices");
     };
-    // After those saves, a reload still finds the embedded modified mapping beside opaque extras.
+    // After those saves, a reload still loads the readable legacy form.
     reload();
-    require(select_controller_profile("Legacy valid") &&
-        get_binding(Action::Menu, Device::Button, BindingLayer::Modified, 0).code == SDL_CONTROLLER_BUTTON_Y &&
-        stored_devices().at(identity).at("profiles").at("Legacy valid") == legacy_valid &&
-        stored_extra_devices().at(identity).at("Legacy valid") == Json::array({"opaque"}),
-        "a valid embedded modified mapping beside opaque extras was lost across save and reload");
-    require(select_controller_profile(original), "preservation original profile reselection failed");
     // A base-layer edit keeps the legacy form; a modified-layer edit owns and replaces it.
     require(select_controller_profile("Legacy"), "preservation legacy profile selection failed");
     set_binding(Action::A, {Device::Button, SDL_CONTROLLER_BUTTON_X}, 0);
@@ -1582,13 +1596,58 @@ void check_profile_preservation(Fixture& fixture) {
         stored_extra_devices().at(identity).at("Legacy").at("modified")
             .at(size_t(Action::Menu)).at(0) == int(SDL_CONTROLLER_BUTTON_X),
         "a modified-layer edit did not take ownership of the legacy form");
-    // An extras edit replaces an opaque entry whole instead of merging into it.
+
+    // Mixed opaque profiles on the selected device: Keep's extras are null and "Legacy valid"
+    // (valid embedded modified rows, held Menu on Y) has array extras. Current policy (K8c/K8d)
+    // is deliberately conservative: an opaque (non-object) extras entry for any readable profile
+    // keeps the whole device verbatim, so every edit on it is session-only and neither stored
+    // string changes. This supersedes the older expectation that an explicit extras edit
+    // replaces an opaque entry whole; the stored opaque value now always survives.
+    auto mixed_base = Json::parse(settings::get_string("tooie_input_profiles_v1", ""));
+    auto mixed_extras = Json::parse(settings::get_string("tooie_input_profile_extras_v1", ""));
+    auto& mixed_device = mixed_base.at("devices").at(identity);
+    auto& mixed_device_extras = mixed_extras.at("devices").at(identity);
+    Json legacy_valid = Json::object();
+    legacy_valid["base"] = keep;
+    legacy_valid["modified"] = fields.at("modified");
+    mixed_device["active"] = original;
+    mixed_device.at("profiles")["Legacy valid"] = legacy_valid;
+    mixed_device_extras["Keep"] = nullptr;
+    mixed_device_extras["Legacy valid"] = Json::array({"opaque"});
+    const auto mixed_base_text = mixed_base.dump();
+    const auto mixed_extras_text = mixed_extras.dump();
+    settings::set_string("tooie_input_profiles_v1", mixed_base_text);
+    settings::set_string("tooie_input_profile_extras_v1", mixed_extras_text);
+    reload();
+    const auto mixed_unchanged = [&] {
+        return settings::get_string("tooie_input_profiles_v1", "") == mixed_base_text &&
+            settings::get_string("tooie_input_profile_extras_v1", "") == mixed_extras_text;
+    };
+    const auto mixed_profiles = controller_profiles();
+    require(selected_device_id() == identity && active_controller_profile() == original &&
+        std::find(mixed_profiles.begin(), mixed_profiles.end(), "Keep") != mixed_profiles.end() &&
+        std::find(mixed_profiles.begin(), mixed_profiles.end(), "Legacy valid") != mixed_profiles.end() &&
+        std::find(mixed_profiles.begin(), mixed_profiles.end(), "Broken") == mixed_profiles.end() &&
+        unsaved_notice(),
+        "opaque profile extras hid readable profiles, listed an unreadable one or hid the session-only notice");
+    require(!create_controller_profile("Broken") && active_controller_profile() == original && mixed_unchanged(),
+        "an unreadable profile name was reused beside opaque profile extras");
+    set_binding(Action::B, {Device::Button, SDL_CONTROLLER_BUTTON_Y}, 1);
+    require(set_trigger_thresholds(70, 30), "opaque-profile session trigger edit failed");
+    require(get_binding(Action::B, Device::Button, 1).code == SDL_CONTROLLER_BUTTON_Y &&
+        get_trigger_thresholds() == std::pair<int, int>{70, 30} && mixed_unchanged(),
+        "a session-only edit beside opaque profile extras did not apply or changed a stored string");
+    require(select_controller_profile("Legacy valid") &&
+        get_binding(Action::Menu, Device::Button, BindingLayer::Modified, 0).code == SDL_CONTROLLER_BUTTON_Y &&
+        stored_devices().at(identity).at("profiles").at("Legacy valid") == legacy_valid &&
+        stored_extra_devices().at(identity).at("Legacy valid") == Json::array({"opaque"}) && mixed_unchanged(),
+        "a valid embedded modified mapping beside opaque extras was lost or rewritten");
     require(select_controller_profile("Keep"), "preservation opaque-extras profile selection failed");
     set_modifier_binding({Device::Button, SDL_CONTROLLER_BUTTON_B});
-    const auto owned_keep = stored_extra_devices().at(identity).at("Keep");
-    require(owned_keep.is_object() &&
-        owned_keep.at("modifier") == Json::array({unsigned(Device::Button), int(SDL_CONTROLLER_BUTTON_B)}),
-        "an explicit extras edit did not replace an opaque extras entry");
+    host::tick(false);
+    require(get_modifier_binding().code == SDL_CONTROLLER_BUTTON_B && unsaved_notice() && mixed_unchanged() &&
+        stored_extra_devices().at(identity).at("Keep").is_null(),
+        "an explicit edit of an opaque extras entry was saved instead of staying session-only");
     require(select_controller_profile(original), "preservation original profile reselection failed");
 
     // A readable device whose extras entry is opaque keeps usable mappings, edits for this
@@ -1911,7 +1970,8 @@ int main() {
         require(host::enqueue(fast_capture), "F6 invalid-slot request queue failed");
         host::tick(false);
         require(!fixture.snapshot()->capture.active, "F6 capture admitted invalid slot");
-        fast_capture.action=Action::SaveProgress;fast_capture.slot=0;
+        fast_capture.action = Action::SaveProgress;
+        fast_capture.slot = 0;
         require(host::enqueue(fast_capture), "hidden utility request queue failed");
         host::tick(false);
         require(!fixture.snapshot()->capture.active, "F6 row unlocked hidden utility capture");
@@ -1921,19 +1981,24 @@ int main() {
         require(fixture.snapshot()->capture.active && !fixture.snapshot()->capture.arming &&
             fixture.snapshot()->capture.action==Action::FastForward,
             "explicit F6 row did not arm existing capture");
-        SDL_Event fast_event{};
-        fast_event.type=SDL_KEYDOWN;fast_event.key.windowID=SDL_GetWindowID(fixture.window);
-        fast_event.key.state=SDL_PRESSED;fast_event.key.keysym.scancode=SDL_SCANCODE_F6;
-        fast_event.key.keysym.sym=SDLK_F6;
-        host::handle_event(fast_event);host::tick(false);
+        SDL_Event fast_forward_key{};
+        fast_forward_key.type = SDL_KEYDOWN;
+        fast_forward_key.key.windowID = SDL_GetWindowID(fixture.window);
+        fast_forward_key.key.state = SDL_PRESSED;
+        fast_forward_key.key.keysym.scancode = SDL_SCANCODE_F6;
+        fast_forward_key.key.keysym.sym = SDLK_F6;
+        host::handle_event(fast_forward_key);
+        host::tick(false);
         require(!fixture.snapshot()->capture.active &&
             tooie::input::get_binding(Action::FastForward,Device::Keyboard,0).code==SDL_SCANCODE_F6 &&
             fixture.snapshot()->fast_forward.keyboard[0]==tooie::input::binding_label({Device::Keyboard,SDL_SCANCODE_F6}) &&
             tooie::input::get_binding(Action::A,Device::Keyboard,1).code==SDL_SCANCODE_Y &&
             fixture.snapshot()->bindings.size()==unsigned(Action::Menu)+1,
             "F6 capture/snapshot reset another binding or exposed hidden action rows");
-        fast_event.type=SDL_KEYUP;fast_event.key.state=SDL_RELEASED;
-        host::handle_event(fast_event);fixture.cooldown();
+        fast_forward_key.type = SDL_KEYUP;
+        fast_forward_key.key.state = SDL_RELEASED;
+        host::handle_event(fast_forward_key);
+        fixture.cooldown();
         tooie::input::set_binding(Action::A, {Device::Keyboard, -1}, 1);
 
         tooie::widescreen::configure_profile(true);
@@ -2233,17 +2298,19 @@ int main() {
         };
         const auto* actions = tooie::input::host().product;
         require(actions && actions->set_fast_forward_held &&
-            !actions->dispatch && !actions->set_fast_forward_rate &&
-            !actions->free_camera_enabled && !actions->set_free_camera_input_active &&
-            !actions->set_free_camera_motion && !actions->request_free_camera_reset,
+            !actions->dispatch && !actions->set_fast_forward_rate,
             "player offered unrelated product utilities");
         fast_key(false);
         tooie::frontend::settings::set_int("tooie_fast_forward_rate", 8);
-        const auto normal_time = tooie::timing::virtual_elapsed();
+        static std::atomic<int> f6_rate_notifications{0};
+        tooie::timing::set_rate_change_notifier([]() noexcept { ++f6_rate_notifications; });
+        const int notified_before = f6_rate_notifications.load();
         fast_key(true); fast_is(true, "F6 did not hold supported 2x or used persisted 8x");
         fast_key(true); fast_is(true, "repeated held poll changed acceleration");
         fast_key(false); fast_is(false, "F6 release did not return to 1x");
-        require(tooie::timing::virtual_elapsed() >= normal_time, "F6 transition rewound guest clock");
+        require(f6_rate_notifications.load() - notified_before == 2,
+            "F6 hold/release must notify the guest clock exactly once each (repeat polls none)");
+        tooie::timing::set_rate_change_notifier(nullptr);
         fast_key(true);
         tooie::input::host().set_menu_open(true);
         host::tick(true); fast_is(false, "open menu retained acceleration");
@@ -2455,6 +2522,57 @@ int main() {
         aborted.publish({0x8000,0,0}, true, false, 0, true);
         require(aborted.finished() && aborted.has_script() && !aborted.read(0).nonneutral(),
             "physical tape abort lost neutral latch or script-session identity");
+        // --report-at-script-end trigger: exactly one completion receipt for a finished tape, none for an actual abort.
+        const auto completions = [](const baseline::input::Events& events) {
+            unsigned n = 0;
+            for (size_t k = 0; k < events.count; ++k) n += baseline::input::completed(events.records[k]) ? 1u : 0u;
+            return n;
+        };
+        const auto finished_with = [](const baseline::input::Events& events, std::string_view reason) {
+            for (size_t k = 0; k < events.count; ++k)
+                if (events.records[k].kind == baseline::input::Receipt::Finish && events.records[k].reason &&
+                    std::string_view(events.records[k].reason) == reason) return true;
+            return false;
+        };
+        std::istringstream done_tape("hold first 1 A\ncheckpoint done 1\n");
+        baseline::input::Player done(baseline::input::parse(done_tape));
+        unsigned done_count = 0;
+        for (uint64_t t = 0; t < 8; ++t) {
+            baseline::input::Events events;
+            done.read(t, false, &events);
+            done_count += completions(events);
+        }
+        require(done.finished() && done_count == 1, "finished tape did not report exactly one completion");
+        std::istringstream cut_tape("hold first 1 A\ncheckpoint done 1\n");
+        baseline::input::Player cut(baseline::input::parse(cut_tape));
+        baseline::input::Events cut_events;
+        cut.publish({0x8000,0,0}, true, false, 0, true, &cut_events);
+        unsigned cut_count = completions(cut_events);
+        for (uint64_t t = 0; t < 8; ++t) { baseline::input::Events events; cut.read(t, false, &events); cut_count += completions(events); }
+        require(cut.finished() && finished_with(cut_events, "abort=physical-input") && cut_count == 0,
+            "physical-input abort counted as a completion");
+        std::istringstream quit_tape("hold first 1 A\ncheckpoint done 1\n");
+        baseline::input::Player quitting(baseline::input::parse(quit_tape));
+        { baseline::input::Events started; quitting.read(0, false, &started); }
+        baseline::input::Events quit_events;
+        quitting.publish({}, false, true, 1, true, &quit_events);  // the actual stop path
+        unsigned quit_count = completions(quit_events);
+        for (uint64_t t = 2; t < 8; ++t) { baseline::input::Events events; quitting.read(t, false, &events); quit_count += completions(events); }
+        require(quitting.finished() && finished_with(quit_events, "abort=quit") && quit_count == 0,
+            "quit abort counted as a completion or produced no abort=quit receipt");
+        // Stop on the final-step call: the last step is entered, read twice and its duration has elapsed, so the next
+        // read would complete it; the actual stop publication at that moment must still be a quit, never a completion.
+        std::istringstream final_tape("hold first 1 A\ncheckpoint done 1\n");
+        baseline::input::Player final_stop(baseline::input::parse(final_tape));
+        unsigned final_count = 0;
+        for (uint64_t t = 0; t < 4; ++t) { baseline::input::Events events; final_stop.read(t, false, &events); final_count += completions(events); }
+        require(!final_stop.finished() && final_count == 0, "final-step stop setup completed early");
+        baseline::input::Events final_events;
+        final_stop.publish({}, false, true, 5, true, &final_events);
+        final_count += completions(final_events);
+        for (uint64_t t = 6; t < 10; ++t) { baseline::input::Events events; final_stop.read(t, false, &events); final_count += completions(events); }
+        require(final_stop.finished() && finished_with(final_events, "abort=quit") && final_count == 0,
+            "stop on the final-step call completed the script instead of quitting");
         fixture.button(0, SDL_CONTROLLER_BUTTON_A, false);
         host::shutdown();
         SDL_ResetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS);

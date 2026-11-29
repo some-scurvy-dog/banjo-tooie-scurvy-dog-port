@@ -1,5 +1,6 @@
 """Pinned source seams for replay-local scheduler pacing."""
 import importlib.util
+import ast
 import re
 import unittest
 from pathlib import Path
@@ -14,11 +15,7 @@ def function(name):
     for path in (APP / 'generated').glob('*.c'):
         match = re.search(rf'RECOMP_FUNC void {name}\([^\n]*\n.*?^;}}\n', path.read_text(), re.S | re.M)
         if match:
-            body = match[0]
-            body = re.sub(r'^    ctx->r2 = .*tooie_replay_timing_scheduler_divisor\([^\n]*\n', '', body, flags=re.M)
-            body = re.sub(r'^    tooie_replay_timing_begin_record\(\);\n', '', body, flags=re.M)
-            body = re.sub(r'^    tooie_replay_timing_record_divisor\([^\n]*\n', '', body, flags=re.M)
-            return body
+            return match[0]
     raise AssertionError(f'missing generated function {name}')
 
 
@@ -27,42 +24,52 @@ class Tests(unittest.TestCase):
     def setUpClass(cls):
         cls.source = '#include "funcs.h"\n' + function('func_8001608C') + function('func_800151BC')
 
-    def test_exact_three_hooks_and_order(self):
-        changed, count = m.apply_replay_timing_hooks(self.source)
-        self.assertEqual(count, 4)
-        self.assertEqual(changed.count('extern void tooie_replay_timing_begin_record(void);'), 1)
-        self.assertEqual(changed.count('extern void tooie_replay_timing_record_divisor(uint32_t, int);'), 1)
-        self.assertEqual(changed.count('extern uint32_t tooie_replay_timing_scheduler_divisor(uint32_t, int);'), 1)
-        self.assertIn('tooie_continuous_poll(rdram, ctx, 0x8001608Cu);\n    tooie_replay_timing_begin_record();', changed)
-        self.assertIn('tooie_replay_timing_record_divisor((uint32_t)MEM_W(0X50, ctx->r29), ctx->r2 != 0);\n        goto after_3;', changed)
-        self.assertIn('after_4:\n    ctx->r2 = (gpr)(int32_t)tooie_replay_timing_scheduler_divisor((uint32_t)ctx->r2, 1);\n    // 0x8001520C:', changed)
-        self.assertIn('after_6:\n    ctx->r2 = (gpr)(int32_t)tooie_replay_timing_scheduler_divisor((uint32_t)ctx->r2, 0);\n    // 0x8001524C:', changed)
+    def test_canonical_tuples(self):
+        source = (APP / 'tools/prepare_codegen.py').read_text()
+        declarations = next(ast.literal_eval(node.value) for node in ast.walk(ast.parse(source))
+                            if isinstance(node, ast.AugAssign) and isinstance(node.value, ast.List)
+                            and 'tooie_replay_timing_begin_record' in ast.get_source_segment(source, node))
+        self.assertEqual(tuple(declarations), m._REPLAY_TIMING_HOOKS)
 
-    def test_duplicate_and_anchor_changes_fail_closed(self):
-        changed, _ = m.apply_replay_timing_hooks(self.source)
-        with self.assertRaises(ValueError):
-            m.apply_replay_timing_hooks(changed)
-        for old, new in [
-            ('_glrecord_entrypoint_0(rdram, ctx);', 'wrong_record(rdram, ctx);'),
-            ('tooie_continuous_poll(rdram, ctx, 0x8001608Cu);',
-             'wrong_replay_record_entry(rdram, ctx);'),
-            ('after_4:', 'after_first:'),
-            ('after_6:', 'after_second:'),
-            ('0x8001520C:', '0x80015210:'),
-            ('0x8001524C:', '0x80015250:'),
-        ]:
-            with self.subTest(old=old), self.assertRaises(ValueError):
-                m.apply_replay_timing_hooks(self.source.replace(old, new))
+    def test_emitted_sites_and_order(self):
+        self.assertEqual(m.verify_replay_timing_hooks(self.source), 4)
+        body = function('func_8001608C')
+        self.assertLess(body.index('tooie_continuous_poll'), body.index('tooie_replay_timing_begin_record'))
+        self.assertLess(body.index('uint64_t hi'), body.index('tooie_replay_timing_begin_record'))
+        self.assertIn('    after_3:\n    tooie_replay_timing_record_divisor', body)
+        self.assertLess(body.index('tooie_overlay_callsite_pop();'), body.index('tooie_replay_timing_record_divisor'))
+
+    def test_duplicate_and_wrong_owner_or_pc_refuse(self):
+        self.assertEqual(m.verify_replay_timing_hooks(self.source), 4)
+        hook = '    tooie_replay_timing_begin_record();\n'
+        for changed in (self.source + hook, self.source.replace(hook, ''),
+                        self.source.replace('0x800160F8:', '0x800160FC:'),
+                        self.source.replace('after_3:', 'after_other:'),
+                        self.source.replace('func_8001608C(', 'wrong_owner(')):
+            with self.subTest(changed=changed[-80:]), self.assertRaises(ValueError):
+                m.verify_replay_timing_hooks(changed)
 
     def test_game_delta_samples_after_replay_controller(self):
-        body = function('func_800123F4')
-        body = re.sub(r'^    tooie_game_delta_observed\([^\n]*\n', '', body, flags=re.M)
-        changed, count = m.apply_game_delta_observer('#include "funcs.h"\n' + body)
-        self.assertEqual(count, 1)
-        self.assertIn('func_8001608C(rdram, ctx);\n        goto after_4;\n    // 0x8001245C: nop\n\n    after_4:\n    tooie_game_delta_observed', changed)
-        self.assertNotIn('after_3:\n    tooie_game_delta_observed', changed)
-        with self.assertRaises(ValueError):
-            m.apply_game_delta_observer(('#include "funcs.h"\n' + body).replace('0x8001245C:', '0x80012460:'))
+        source = '#include "funcs.h"\n' + function('func_800123F4')
+        call = '    tooie_game_delta_observed((uint32_t)MEM_W(0, (gpr)(int32_t)0x8012C760U));\n'
+        self.assertEqual(m.verify_game_delta_observer(source), 1)
+        self.assertIn('func_8001608C(rdram, ctx);\n        goto after_4;\n    // 0x8001245C: nop\n\n    after_4:\n    tooie_game_delta_observed', source)
+        self.assertNotIn('after_3:\n    tooie_game_delta_observed', source)
+        self.assertIn('    after_4:\n' + call + '    // 0x80012460:', source)
+        preparation = (APP / 'tools/prepare_codegen.py').read_text()
+        declaration = next(ast.literal_eval(node.args[0]) for node in ast.walk(ast.parse(preparation))
+                           if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                           and node.func.attr == 'append' and 'tooie_game_delta_observed' in ast.get_source_segment(preparation, node))
+        self.assertEqual(declaration, ('func_800123F4', 0x80012460, call.strip()))
+        for changed in (source.replace(call, ''), source + call,
+                        source + '    tooie_game_delta_observed(0);\n',
+                        source.replace('func_800123F4(', 'wrong_owner('),
+                        source.replace('0x80012460:', '0x80012464:'),
+                        source.replace('goto after_4;', 'goto after_other;'),
+                        source.replace('after_4:', 'after_other:'),
+                        'extern void tooie_game_delta_observed(uint32_t);\n' + source):
+            with self.subTest(changed=changed[-80:]), self.assertRaises(ValueError):
+                m.verify_game_delta_observer(changed)
 
 
 if __name__ == '__main__':

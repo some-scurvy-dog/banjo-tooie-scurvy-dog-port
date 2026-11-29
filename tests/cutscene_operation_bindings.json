@@ -1,0 +1,584 @@
+{
+  "status": "ROOT_MEASURED_CUTSCENE_OPERATION_BINDINGS_REVIEW_REQUIRED",
+  "measured_at": "2026-11-05T04:12:54.450609+00:00",
+  "image_origin": 2155876352,
+  "image_bytes": 2198000,
+  "profile": {
+    "TOOIE_BASELINE_HOST": 1,
+    "TOOIE_PLAYER_BOUNDARY": 0,
+    "TOOIE_ACTOR_PALETTE": 1
+  },
+  "pins": {
+    "boot.c": "1141b02b56611bf9e8c1d18332f55065d344cc2b52230c1ca8ad8f2cc3d834ab",
+    "boot.bin": "ad3946cd05437b711a75f761317b5b842d1d2fa44adbd46a0c56e9f9c91e69ee",
+    "boot.elf": "cdb6e01bd5469f78e238b2e0f146123e81e514bd5da7eee6343523087b345e00",
+    "data.syms.toml": "153d305c1638d327fbccc5877f7baae747e961da02e82291ca128d7e0d389393",
+    "recomp_overlays.inl": "9f536660f821e363e5ddb65d208110d3a8cadca42cec6696fc377224a85e2fac",
+    "funcs.h": "ba3f9fa5480ff32411c3a482bf3b73629699bdf6d08e8f3653c27e6909dfeaa6",
+    "MODEL_UNQUALIFIED_LINK.json": "6d8e31b98022fbc26553c51f7d71ae7ce7f633ecb3e0d345f7eda847f4c42dca"
+  },
+  "sources": {
+    "patches/cutscene_patches.c": "66532469b63c1eefbd7f0fe5ce5fd67af7dcaff738ce854aacd23e796ea05bf0",
+    "patches/minimum_cutscene.c": "0c095c0982191974f1b20de62c6132552782477d082ef420266fd774e800cba1",
+    "include/minimum_presentation_abi.h": "06ea7875d59e3be8bfbdb53c16799c7bdde073695998ad756caaec91ad2a954d"
+  },
+  "functions": {
+    "func_80800018_glcutDll": {
+      "elf_name": "func_80800018_glcutDll",
+      "codegen_name": "func_80800018_glcutDll",
+      "ram": 2158062584,
+      "rom": 2186232,
+      "bytes": 992,
+      "section": ".recomp_force_patch",
+      "binding": "STB_GLOBAL",
+      "frame_bytes": 40,
+      "frame_adjustments": [
+        [
+          "-",
+          "28"
+        ],
+        [
+          "",
+          "28"
+        ],
+        [
+          "",
+          "28"
+        ]
+      ],
+      "frame_pointer_capture_count": 1,
+      "frame_pointer_restore_count": 1,
+      "calls": {
+        "tooie_baseline_cutscene_command": 1,
+        "func_800DA298": 2,
+        "func_800D92F4": 2,
+        "func_80800000_glcutDll": 3,
+        "func_8080000C_glcutDll": 5,
+        "func_800FE734": 4,
+        "func_800DA524": 4,
+        "func_800C78CC": 3,
+        "func_80090708": 1,
+        "func_800FE844": 2,
+        "_gcsectionDll_entrypoint_4": 2,
+        "func_800A8230": 2,
+        "func_800A7990": 2,
+        "func_800DA544": 1,
+        "func_800D9290": 1,
+        "func_800D9330": 1
+      },
+      "relocated_data": [],
+      "body_sha256": "e0d89662721648c5f7bc4d574a653db6bbb799e19b9a2e571d7cda897618c7e3"
+    },
+    "func_808005AC_chintroticker": {
+      "elf_name": "func_808005AC_chintroticker",
+      "codegen_name": "func_808005AC_chintroticker",
+      "ram": 2158063576,
+      "rom": 2187224,
+      "bytes": 376,
+      "section": ".recomp_force_patch",
+      "binding": "STB_GLOBAL",
+      "frame_bytes": 48,
+      "frame_adjustments": [
+        [
+          "-",
+          "30"
+        ],
+        [
+          "",
+          "30"
+        ],
+        [
+          "",
+          "30"
+        ]
+      ],
+      "frame_pointer_capture_count": 1,
+      "frame_pointer_restore_count": 1,
+      "calls": {
+        "func_800EA05C": 1,
+        "func_800DA9E4": 1,
+        "func_808004A8_chintroticker": 1,
+        "tooie_baseline_cutscene_ticker_claim": 1,
+        "func_800DA298": 1,
+        "func_800A8264": 1,
+        "func_80015FA0": 1,
+        "_gcfrontend_entrypoint_10": 1,
+        "func_80016B30": 1,
+        "func_80800530_chintroticker": 1,
+        "func_800D9004": 2,
+        "_glintrosyncDll_entrypoint_4": 1,
+        "func_800D8FF8": 1
+      },
+      "relocated_data": [
+        {
+          "kind": "HI16",
+          "section_index": 414,
+          "offset": 2244
+        },
+        {
+          "kind": "LO16",
+          "section_index": 414,
+          "offset": 2244
+        },
+        {
+          "kind": "LO16",
+          "section_index": 414,
+          "offset": 2244
+        }
+      ],
+      "body_sha256": "8fa33e357e1023db639680aeea0ae01d0e4cf2dec043d58c44f9893632083b21"
+    },
+    "func_808003BC_chintroticker": {
+      "elf_name": "func_808003BC_chintroticker",
+      "codegen_name": "func_808003BC_chintroticker",
+      "ram": 2158063952,
+      "rom": 2187600,
+      "bytes": 44,
+      "section": ".recomp_force_patch",
+      "binding": "STB_GLOBAL",
+      "frame_bytes": 24,
+      "frame_adjustments": [
+        [
+          "-",
+          "18"
+        ],
+        [
+          "",
+          "18"
+        ],
+        [
+          "",
+          "18"
+        ]
+      ],
+      "frame_pointer_capture_count": 1,
+      "frame_pointer_restore_count": 1,
+      "calls": {
+        "tooie_baseline_cutscene_ticker_retire": 1
+      },
+      "relocated_data": [],
+      "body_sha256": "34a5c1fd4580e5cf0b8df47fd9d4fb4cd305bb8392a456d8a0a663c9e4fd675e"
+    },
+    "tooie_baseline_widescreen_frame": {
+      "elf_name": "tooie_baseline_widescreen_frame",
+      "codegen_name": "tooie_baseline_widescreen_frame",
+      "ram": 2158029444,
+      "rom": 2153092,
+      "bytes": 280,
+      "section": ".baseline_host_helpers",
+      "binding": "STB_GLOBAL",
+      "frame_bytes": 40,
+      "frame_adjustments": [
+        [
+          "-",
+          "28"
+        ],
+        [
+          "",
+          "28"
+        ],
+        [
+          "",
+          "28"
+        ]
+      ],
+      "frame_pointer_capture_count": 1,
+      "frame_pointer_restore_count": 1,
+      "calls": {
+        "tooie_baseline_presentation_settings": 1,
+        "func_800DA298": 1,
+        "set_widescreen": 1,
+        "tooie_baseline_presentation_publish": 1
+      },
+      "relocated_data": [],
+      "body_sha256": "bec751d6bc6d26970b5c2628bf0554e4f00ed9f22ed0367c6499616bba61d2e9"
+    },
+    "tooie_baseline_cutscene_command": {
+      "elf_name": "tooie_baseline_cutscene_command",
+      "codegen_name": "tooie_baseline_cutscene_command",
+      "ram": 2158029724,
+      "rom": 2153372,
+      "bytes": 344,
+      "section": ".baseline_host_helpers",
+      "binding": "STB_GLOBAL",
+      "frame_bytes": 40,
+      "frame_adjustments": [
+        [
+          "-",
+          "28"
+        ],
+        [
+          "",
+          "28"
+        ],
+        [
+          "",
+          "28"
+        ]
+      ],
+      "frame_pointer_capture_count": 1,
+      "frame_pointer_restore_count": 1,
+      "calls": {
+        "tooie_baseline_presentation_settings": 1,
+        "func_800DA298": 1,
+        "set_widescreen": 1,
+        "tooie_baseline_presentation_publish": 1
+      },
+      "relocated_data": [],
+      "body_sha256": "4248b005e279ba00561529a29e3e49499707b700b7cffb246e4e0e9e64265b0b"
+    },
+    "tooie_baseline_cutscene_ticker_claim": {
+      "elf_name": "tooie_baseline_cutscene_ticker_claim",
+      "codegen_name": "tooie_baseline_cutscene_ticker_claim",
+      "ram": 2158030068,
+      "rom": 2153716,
+      "bytes": 356,
+      "section": ".baseline_host_helpers",
+      "binding": "STB_GLOBAL",
+      "frame_bytes": 40,
+      "frame_adjustments": [
+        [
+          "-",
+          "28"
+        ],
+        [
+          "",
+          "28"
+        ]
+      ],
+      "frame_pointer_capture_count": 1,
+      "frame_pointer_restore_count": 1,
+      "calls": {
+        "tooie_baseline_presentation_settings": 1,
+        "func_800DA298": 1,
+        "set_widescreen": 1,
+        "tooie_baseline_presentation_publish": 1
+      },
+      "relocated_data": [],
+      "body_sha256": "80460f49ac238f7cb0d95e43ba9e0c718cccfaa2971421c155da4ebeab75b8d1"
+    },
+    "tooie_baseline_cutscene_ticker_retire": {
+      "elf_name": "tooie_baseline_cutscene_ticker_retire",
+      "codegen_name": "tooie_baseline_cutscene_ticker_retire",
+      "ram": 2158030424,
+      "rom": 2154072,
+      "bytes": 60,
+      "section": ".baseline_host_helpers",
+      "binding": "STB_GLOBAL",
+      "frame_bytes": 8,
+      "frame_adjustments": [
+        [
+          "-",
+          "8"
+        ],
+        [
+          "",
+          "8"
+        ],
+        [
+          "",
+          "8"
+        ]
+      ],
+      "frame_pointer_capture_count": 1,
+      "frame_pointer_restore_count": 1,
+      "calls": {},
+      "relocated_data": [],
+      "body_sha256": "acaa068933163e7d6d4f86a5279bbfcb1c1d7336b244c8555ebc8875e6fd3e37"
+    }
+  },
+  "external_services": [
+    {
+      "name": "_gcfrontend_entrypoint_10",
+      "route": "original",
+      "import_address": null,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "_gcsectionDll_entrypoint_4",
+      "route": "original",
+      "import_address": null,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "_glintrosyncDll_entrypoint_4",
+      "route": "original",
+      "import_address": null,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "func_80015FA0",
+      "route": "original",
+      "import_address": null,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "func_80016B30",
+      "route": "original",
+      "import_address": null,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "func_80090708",
+      "route": "original",
+      "import_address": null,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "func_800A7990",
+      "route": "original",
+      "import_address": null,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "func_800A8230",
+      "route": "original",
+      "import_address": null,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "func_800A8264",
+      "route": "original",
+      "import_address": null,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "func_800C78CC",
+      "route": "original",
+      "import_address": null,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "func_800D8FF8",
+      "route": "original",
+      "import_address": null,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "func_800D9004",
+      "route": "original",
+      "import_address": null,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "func_800D9290",
+      "route": "original",
+      "import_address": null,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "func_800D92F4",
+      "route": "original",
+      "import_address": null,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "func_800D9330",
+      "route": "original",
+      "import_address": null,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "func_800DA298",
+      "route": "original",
+      "import_address": null,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "func_800DA524",
+      "route": "original",
+      "import_address": null,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "func_800DA544",
+      "route": "original",
+      "import_address": null,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "func_800DA9E4",
+      "route": "original",
+      "import_address": null,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "func_800EA05C",
+      "route": "original",
+      "import_address": null,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "func_800FE734",
+      "route": "original",
+      "import_address": null,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "func_800FE844",
+      "route": "original",
+      "import_address": null,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "func_80800000_glcutDll",
+      "route": "original",
+      "import_address": null,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "func_8080000C_glcutDll",
+      "route": "original",
+      "import_address": null,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "func_808004A8_chintroticker",
+      "route": "original",
+      "import_address": null,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "func_80800530_chintroticker",
+      "route": "original",
+      "import_address": null,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "set_widescreen",
+      "route": "original",
+      "import_address": null,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "tooie_baseline_presentation_publish",
+      "route": "absolute_native_service",
+      "import_address": 2399141928,
+      "call_form": "name(rdram, ctx);"
+    },
+    {
+      "name": "tooie_baseline_presentation_settings",
+      "route": "absolute_native_service",
+      "import_address": 2399141924,
+      "call_form": "name(rdram, ctx);"
+    }
+  ],
+  "state": {
+    "name": "tooie_baseline_cutscene_state",
+    "address": 2158030484,
+    "bytes": 12,
+    "section": ".baseline_host_state",
+    "alignment": 4,
+    "initializer": "all zero",
+    "initializer_sha256": "15ec7bf0b50732b49f8228e07d24365338f9e3ab994b00af08e5a3bffe55fd8b"
+  },
+  "data_targets": {
+    "tooie_baseline_cutscene_state": [
+      "tooie_baseline_cutscene_command",
+      "tooie_baseline_cutscene_ticker_claim",
+      "tooie_baseline_cutscene_ticker_retire",
+      "tooie_baseline_widescreen_frame"
+    ],
+    "widescreen_enabled": [
+      "tooie_baseline_cutscene_command",
+      "tooie_baseline_cutscene_ticker_claim",
+      "tooie_baseline_widescreen_frame"
+    ],
+    "D_801275E8": [
+      "func_80800018_glcutDll"
+    ],
+    "D_8012762C": [
+      "func_80800018_glcutDll"
+    ],
+    "D_808008C4_chintroticker": [
+      "func_808005AC_chintroticker"
+    ]
+  },
+  "data_rows": [
+    {
+      "name": "D_801275E8",
+      "address": 2148693480,
+      "data_section_index": 0,
+      "section": {
+        "name": ".absolute_boot_data",
+        "vram": 0,
+        "size": 0
+      }
+    },
+    {
+      "name": "D_8012762C",
+      "address": 2148693548,
+      "data_section_index": 0,
+      "section": {
+        "name": ".absolute_boot_data",
+        "vram": 0,
+        "size": 0
+      }
+    },
+    {
+      "name": "widescreen_enabled",
+      "address": 2147981752,
+      "data_section_index": 0,
+      "section": {
+        "name": ".absolute_boot_data",
+        "vram": 0,
+        "size": 0
+      }
+    },
+    {
+      "name": "D_808008C4_chintroticker",
+      "address": 2155874500,
+      "data_section_index": 3,
+      "section": {
+        "name": ".chintroticker",
+        "rom": 33868672,
+        "vram": 2155872256,
+        "size": 2432
+      }
+    }
+  ],
+  "ticker_table": {
+    "name": "D_808008C4_chintroticker",
+    "section": ".chintroticker",
+    "reference_index": 414,
+    "rom": "0x204cb80",
+    "vram": "0x808008c4",
+    "offset": "0x8c4",
+    "view_bytes": 112,
+    "allocation_extent_claim": false,
+    "rows": 28,
+    "stride": 4,
+    "fields": "two signed16 values",
+    "runtime_base_declaration": "extern int32_t* section_addresses;",
+    "runtime_base_index": 414,
+    "runtime_address_semantics": "sign-extended section_addresses[414] plus 0x8C4; HI16 rounding and signed LO16 reconstruct this address",
+    "emitted_data_sites": [
+      {
+        "kind": "HI16",
+        "section_index": 414,
+        "offset": 2244
+      },
+      {
+        "kind": "LO16",
+        "section_index": 414,
+        "offset": 2244
+      },
+      {
+        "kind": "LO16",
+        "section_index": 414,
+        "offset": 2244
+      }
+    ],
+    "original_contents_exported": false
+  },
+  "deepest_authored_stack_bytes": 88,
+  "deepest_authored_chain": [
+    "func_808005AC_chintroticker",
+    "tooie_baseline_cutscene_ticker_claim"
+  ],
+  "incoming_argument_home_bytes": 16,
+  "generated_signature": "RECOMP_FUNC void NAME(uint8_t* rdram, recomp_context* ctx)",
+  "generated_boundary": "column-zero closing brace, optional immediately preceding semicolon; existing shared extractor accepted all seven",
+  "runtime_header_sha256": "190dd64184df17e3f24a78b761cda8bbfe639f9106d0d98ecc760ee84fe0616a",
+  "limits": "Seven actual compiled providers,29 named external boundaries and known data dependencies only. No arbitrary external recursion bound, original table contents, copied game algorithms or operation/player acceptance. Current61 image is not admitted; current component operation and native build remain pending."
+}
