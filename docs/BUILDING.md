@@ -390,8 +390,8 @@ From a reviewed clean release commit, in x64 Developer PowerShell:
 
 ```powershell
 .\build\python-tools\Scripts\python.exe tools/package_player.py receipt
-.\build\python-tools\Scripts\python.exe tools/package_player.py package --output-dir dist/alpha6
-.\build\python-tools\Scripts\python.exe tools/package_player.py verify --output-dir dist/alpha6
+.\build\python-tools\Scripts\python.exe tools/package_player.py package --output-dir dist/alpha6.1
+.\build\python-tools\Scripts\python.exe tools/package_player.py verify --output-dir dist/alpha6.1
 ```
 
 The Alpha 5 release used `BanjoTooieScurvyDogPort-Alpha5-Windows-x64.zip` and
@@ -407,8 +407,10 @@ For a local RecompLauncher check, use **Developer tools** → **Add a build**
 on a disposable extraction. Run Easy Setup with the USA 1.0 dump. A different
 game or a changed byte must fail setup before the player opens a profile.
 Set master volume to zero in the disposable managed settings before Play.
-Check the selected settings and direct start in `recompdata/player.log`, quit
-normally, and reopen a restored local backup. Check that it includes the
+Check that the built-in launcher waits for Play and skips the managed ROM
+row during navigation. Start the game, confirm Return to launcher, and check
+that the same managed profile reopens. Repeat with an argument-only shortcut.
+Quit normally and reopen a restored local backup. Check that it includes the
 save and bindings and excludes ROMs, logs and caches. The launcher descriptor
 and the player must ship together.
 

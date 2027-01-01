@@ -72,6 +72,7 @@ int main() {
         request(Action::Play); tick();
         require(active() && !ready_to_play(), "Save preparation failure cannot start guest");
 
+        initialize(true, true, [] { return ImportResult{true, {}}; });
         // Real widget tree at handheld and narrow-window sizes, using an authored
         // ImGui context. This checks balanced frame/style lifetime, not pixels/input.
         ImGui::CreateContext();
@@ -207,6 +208,24 @@ int main() {
         press(ImGuiKey_Space);
         require(baseline::host::open_requests == 4 && !baseline::packs::open_tab,
             "Space must still open Settings exactly once");
+        int managed_starts = 0;
+        initialize(true, true, {}, [&] { ++managed_starts; });
+        snapshot.menu = true; frame();
+        snapshot.menu = false; frame(); frame(); frame();
+        request(Action::Import); tick();
+        require(active() && !ready_to_play() && !managed_starts &&
+            ImGui::GetCurrentContext()->NavId == action_id(0), "Managed ROM must wait at Play");
+        press(ImGuiKey_GamepadDpadDown);
+        require(ImGui::GetCurrentContext()->NavId == action_id(2), "Easy Setup owns Import, so Down reaches Settings");
+        tap(ImGuiKey_DownArrow);
+        require(ImGui::GetCurrentContext()->NavId == action_id(3), "Managed play offers Mods before starting");
+        press(ImGuiKey_GamepadDpadUp);
+        press(ImGuiKey_GamepadDpadUp);
+        require(ImGui::GetCurrentContext()->NavId == action_id(0), "Managed Play remains reachable");
+        press(ImGuiKey_GamepadFaceDown); tick(); tick();
+        require(ready_to_play() && managed_starts == 1, "Managed Play prepares saves once");
+        game_started();
+
         initialize(true, false, [] { return ImportResult{false, "Invalid ROM"}; });
         snapshot.menu = true; frame();
         snapshot.menu = false; frame(); frame(); frame();

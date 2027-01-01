@@ -10,7 +10,8 @@ struct ImportResult {
 };
 enum class Action { Play, Import };
 // Initialize before runtime threads. The import callback runs only in tick(),
-// on the SDL/main owner, never from the renderer or after Play.
+// on the SDL/main owner, never from the renderer or after Play. Leave it empty
+// when Easy Setup owns the ROM and the player must skip the Import row.
 void initialize(bool enabled, bool rom_available, std::function<ImportResult()> import_rom,
     std::function<void()> prepare_play = {});
 bool active() noexcept;

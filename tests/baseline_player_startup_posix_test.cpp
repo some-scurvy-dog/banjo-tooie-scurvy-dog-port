@@ -122,9 +122,9 @@ void portable_and_managed(const fs::path& base) {
     write(package / marker_file, marker);
     CHECK(refused([&] { player::Profile::acquire(package, location.kind, restart.return_identity); }, "replaced"));
     const auto setup = player::parse_arguments({"--check-rom=/tmp/fixture.z64"});
-    CHECK(setup.check_rom && !setup.direct_play && !setup.qa && setup.rom == "/tmp/fixture.z64");
+    CHECK(setup.check_rom && !setup.managed_play && !setup.qa && setup.rom == "/tmp/fixture.z64");
     const auto direct = player::parse_arguments({"--play-rom=/tmp/fixture.z64"});
-    CHECK(direct.direct_play && !direct.qa && direct.seconds == 0);
+    CHECK(direct.managed_play && !direct.qa && direct.seconds == 0);
     CHECK(refused([&] { player::choose_location(direct, executable, std::nullopt); }, "RECOMPLAUNCHER_DATA"));
     const auto shortcut = player::parse_arguments({"--play-rom=/tmp/fixture.z64", "--launcher-data=" + managed.native()});
     CHECK(player::choose_location(shortcut, executable, std::nullopt).root == managed);

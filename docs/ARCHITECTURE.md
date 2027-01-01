@@ -302,6 +302,9 @@ message on failure. Play still validates the selected file at import.
    `--play-rom=FILE` requires a managed folder. The manifest also passes
    `--launcher-data={data}` for direct shortcuts, which only carry arguments.
    If both sources are present they must agree. Neither path falls back to a standalone profile.
+   A managed Return passes the locked root and marker identity to the replacement
+   player with --return-managed-profile. It rechecks that marker and the stored ROM.
+   A conflicting environment folder is refused.
 2. `Profile::acquire` locks the profile and checks the selected files, including both EEPROM snapshots.
    An explicit ROM is checked against profile destinations before rotating logs. `open_log` keeps one
    previous log. `issue_evidence::start` starts the report writer.
@@ -314,10 +317,11 @@ message on failure. Play still validates the selected file at import.
 5. `register_boot_patch` (`native_registration.cpp`) registers the embedded patch and its generated table.
    `register_overlay_metadata` hands the original tables to the Tooie movable-overlay service.
    `recomp::overlays::register_overlays` registers those original section and overlay ID tables directly.
-6. The launcher can import a ROM via the main-thread callback. An explicit direct input must succeed
+6. Standalone ROM import uses the main-thread callback. Managed play leaves that callback
+   empty because Easy Setup owns the selection. An explicit ROM must succeed
    even if a stored ROM is present. `player_storage.patch` verifies staged normalized data, handles
    storage failures directly and preserves unrecognized stored files during ordinary checks.
-   `prepare_saves` runs before Play or on the direct path. Only the default profile offers the
+   `prepare_saves` runs on Play or at QA startup. Only the default profile offers the
    older save import. QA retains its explicit `--import-save`.
 7. `open_devices` (`devices.cpp`) initializes SDL video and audio, creates the window and calls `host::initialize`. A watchdog
    thread starts. It never requests quit; it only ends a run whose standard start or shutdown has not returned, by calling
@@ -333,7 +337,7 @@ message on failure. Play still validates the selected file at import.
    It allocates RDRAM, scans mods and starts the game start thread. The calling thread stays in the `update_gfx` loop.
 9. The SDL owner processes pre-game pack actions. On ordinary Play, `pack_start_problem` checks the
    intended selection before save preparation or the irreversible Play flag. A refusal leaves the
-   launcher open for correction. Direct startup checks after the scan and initial VI. The final start
+   launcher open for correction. QA startup checks after the scan and initial VI. The final start
    guard remains in `update_gfx` before `host::render::latch_startup(true)` and `recomp::start_game`.
 10. On the game start thread, `wait_for_game_started` runs:
     - the runtime `init`: `init_overlays`, the first 1 MiB load and `read_patch_data`;
@@ -501,7 +505,7 @@ declared boundaries; they do not establish interpolation correctness on screen.
 ### 6.5 A setting: menu → persistence → consumer
 
 `launcher_menu.cpp` uses the same `frontend_render.cpp` Inspector frame as settings and Details.
-Normal startup waits for Play; explicit QA/CLI launches retain direct startup. ROM import and
+Standalone and managed startup wait for Play. Only QA starts directly. ROM import and
 save preparation run on the main thread before `start_game`, never in a render callback.
 `ui_style.hpp` scopes the shared flat style. `settings_menu.cpp` owns direct row-based
 choice/slider navigation, responsive contextual help, capture dialogs and tab/focus layout.
@@ -681,8 +685,8 @@ final read. A changed, unreadable, unfinished or short save stops the load. Dist
    - If closure is not established, it keeps all memory, logs this, and exits with `_Exit(1)`.
    - Otherwise `SessionWriters::finish` closes devices and flushes settings, drains pack writes,
      and stops diagnostics. A failed save, settings write, pack write or terminal error prevents
-     relaunch. Ordinary Return closes the log and unlocks the same profile before starting a child.
-     Quit overrides Return. Direct and QA sessions never start a child.
+     relaunch. Return closes the log and unlocks the same profile before starting a child.
+     Quit overrides Return. QA sessions never start a child.
    - On Windows x64 the closure path was checked with Vulkan and with D3D12, using a temporary live-worker probe (zero
      live workers before the free). The POSIX `munmap` branch is unverified. The non-closure path still keeps every
      allocation and uses `_Exit(1)`.

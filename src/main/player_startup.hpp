@@ -23,7 +23,7 @@ struct Arguments {
     std::filesystem::path profile, rom, import_save;
     std::filesystem::path launcher_data; // Direct shortcuts carry the managed root in their arguments.
     bool check_rom = false; // RecompLauncher setup, before any profile or device access.
-    bool direct_play = false; // Ordinary RecompLauncher start. Never enables QA controls.
+    bool managed_play = false; // Ordinary RecompLauncher start. Never enables QA controls.
     std::filesystem::path return_root; // Internal handoff, never selects a root by itself.
     std::string return_identity;
     std::filesystem::path input_script;              // QA only, bounded by explicit seconds.
@@ -76,27 +76,34 @@ Arguments parse_arguments(const std::vector<String>& arguments) {
     constexpr std::string_view check_prefix = "--check-rom=";
     constexpr std::string_view play_prefix = "--play-rom=";
     result.check_rom = is(arguments.front().substr(0, check_prefix.size()), check_prefix);
-    result.direct_play = is(arguments.front().substr(0, play_prefix.size()), play_prefix);
-    if (result.check_rom || result.direct_play) {
+    result.managed_play = is(arguments.front().substr(0, play_prefix.size()), play_prefix);
+    if (result.check_rom || result.managed_play) {
         const auto prefix = result.check_rom ? check_prefix : play_prefix;
         if (arguments.front().size() == prefix.size()) throw usage_failure();
         result.rom = arguments.front().substr(prefix.size());
         if (arguments.size() != 1) {
             constexpr std::string_view folder = "--launcher-data=";
-            if (!result.direct_play || arguments.size() != 2 ||
+            if (!result.managed_play || arguments.size() != 2 ||
                 !is(arguments[1].substr(0, folder.size()), folder)) throw usage_failure();
             result.launcher_data = arguments[1].substr(folder.size());
             if (!result.launcher_data.is_absolute()) throw Failure("--launcher-data requires an absolute path.");
         }
         return result;
     }
-    if (is(arguments.front(), "--return-profile")) {
+    const bool managed_return = is(arguments.front(), "--return-managed-profile");
+    if (managed_return || is(arguments.front(), "--return-profile")) {
         if (arguments.size() != 3 || arguments[2].empty()) throw usage_failure();
         result.return_root = arguments[1];
         if (!result.return_root.is_absolute()) throw usage_failure();
         for (const auto c : arguments[2]) {
             if (!(c == '-' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z'))) throw usage_failure();
             result.return_identity += static_cast<char>(c);
+        }
+        if (managed_return) {
+            // Shortcuts may supply the managed folder only on the command line.
+            // A return still has to match the original marker under lock.
+            result.launcher_data = result.return_root;
+            result.managed_play = true;
         }
         return result;
     }

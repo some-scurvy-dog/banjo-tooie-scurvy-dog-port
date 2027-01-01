@@ -40,10 +40,11 @@ Alpha 6 also offers two ways to keep a separate profile.
   or deleting the marker changes where the game looks for your progress.
 - **RecompLauncher** — In Easy Setup, select your original USA 1.0 `.z64`
   file. Setup checks the complete file. Keep it in place outside the game's
-  folder. If you move it, select it again. **Play** starts the game directly.
-  **Quit** ends the session. Use launcher-managed shortcuts for play time and
-  automatic save copies. Direct shortcuts use the same managed profile but
-  skip the launcher. Recreate a direct shortcut if you move the game or ROM.
+  folder. If you move it, select it again. **Play** opens the port's built-in launcher
+  with your ROM ready. Choose **Play** there to start the game. Use
+  launcher-managed shortcuts for play time and automatic save copies.
+  Direct shortcuts skip the RecompLauncher app and open the same built-in
+  menu with the same managed profile. Recreate a direct shortcut if you move the game or ROM.
 
 RecompLauncher supplies a separate data folder (normally `recompdata` in the
 game folder), even if `portable.txt` exists. The launcher can change internal
@@ -56,10 +57,9 @@ texture packs separately.
 standalone profile. RecompLauncher does not import them automatically.
 Start the game the same way as before to continue with those saves.
 
-Managed Play skips the built-in launcher. The texture-pack editor and the
-**Detailed F4 reports** switch are available before Play in the standalone
-launcher. Those changes apply to the standalone profile. The regular F4
-summary is available during managed play.
+In Alpha 6.1, you can manage texture packs and enable **Detailed F4 reports**
+before Play in either profile. When you start through RecompLauncher, use
+Easy Setup to change the ROM. The built-in **Managed ROM** row is read-only.
 
 A problem with a selected folder stops startup. The game won't quietly switch
 to another profile. Close other copies before playing. If you see a message
@@ -103,7 +103,7 @@ Settings, controls and Private Practice states are not carried over.
 
 Press Escape or your controller's **Menu** binding to open **Settings**.
 Press Escape or your **B** binding to go back. To end a session, choose **Game → Quit game** or
-**Game → Return to launcher** and confirm. Direct starts omit Return to launcher.
+**Game → Return to launcher** and confirm.
 The game continues while Settings is open. Close the menu and release held
 controls to resume input. Settings apply and save automatically.
 
@@ -287,9 +287,11 @@ restore an unbound menu action, use the mouse or keyboard in **Controls → Cont
 
 During ordinary play **Settings → Game → Return to launcher** ends the current
 session. Save in the game first. After closing the game and its files, the
-player reopens the launcher. Direct starts only offer Quit. Both in-game
-menu actions ask for confirmation with **Cancel** selected. You can also
-press Back or Escape to cancel. Unsaved progress is lost if you confirm.
+player reopens its built-in menu with the same profile. This also works
+when you start through RecompLauncher. To end the session and return to
+the external app, choose **Quit game** instead. Both in-game menu actions
+ask for confirmation with **Cancel** selected. You can also press Back or
+Escape to cancel. Unsaved progress is lost if you confirm.
 
 ## Reporting a problem
 

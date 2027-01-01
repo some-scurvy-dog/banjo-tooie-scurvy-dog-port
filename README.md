@@ -34,16 +34,15 @@ Windows x64 is the supported player platform.
 Linux source is retained but needs its own build and runtime qualification.
 macOS is not supported by this engine.
 
-## Alpha 6.0
+## Alpha 6.1
 
-The Windows x64 build uses version `0.1.0-alpha.6`. Back up your saves before
+The Windows x64 build uses version `0.1.0-alpha.6.1`. Back up your saves before
 upgrading. See the [release notes](docs/RELEASE_NOTES.md) for changes and limits.
 
 - Set up controllers and texture packs before starting the game.
 - [RecompLauncher](https://recomplauncher.com/game/banjo-tooie-scurvy-dog-port)
-  users can select their own USA 1.0 ROM in Easy Setup. Check that the
-  installed version is `0.1.0-alpha.6` before using these instructions.
-  Managed play uses a separate save folder.
+  users can select their own USA 1.0 ROM in Easy Setup. Play opens the
+  built-in launcher with that ROM ready. Managed saves stay separate.
 - Turn on optional right-stick camera control without replacing saved bindings.
 - Review unsaved progress warnings before quitting or returning to the launcher.
 - Use F3 for Details and F4 for a local issue report.

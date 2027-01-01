@@ -99,7 +99,7 @@ void draw(const host::Snapshot& snapshot) {
         const bool busy = importing.load(std::memory_order_acquire) || ready_to_play() || packs::view().busy;
         static int selected = 0; // Render-owner selection, never guest state.
         if (entering) selected = has_rom ? 0 : 1;
-        const char* labels[] = {"Play", "Import ROM", "Settings", "Mods", "Practice", "Quit"};
+        const char* labels[] = {"Play", import_rom ? "Import ROM" : "Managed ROM", "Settings", "Mods", "Practice", "Quit"};
         const char* descriptions[] = {
             "Continue to the game.",
             "Choose your Banjo-Tooie (USA) ROM. Your imported copy stays in this profile.",
@@ -108,7 +108,7 @@ void draw(const host::Snapshot& snapshot) {
             "Practice tools are not available in this menu yet.",
             "Close the application."
         };
-        const bool enabled[] = {!busy && has_rom, !busy, !busy, !busy, false, true};
+        const bool enabled[] = {!busy && has_rom, !busy && bool(import_rom), !busy, !busy, false, true};
         ImGui::PushStyleColor(ImGuiCol_ChildBg, tooie::ui::panel);
         ImGui::BeginChild("Launcher navigation", ImVec2(navigation_width, body_height), false,
             ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
@@ -173,7 +173,8 @@ void draw(const host::Snapshot& snapshot) {
         ImGui::SetCursorPosX(inset);
         ImGui::Dummy(ImVec2(0.f, 24.f));
         ImGui::SetCursorPosX(inset);
-        ImGui::TextDisabled(has_rom ? "ROM ready" : "No ROM imported");
+        const char* ready_text = import_rom ? "ROM ready" : "ROM ready via RecompLauncher";
+        ImGui::TextDisabled(has_rom ? ready_text : "No ROM imported");
         if (busy) {
             ImGui::SetCursorPosX(inset);
             ImGui::TextWrapped(ready_to_play() ? "Starting..." : "Importing...");

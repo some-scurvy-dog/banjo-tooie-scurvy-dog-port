@@ -131,7 +131,6 @@ void report_lifecycle_failure() noexcept {
 bool managed_storage = false;
 #ifdef BASELINE_PLAYER
 bool start_refused = false;
-std::function<void()> prepare_direct_start;
 recomp::mods::ModContentTypeId texture_content{};
 struct TexturePack { size_t order; std::filesystem::path path; };
 std::mutex texture_pack_mutex;
@@ -906,13 +905,12 @@ void set_report_at_script_end(bool enabled) {
 
 bool quit_was_requested() { return quit_published.load(std::memory_order_acquire); }
 #ifdef BASELINE_PLAYER
-void configure_managed_start(std::function<void()> prepare_direct_play) {
+void use_managed_cache() {
     managed_storage = true;
-    prepare_direct_start = std::move(prepare_direct_play);
 }
 
 // Main thread after the runtime scan, before a Play click prepares any saves.
-// The direct route and the actual handoff to the guest check the same selection.
+// QA and the actual handoff to the guest check the same selection.
 std::string pack_start_problem() {
     return packs::start_problem(texture_content.value);
 }
@@ -1323,7 +1321,6 @@ void update_gfx(void*) {
         try {
             const auto problem = pack_start_problem();
             if (!problem.empty()) throw std::runtime_error(problem);
-            if (prepare_direct_start) prepare_direct_start();
         } catch (const std::exception& error) {
             start_refused = true;
             ultramodern::error_handling::message_box(error.what());

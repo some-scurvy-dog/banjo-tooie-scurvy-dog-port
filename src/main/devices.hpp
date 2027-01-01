@@ -1,6 +1,5 @@
 #pragma once
 #include <filesystem>
-#include <functional>
 #include <string>
 #include "ultramodern/ultramodern.hpp"
 
@@ -15,7 +14,7 @@ bool close_devices();
 #ifdef BASELINE_PLAYER
 void register_texture_packs();
 std::string pack_start_problem();
-void configure_managed_start(std::function<void()> prepare_direct_play);
+void use_managed_cache();
 #endif
 void load_input_script(const std::filesystem::path& path);
 // QA only (--report-at-script-end yes): request the existing issue report once when the script completes.

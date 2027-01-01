@@ -105,12 +105,13 @@ struct Hasher {
 }
 
 namespace tooie::platform {
-void relaunch(const std::filesystem::path& profile, const std::string& identity) {
+void relaunch(const std::filesystem::path& profile, const std::string& identity, bool managed_play) {
     const auto executable=executable_path();
 #ifdef _WIN32
     // Both filenames are absolute and the profile has no trailing separator.
     const std::wstring token(identity.begin(), identity.end());
-    std::wstring command = L"\"" + executable.native() + L"\" --return-profile \"" +
+    const auto handoff = managed_play ? L"--return-managed-profile" : L"--return-profile";
+    std::wstring command = L"\"" + executable.native() + L"\" " + handoff + L" \"" +
         profile.native() + L"\" " + token;
     STARTUPINFOW startup{}; startup.cb=sizeof(startup);
     PROCESS_INFORMATION process{};
@@ -119,7 +120,7 @@ void relaunch(const std::filesystem::path& profile, const std::string& identity)
         throw std::system_error(GetLastError(),std::system_category(),"Could not return to launcher");
     CloseHandle(process.hThread); CloseHandle(process.hProcess);
 #else
-    execl(executable.c_str(), executable.c_str(), "--return-profile",
+    execl(executable.c_str(), executable.c_str(), managed_play ? "--return-managed-profile" : "--return-profile",
         profile.c_str(), identity.c_str(), static_cast<char*>(nullptr));
     throw std::system_error(errno,std::generic_category(),"Could not return to launcher");
 #endif

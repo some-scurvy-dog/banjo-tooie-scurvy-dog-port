@@ -165,11 +165,16 @@ ProfileLocation choose_location(const Arguments& arguments, const fs::path& exec
         // has only its arguments. Never silently select a different save root.
         if (managed && !managed->is_absolute())
             throw Failure("RECOMPLAUNCHER_DATA must name an absolute data folder.");
+        // Profile::root() on return no longer has a trailing separator.
+        const auto folder = [](const fs::path& path) {
+            const auto normal = path.lexically_normal();
+            return normal.has_filename() ? normal : normal.parent_path();
+        };
         if (managed && !arguments.launcher_data.empty() &&
-            managed->lexically_normal() != arguments.launcher_data.lexically_normal())
+            folder(*managed) != folder(arguments.launcher_data))
             throw Failure("--launcher-data and RECOMPLAUNCHER_DATA specify different folders.");
-        location = {Location::Managed, managed.value_or(arguments.launcher_data).lexically_normal()};
-    } else if (arguments.direct_play) {
+        location = {Location::Managed, folder(managed.value_or(arguments.launcher_data))};
+    } else if (arguments.managed_play) {
         throw Failure("--play-rom requires a managed folder from RECOMPLAUNCHER_DATA or --launcher-data.");
     } else {
         if (!executable.is_absolute()) throw Failure("Cannot find the player folder.");

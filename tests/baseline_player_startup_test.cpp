@@ -167,13 +167,13 @@ void save_selection(const fs::path& root) {
     namespace storage = tooie::save_persistence;
     const auto input = root.parent_path() / L"external \u65e5.z64";
     const auto setup = parse_arguments({L"--check-rom=" + input.native()});
-    check(setup.check_rom && !setup.qa && !setup.direct_play && setup.rom == input,
+    check(setup.check_rom && !setup.qa && !setup.managed_play && setup.rom == input,
         "setup checks the Unicode path without starting play");
     check(refused([] { parse_arguments({L"--check-rom="}); }), "empty setup path refused");
     check(refused([] { parse_arguments({L"--check-rom=x", L"--play-rom=y"}); }), "mixed setup and play refused");
     check(refused([] { parse_arguments({L"--check-rom=x", L"--profile-dir", L"qa"}); }), "mixed setup and QA refused");
     const auto direct = parse_arguments({L"--play-rom=" + input.native()});
-    check(direct.direct_play && !direct.check_rom && !direct.qa && direct.seconds == 0 && direct.rom == input,
+    check(direct.managed_play && !direct.check_rom && !direct.qa && direct.seconds == 0 && direct.rom == input,
         "managed play is untimed and preserves Unicode");
     check(refused([&] { choose_location(direct, input, std::nullopt); }), "direct play requires a managed root");
     const auto folder = fs::absolute(root.parent_path() / L"shortcut \u65e5");
@@ -184,6 +184,25 @@ void save_selection(const fs::path& root) {
     check(choose_location(shortcut, input, folder).root == folder, "matching managed paths agreed");
     check(refused([&] { choose_location(shortcut, input, folder.parent_path()); }),
         "contradictory managed paths refused");
+    std::optional<Profile> held(Profile::acquire(selected.root, selected.kind));
+    return_to_launcher(held, [&](const fs::path& target, const std::string& identity) {
+        const auto child = parse_arguments({L"--return-managed-profile", target.native(),
+            std::wstring(identity.begin(), identity.end())});
+        check(child.managed_play && child.rom.empty() && !child.qa, "managed return reuses the stored ROM");
+        const auto resumed = choose_location(child, input, std::nullopt);
+        check(resumed.kind == Location::Managed && resumed.root == folder &&
+            choose_location(child, input, folder).root == folder, "shortcut and launcher return to the same root");
+        check(choose_location(child, input, folder / L"").root == folder,
+            "managed return accepts the original folder with a trailing separator");
+        check(refused([&] { choose_location(child, input, folder.parent_path()); }),
+            "managed return refuses conflicting launcher data");
+        check(refused([&] { Profile::acquire(resumed.root, resumed.kind, child.return_identity + "0"); }),
+            "managed return checks marker identity");
+        const auto next = Profile::acquire(resumed.root, resumed.kind, child.return_identity);
+        check(next.identity() == identity, "return child acquires managed profile after unlock");
+    });
+    check(refused([] { parse_arguments({L"--return-managed-profile", L"relative", L"managed-1"}); }),
+        "managed return requires an absolute path");
     check(refused([] { parse_arguments({L"--play-rom=x", L"--launcher-data=relative"}); }),
         "relative shortcut location refused");
     check(refused([] { parse_arguments({L"--play-rom=x", L"--launcher-data="}); }),
@@ -372,7 +391,7 @@ int main(int argc, char** argv) try {
         L"--rom", L"x.z64", L"--input-script", L"opening.tape", L"--game-window", L"hidden"};
     const auto new_file = parse_arguments(opening);
     check(new_file.qa && new_file.game_hidden && new_file.game_test.empty() && new_file.import_save.empty() &&
-          new_file.seconds == 180 && !new_file.direct_play, "bounded hidden script starts a fresh QA file");
+          new_file.seconds == 180 && !new_file.managed_play, "bounded hidden script starts a fresh QA file");
     for (unsigned i : {0u, 2u, 4u, 6u}) {
         auto missing = opening;
         missing.erase(missing.begin() + i, missing.begin() + i + 2);

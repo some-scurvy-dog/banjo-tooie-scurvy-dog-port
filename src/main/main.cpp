@@ -30,6 +30,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
@@ -235,7 +236,7 @@ int main(int argc, char** argv) {
         }
         const auto& player_profile = locked_profile.emplace(baseline::player::Profile::acquire(
             location.root, location.kind, player_arguments.return_identity));
-        if (player_arguments.direct_play)
+        if (player_arguments.managed_play && !player_arguments.rom.empty())
             baseline::player::check_direct_rom(player_arguments.rom, player_profile.storage());
         baseline::player::open_log(player_profile.root());
         baseline::issue_evidence::start(player_profile.storage(), baseline::player::build::version,
@@ -285,16 +286,20 @@ int main(int argc, char** argv) {
             {section_table, ARRLEN(section_table), num_sections},
             {overlay_sections_by_index, ARRLEN(overlay_sections_by_index)});
         auto game_id = game.game_id;
-        const bool direct = player_arguments.qa || player_arguments.direct_play;
+        // Only QA bypasses the launcher. Easy Setup owns the managed ROM selection.
+        const bool managed_play = player_arguments.managed_play;
+        const bool show_launcher = !player_arguments.qa;
         // An explicit ROM must succeed, even if a previous one is available.
-        // Direct launches never open the ordinary launcher's picker.
         if (!player_arguments.rom.empty()) {
             const auto problem = rom_problem(player_arguments.rom, game_id);
             if (!problem.empty()) throw baseline::player::Failure(problem);
             std::fprintf(stderr, "player ROM accepted: %s\n", baseline::player::utf8(player_arguments.rom).c_str());
         }
         recomp::check_all_stored_roms();
-        if (direct && !recomp::is_rom_valid(game_id)) {
+        const bool rom_ready = recomp::is_rom_valid(game_id);
+        if (!rom_ready && (managed_play || player_arguments.qa)) {
+            if (managed_play)
+                throw baseline::player::Failure("The managed ROM could not be verified. Run Easy Setup again in RecompLauncher.");
             if (player_arguments.rom.empty())
                 throw baseline::player::Failure("QA run has no valid stored ROM; pass --rom FILE.");
             throw baseline::player::Failure("The imported ROM could not be verified in the profile folder.");
@@ -302,8 +307,9 @@ int main(int argc, char** argv) {
         const auto prepare_play = [player_arguments, root = options.profile, kind = location.kind] {
             baseline::player::prepare_saves(player_arguments, root, kind);
         };
-        baseline::launcher::initialize(!direct, recomp::is_rom_valid(game_id),
-            [game_id]() mutable -> baseline::launcher::ImportResult {
+        std::function<baseline::launcher::ImportResult()> import_rom;
+        if (!managed_play) {
+            import_rom = [game_id]() mutable -> baseline::launcher::ImportResult {
                 const auto candidate = baseline::player::pick_rom();
                 if (!candidate) return {recomp::is_rom_valid(game_id), "ROM import cancelled."};
                 const auto problem = rom_problem(*candidate, game_id);
@@ -312,7 +318,9 @@ int main(int argc, char** argv) {
                 if (!problem.empty()) return {available, problem};
                 if (!available) return {false, "The ROM could not be stored. Check free space and profile permissions."};
                 return {true, "ROM imported. Ready to play."};
-            },
+            };
+        }
+        baseline::launcher::initialize(show_launcher, rom_ready, std::move(import_rom),
             [prepare_play] {
                 // Reject before offering saves or committing the irreversible Play click.
                 const auto problem = baseline::pack_start_problem();
@@ -322,10 +330,7 @@ int main(int argc, char** argv) {
         if (player_arguments.qa) prepare_play(); // Preserve early QA --import-save.
         if (location.kind == Location::Managed) {
             std::filesystem::create_directories(options.profile / "cache");
-            // A disabled launcher never consumes its Play callback. For a direct
-            // start the SDL owner runs it after the pack scan and initial VI.
-            if (player_arguments.direct_play) baseline::configure_managed_start(prepare_play);
-            else baseline::configure_managed_start({});
+            baseline::use_managed_cache();
         }
         if (!options.run) {
             std::fprintf(stderr, "baseline admission complete; no runtime started\n");
@@ -338,7 +343,7 @@ int main(int argc, char** argv) {
         session.devices_opening = true;
         const auto handle = baseline::open_devices(options.profile, options.api, options.manual ? 0 : options.seconds,
             options.render_mode, player_arguments.game_rate, player_arguments.game_trot_toggle, player_arguments.game_hidden);
-        if (player_arguments.direct_play) {
+        if (managed_play) {
             const auto& settings = baseline::host::latched_preferences();
             std::fprintf(stderr, "managed start requested_resolution=%d requested_fullscreen=%d requested_master_volume=%d\n",
                 settings.resolution, settings.fullscreen, settings.master_volume);
@@ -423,9 +428,11 @@ int main(int argc, char** argv) {
         if (!session.window_ok || !progress_saved || !session.settings_saved || !session.packs_saved ||
             runtime_error_reported.load(std::memory_order_relaxed) || tooie::lifecycle::failure())
             return 1;
-        if (return_requested && !direct) {
+        if (return_requested && show_launcher) {
             try {
-                baseline::player::return_to_launcher(locked_profile, tooie::platform::relaunch);
+                baseline::player::return_to_launcher(locked_profile, [managed_play](const auto& root, const auto& identity) {
+                    tooie::platform::relaunch(root, identity, managed_play);
+                });
             } catch (const std::exception& error) {
                 baseline::player::show_error(std::string("The player closed, but the launcher could not reopen.\n\n") + error.what());
                 return 1;

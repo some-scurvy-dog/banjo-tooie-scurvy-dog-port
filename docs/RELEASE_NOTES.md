@@ -1,5 +1,13 @@
 # Release notes
 
+## Banjo Tooie: Scurvy Dog Port Alpha 6.1
+
+Windows x64 · `0.1.0-alpha.6.1`
+
+### What changed
+
+- RecompLauncher now opens the built-in launcher with your ROM ready. You can change settings, manage texture packs and return to the launcher during play. Your existing RecompLauncher saves and bindings stay in place.
+
 ## Banjo Tooie: Scurvy Dog Port Alpha 6.0
 
 Windows x64 · `0.1.0-alpha.6`

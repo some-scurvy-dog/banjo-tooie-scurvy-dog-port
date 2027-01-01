@@ -1,5 +1,5 @@
-Banjo-Tooie: Scurvy Dog Port 0.1.0-alpha.6 - Windows x64
-=======================================================
+Banjo-Tooie: Scurvy Dog Port 0.1.0-alpha.6.1 - Windows x64
+=========================================================
 
 Unofficial PC port of Banjo-Tooie. Back up your saves before switching versions.
 Default storage uses the same folder as Alpha 5.
@@ -23,8 +23,9 @@ The default folder is %LOCALAPPDATA%\BanjoTooieScurvyDogPort.
 For portable play, create an empty portable.txt beside the EXE before first
 launch in a fresh writable folder. Keep that folder private and backed up.
 In RecompLauncher, run Easy Setup with your USA 1.0 .z64 file. Keep it in
-place for Play. The game starts directly and keeps separate progress and
-settings in recompdata. Quit the game before changing launcher settings or
+place for Play. The built-in launcher opens with the ROM ready. Return to
+launcher reopens that menu with the same saves and settings in recompdata.
+Quit the player before changing settings in RecompLauncher or
 restoring a backup. Only the default profile offers the older save imports.
 
 If the default profile is selected and its folder does not exist yet,

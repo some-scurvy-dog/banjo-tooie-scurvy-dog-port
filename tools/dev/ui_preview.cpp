@@ -246,7 +246,7 @@ void preview(const std::filesystem::path& directory,const std::string& font_path
     io.Fonts->SetTexID(reinterpret_cast<ImTextureID>(uintptr_t(1)));
     auto snapshot=representative_snapshot();
     snapshot.width=int(size.x); snapshot.height=int(size.y);
-    baseline::launcher::initialize(true,true,{});
+    baseline::launcher::initialize(true, true, [] { return baseline::launcher::ImportResult{true, {}}; });
     for (const char* page:{"launcher","settings","details"}) {
         snapshot.menu=std::string(page)=="settings";
         for (int frame=0;frame<5;++frame) {
