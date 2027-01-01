@@ -4,7 +4,13 @@
 #include "main/frontend_render.hpp"
 #include "game/presentation_config.hpp"
 #include "main/settings_menu.hpp"
+#include "main/launcher_menu.hpp"
+#include "main/details_overlay.hpp"
+#include "main/ui_font.hpp"
 #include "minimum_host.hpp"
+#if BASELINE_PLAYER
+#include "issue_evidence.hpp"
+#endif
 #include "gui/rt64_inspector.h"
 #include "hle/rt64_application.h"
 #include "rhi/rt64_render_hooks.h"
@@ -16,6 +22,7 @@
 #endif
 #include <algorithm>
 #include <atomic>
+#include <cfloat>
 #include <cstdint>
 #include <cstdio>
 #include <memory>
@@ -40,6 +47,7 @@ std::shared_ptr<const Owners> published;
 std::unique_ptr<RT64::Inspector> inspector;
 bool failed = false;         // Sticky menu failure; cleared only by Deinit.
 bool was_suppressed = false; // Suppression state of the previously drawn snapshot.
+MenuNavigation navigation;
 bool actual_vsync = true;    // Swap-chain VSync as of the last Draw; Deinit does not reset it.
 int last_vsync = -2;         // Last request passed to the VSync setter; -2 before any.
 Status sync_status = Status::Pending;
@@ -55,52 +63,6 @@ void fail_once(const char* reason) noexcept {
     }
     failed = true;
     publish_ready(false);
-}
-
-// Translates the SDL owner's menu gamepad sample into ImGui navigation keys.
-// A suppressed snapshot reports no gamepad and releases every button and axis.
-void apply_gamepad(const Snapshot& snapshot) {
-    auto& io = ImGui::GetIO();
-    const auto& pad = snapshot.gamepad;
-    const bool connected = pad.connected && !snapshot.suppressed;
-    if (connected) {
-        io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
-    } else {
-        io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
-    }
-
-    const uint32_t buttons = connected ? pad.buttons : 0;
-    const auto button = [&](SDL_GameControllerButton key, ImGuiKey target) {
-        io.AddKeyEvent(target, (buttons & (1u << key)) != 0);
-    };
-    button(SDL_CONTROLLER_BUTTON_START, ImGuiKey_GamepadStart);
-    button(SDL_CONTROLLER_BUTTON_BACK, ImGuiKey_GamepadBack);
-    button(SDL_CONTROLLER_BUTTON_X, ImGuiKey_GamepadFaceLeft);
-    button(SDL_CONTROLLER_BUTTON_B, ImGuiKey_GamepadFaceRight);
-    button(SDL_CONTROLLER_BUTTON_Y, ImGuiKey_GamepadFaceUp);
-    button(SDL_CONTROLLER_BUTTON_A, ImGuiKey_GamepadFaceDown);
-    button(SDL_CONTROLLER_BUTTON_DPAD_LEFT, ImGuiKey_GamepadDpadLeft);
-    button(SDL_CONTROLLER_BUTTON_DPAD_RIGHT, ImGuiKey_GamepadDpadRight);
-    button(SDL_CONTROLLER_BUTTON_DPAD_UP, ImGuiKey_GamepadDpadUp);
-    button(SDL_CONTROLLER_BUTTON_DPAD_DOWN, ImGuiKey_GamepadDpadDown);
-    button(SDL_CONTROLLER_BUTTON_LEFTSHOULDER, ImGuiKey_GamepadL1);
-    button(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, ImGuiKey_GamepadR1);
-    button(SDL_CONTROLLER_BUTTON_LEFTSTICK, ImGuiKey_GamepadL3);
-    button(SDL_CONTROLLER_BUTTON_RIGHTSTICK, ImGuiKey_GamepadR3);
-
-    // Deflection inside the dead zone is ignored; the remaining range maps to 0..1.
-    const auto analog = [&](ImGuiKey key, float value) {
-        constexpr float dead_zone = .18f;
-        constexpr float live_range = .82f;
-        const float strength = value <= dead_zone ? 0.f : std::clamp((value - dead_zone) / live_range, 0.f, 1.f);
-        io.AddKeyAnalogEvent(key, strength > 0, strength);
-    };
-    const float x = connected ? pad.left_x : 0.f;
-    const float y = connected ? pad.left_y : 0.f;
-    analog(ImGuiKey_GamepadLStickLeft, -x);
-    analog(ImGuiKey_GamepadLStickRight, x);
-    analog(ImGuiKey_GamepadLStickUp, -y);
-    analog(ImGuiKey_GamepadLStickDown, y);
 }
 
 // Uploads the default font through the selected graphics backend. On failure
@@ -155,8 +117,21 @@ bool initialize_once(const Owners& owners) {
         io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad |
             ImGuiConfigFlags_NoMouseCursorChange;
 
-        if (!io.Fonts->AddFontDefault()) {
+        ImFontConfig font;
+        font.SizePixels = 18.f;
+        font.FontDataOwnedByAtlas = false;
+        io.FontDefault = io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(tooie::ui::font_data),
+                int(tooie::ui::font_size), font.SizePixels, &font);
+        if (!io.FontDefault) {
             fail_once("font creation failed");
+            return false;
+        }
+        // The settings screen scales up to large windows. Rasterize its larger
+        // text once rather than magnifying the small default font texture.
+        font.SizePixels = 48.f;
+        if (!io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(tooie::ui::font_data),
+                int(tooie::ui::font_size), font.SizePixels, &font)) {
+            fail_once("settings font creation failed");
             return false;
         }
         // Existing backend Vulkan error reporting remains authoritative; TexID is
@@ -195,6 +170,9 @@ void reconcile_vsync(plume::RenderSwapChain& swap_chain) {
         }
     }
     actual_vsync = swap_chain.isVsyncEnabled();
+#if BASELINE_PLAYER
+    issue_evidence::observe_vsync(actual_vsync, sync_status == Status::Pending);
+#endif
 }
 
 bool is_keyboard_event(const SDL_Event& event) {
@@ -214,14 +192,29 @@ void forward_input(RenderInput& input) {
     }
     was_suppressed = snapshot.suppressed;
 
-    io.AddFocusEvent(snapshot.focused);
     for (auto& event : input.events) {
+        if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+            // A connected pad keeps ImGui navigation active in the background.
+            // Release desktop input explicitly without re-pressing a held pad
+            // button on the next snapshot.
+            io.ClearEventsQueue();
+            for (int key = ImGuiKey_Tab; key < ImGuiKey_GamepadStart; ++key)
+                io.AddKeyEvent(ImGuiKey(key), false);
+            io.AddKeyEvent(ImGuiMod_Ctrl, false);
+            io.AddKeyEvent(ImGuiMod_Shift, false);
+            io.AddKeyEvent(ImGuiMod_Alt, false);
+            io.AddKeyEvent(ImGuiMod_Super, false);
+            io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+            for (int button = 0; button < ImGuiMouseButton_COUNT; ++button)
+                io.AddMouseButtonEvent(button, false);
+        }
         if (snapshot.suppressed && is_keyboard_event(event)) {
             continue;
         }
         inspector->handleSdlEvent(&event);
     }
-    apply_gamepad(snapshot);
+    // Apply menu navigation after the backend's window focus events.
+    navigation.apply(snapshot, input.pad_presses);
 }
 
 void draw(plume::RenderCommandList* list, plume::RenderFramebuffer* framebuffer) {
@@ -244,6 +237,7 @@ void draw(plume::RenderCommandList* list, plume::RenderFramebuffer* framebuffer)
         publish_ready(false);
         return;
     }
+    details::note_render();
 
     // A failed initialization already withdrew readiness through fail_once.
     if (!initialize_once(*owners)) {
@@ -258,7 +252,14 @@ void draw(plume::RenderCommandList* list, plume::RenderFramebuffer* framebuffer)
     forward_input(input);
 
     inspector->newFrame(owners->worker);
-    draw_menu(snapshot);
+    // Let settings observe its closed frames too, so reopening from the
+    // launcher resets initial navigation focus through its normal lifecycle.
+    draw_menu(snapshot, launcher::active());
+    if (launcher::active() && !snapshot.menu) {
+        launcher::draw(snapshot);
+    } else if (!launcher::active() && !snapshot.menu && snapshot.details) {
+        details::draw(snapshot.player_details);
+    }
     inspector->endFrame();
     inspector->draw(list);
 
@@ -273,6 +274,7 @@ void deinit() {
     inspector.reset();
     failed = false;
     was_suppressed = false;
+    navigation = {};
     last_vsync = -2;
     sync_status = Status::Pending;
     config_status = Status::Pending;

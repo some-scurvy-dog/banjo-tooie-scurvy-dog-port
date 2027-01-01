@@ -1529,12 +1529,11 @@ void tooieScreenXTraceArm() noexcept {
 void tooieMatrixTraceFrame(const WorkloadQueue &queue, const GameFrame &curFrame,
     const GameFrame &prevFrame, float curFrameWeight, float prevFrameWeight,
     bool projectionsProcessed, bool transformsProcessed) noexcept {
-    // F4 player correspondence (rt64_player_rows.hpp): every presentation, before every gate below.
+    // Only sessions that enabled detail collect the player rows.
     tracePlayerRows(queue, curFrame, prevFrame, curFrameWeight, prevFrameWeight,
         projectionsProcessed, transformsProcessed);
-    // L05 F4 run (bridge-domain +129, player_boundary.c): ONE bounded run per session, started by the first accepted
-    // F4 (tooieL05BridgeArm), independent of TOOIE_MATRIX_TRACE. Every presentation of the run is counted; F4 presses
-    // during or after it neither restart nor queue another. Each workload is counted once by its monotonic workload ID
+    // The separate developer bridge trace (domain +129) runs at most once per session.
+    // F4 never arms it. Each workload is counted once by its monotonic workload ID
     // (rt64_state.cpp State::advanceWorkload); a skipped ID, out-of-queue index, out-of-order workload or unresolvable
     // group is coverage this counter did not see. complete=1 only on the run's last presentation with presentations,
     // workloads and player worlds above zero and every coverage loss zero. Diagnostic only; BK has no counterpart.

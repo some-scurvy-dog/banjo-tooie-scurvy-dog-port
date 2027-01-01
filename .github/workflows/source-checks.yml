@@ -4,9 +4,64 @@ permissions:
   contents: read
 jobs:
   source:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Check source syntax, dependency pins, and upload exclusions
         run: python3 tools/check_repository.py
+      - name: Check input preparation with temporary files
+        run: |
+          python3 -I tests/bootstrap_header_view_test.py
+          python3 -I tests/generate_local_player_mode_test.py .
+          python3 -I tests/setup_inputs_test.py
+
+  generators:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            python: python
+          - os: ubuntu-24.04
+            python: python3
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Prepare only the public translation tools
+        run: |
+          uname -a
+          git --version
+          cmake --version
+          ninja --version
+          ${{ matrix.python }} --version
+          test ! -e build/native-codegen
+          ${{ matrix.python }} tools/bootstrap_dependencies.py --only n64recomp_codegen
+          ${{ matrix.python }} tools/bootstrap_dependencies.py --only n64recomp_codegen --verify
+      - name: Build the Windows x64 generators
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'The Visual C++ tools are unavailable.' }
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          .\tools\build_native_codegen.ps1
+      - name: Build the Linux x64 generators
+        if: runner.os == 'Linux'
+        run: |
+          c++ --version
+          cmake -S deps/N64Recomp-codegen -B build/native-codegen -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/native-codegen --target N64RecompCLI RSPRecomp --parallel 2
+      - name: Check both tools and the selected dependency revision
+        run: |
+          ${{ matrix.python }} -I tests/check_public_tools.py
+          git diff --exit-code HEAD --

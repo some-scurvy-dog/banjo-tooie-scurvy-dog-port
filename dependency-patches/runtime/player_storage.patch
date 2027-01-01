@@ -1,0 +1,188 @@
+--- a/librecomp/include/librecomp/game.hpp
++++ b/librecomp/include/librecomp/game.hpp
+@@ -81,7 +81,8 @@
+         IncorrectRom,
+         NotYet,
+         IncorrectVersion,
+-        OtherError
++        OtherError,
++        FailedToStore
+     };
+     void register_config_path(std::filesystem::path path);
+     std::filesystem::path get_config_path();
+--- a/librecomp/src/recomp.cpp
++++ b/librecomp/src/recomp.cpp
+@@ -5,6 +5,7 @@
+ #include <cstring>
+ #include <memory>
+ #include <cmath>
++#include <algorithm>
+ #include <unordered_map>
+ #include <unordered_set>
+ #include <fstream>
+@@ -169,43 +170,56 @@
+ }
+ 
+ static std::vector<uint8_t> read_file(const std::filesystem::path& path) {
+-    std::vector<uint8_t> ret;
+-
+-    std::ifstream file{ path, std::ios::binary};
+-
+-    if (file.good()) {
+-        file.seekg(0, std::ios::end);
+-        ret.resize(file.tellg());
+-        file.seekg(0, std::ios::beg);
+-
+-        file.read(reinterpret_cast<char*>(ret.data()), ret.size());
+-    }
+-
+-    return ret;
+-}
+-
+-bool write_file(const std::filesystem::path& path, const std::vector<uint8_t>& data) {
+-    std::ofstream out_file{ path, std::ios::binary };
+-
+-    if (!out_file.good()) {
+-        return false;
+-    }
+-
+-    out_file.write(reinterpret_cast<const char*>(data.data()), data.size());
+-
+-    return true;
++    std::error_code error;
++    if (!std::filesystem::is_regular_file(path, error)) return {};
++    std::ifstream file{ path, std::ios::binary | std::ios::ate };
++    const std::streamoff size = file.tellg();
++    if (size <= 0 || !file.seekg(0)) return {};
++
++    std::vector<uint8_t> bytes(static_cast<size_t>(size));
++    if (!file.read(reinterpret_cast<char*>(bytes.data()), size) ||
++            file.peek() != std::char_traits<char>::eof() || file.bad()) {
++        return {};
++    }
++    return bytes;
++}
++
++static bool store_rom(const std::filesystem::path& path, const std::filesystem::path& source,
++                      const std::vector<uint8_t>& data) {
++    // Opening an existing ROM for validation must never truncate it. Never
++    // take ownership of a staging file left by another or interrupted write.
++    std::error_code error;
++    const auto status = std::filesystem::symlink_status(path, error);
++    if (error && error != std::errc::no_such_file_or_directory) return false;
++    if (std::filesystem::exists(status)) {
++        if (!std::filesystem::is_regular_file(status)) return false;
++        if (read_file(path) == data) return true;
++        // A byte-swapped dump may itself occupy the destination. Never
++        // normalize the selected input in place, even through another name.
++        if (std::filesystem::equivalent(source, path, error) || error) return false;
++    }
++
++    auto temporary = path;
++    temporary += ".new";
++#ifdef _WIN32
++    auto* output = _wfopen(temporary.c_str(), L"wbx");
++#else
++    auto* output = std::fopen(temporary.c_str(), "wbx");
++#endif
++    if (!output) return false;
++    const bool complete = std::fwrite(data.data(), 1, data.size(), output) == data.size();
++    const bool closed = std::fclose(output) == 0;
++    if (complete && closed && read_file(temporary) == data) {
++        std::filesystem::rename(temporary, path, error);
++        if (!error) return true;
++    }
++    std::filesystem::remove(temporary, error);
++    return false;
+ }
+ 
+ bool check_stored_rom(const recomp::GameEntry& game_entry) {
+-    std::vector stored_rom_data = read_file(config_path / game_entry.stored_filename());
+-
+-    if (!check_hash(stored_rom_data, game_entry.rom_hash)) {
+-        // Incorrect hash, remove the stored ROM file if it exists.
+-        std::filesystem::remove(config_path / game_entry.stored_filename());
+-        return false;
+-    }
+-
+-    return true;
++    const auto data = read_file(config_path / game_entry.stored_filename());
++    return !data.empty() && check_hash(data, game_entry.rom_hash);
+ }
+ 
+ static std::unordered_set<std::u8string> valid_game_roms;
+@@ -215,6 +229,7 @@
+ }
+ 
+ void recomp::check_all_stored_roms() {
++    valid_game_roms.clear();
+     for (const auto& cur_rom_entry: game_roms) {
+         if (check_stored_rom(cur_rom_entry.second)) {
+             valid_game_roms.insert(cur_rom_entry.first);
+@@ -231,9 +246,8 @@
+     
+     std::vector<uint8_t> stored_rom_data = read_file(config_path / find_it->second.stored_filename());
+ 
+-    if (!check_hash(stored_rom_data, find_it->second.rom_hash)) {
+-        // The ROM no longer has the right hash, delete it.
+-        std::filesystem::remove(config_path / find_it->second.stored_filename());
++    if (stored_rom_data.empty() || !check_hash(stored_rom_data, find_it->second.rom_hash)) {
++        valid_game_roms.erase(game_id);
+         return false;
+     }
+ 
+@@ -372,6 +386,10 @@
+ 
+     if (rom_data.empty()) {
+         return recomp::RomValidationError::FailedToOpen;
++    }
++
++    if (rom_data.size() < 0x20 + std::max<size_t>(19, game_entry.internal_name.size())) {
++        return recomp::RomValidationError::NotARom;
+     }
+ 
+     // Pad the rom to the nearest multiple of 4 bytes.
+@@ -407,8 +425,12 @@
+         }
+     }
+ 
+-    write_file(config_path / game_entry.stored_filename(), rom_data);
+-    
++    if (!store_rom(config_path / game_entry.stored_filename(), rom_path, rom_data)) {
++        valid_game_roms.erase(game_id);
++        return recomp::RomValidationError::FailedToStore;
++    }
++    valid_game_roms.insert(game_id);
++
+     return recomp::RomValidationError::Good;
+ }
+ 
+--- a/librecomp/src/pi.cpp
++++ b/librecomp/src/pi.cpp
+@@ -1,6 +1,7 @@
+ #include "runtime_lifecycle.hpp"
+ #include "runtime_save_root.hpp"
+ #include "save_persistence.hpp"
++#include <stdexcept>
+ #include <memory>
+ #include <fstream>
+ #include <array>
+@@ -274,7 +275,17 @@
+ 
+     save_context.save_buffer.resize(get_save_size(recomp::get_save_type()));
+ 
+-    read_save_file();
++    // The selected player validates the exact profile again at consumption.
++    // A refused read goes through the existing startup failure path, before
++    // a saver or guest entrypoint can write a blank EEPROM over the profile.
++    if (tooie::save_persistence::expected_save_set) {
++        const auto reader = tooie::save_persistence::read_initial_save;
++        if (!reader) throw std::runtime_error("Missing player save reader");
++        reader(get_save_file_path(), save_context.save_buffer);
++    }
++    else {
++        read_save_file();
++    }
+ 
+     save_context.saving_thread = std::thread{saving_thread_func, PASS_RDRAM};
+ }

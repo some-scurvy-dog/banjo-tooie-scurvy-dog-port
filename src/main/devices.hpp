@@ -1,5 +1,7 @@
 #pragma once
 #include <filesystem>
+#include <functional>
+#include <string>
 #include "ultramodern/ultramodern.hpp"
 
 // Device session for the baseline engine; host/player builds also drive the minimum host
@@ -7,10 +9,13 @@
 namespace baseline {
 enum class RenderMode { Original, Display };
 ultramodern::renderer::WindowHandle open_devices(const std::filesystem::path& root,
-    ultramodern::renderer::GraphicsApi api, unsigned seconds, RenderMode render_mode);
-void close_devices();
+    ultramodern::renderer::GraphicsApi api, unsigned seconds, RenderMode render_mode, int qa_rate, bool qa_trot_toggle,
+    bool qa_hidden = false);
+bool close_devices();
 #ifdef BASELINE_PLAYER
 void register_texture_packs();
+std::string pack_start_problem();
+void configure_managed_start(std::function<void()> prepare_direct_play);
 #endif
 void load_input_script(const std::filesystem::path& path);
 // QA only (--report-at-script-end yes): request the existing issue report once when the script completes.

@@ -87,8 +87,9 @@ bool merge_legacy(const std::filesystem::path& file, bool override_existing = fa
         return !std::filesystem::exists(file, error) && !error;
     }
     try {
-        nlohmann::json old;
-        input >> old;
+        // Reject trailing garbage too. Never merge a partial primary as a valid file.
+        auto old = nlohmann::json::parse(input);
+        if (input.bad()) return false;
         if (old.is_object()) {
             if (old.contains("storage") && old["storage"].is_object()) old = old["storage"];
             for (auto it = old.begin(); it != old.end(); ++it) {
@@ -138,6 +139,10 @@ template <typename T> void write(std::string_view id, T value) {
 }
 
 namespace tooie::frontend::settings {
+bool has_unsaved_changes() {
+    std::lock_guard lock(mutex);
+    return dirty;
+}
 std::string_view recovery_notice() {
     std::lock_guard lock(mutex);
     if (write_blocked)
@@ -181,6 +186,8 @@ void initialize(const std::filesystem::path& config_root) {
     migrate_legacy_labels();
     dirty = false;
     establish_pacing_defaults();
+    // Defaults are for the current session only while recovery blocks writes.
+    if (write_blocked) dirty = false;
 }
 bool flush(bool periodic) {
     std::lock_guard lock(mutex);
@@ -196,7 +203,8 @@ bool flush(bool periodic) {
     };
     try {
         std::filesystem::create_directories(path.parent_path()); // Throws -> failed().
-        const auto temp = path.string() + ".tmp";
+        auto temp = path;
+        temp += ".tmp";
         {
             std::ofstream output(temp, std::ios::trunc);
             output << values.dump(2) << '\n'; // dump may throw -> failed().
@@ -209,7 +217,8 @@ bool flush(bool periodic) {
             // Fallback when the direct replace fails (for example a primary held open without
             // delete sharing). The existing .bak is replaced only after the new primary is in
             // place, and is never touched while the primary is absent: it may be the last copy.
-            const auto backup = path.string() + ".bak";
+            auto backup = path;
+            backup += ".bak";
             std::error_code status_error;
             const bool primary_present = std::filesystem::exists(path, status_error);
             if (status_error) return failed();
@@ -218,7 +227,8 @@ bool flush(bool periodic) {
                 std::filesystem::rename(temp, path, error);
                 if (error) return failed();             // Backup untouched.
             } else {
-                const auto previous = path.string() + ".bak.tmp";
+                auto previous = path;
+                previous += ".bak.tmp";
                 std::filesystem::rename(path, previous, error);
                 if (error) return failed();             // Primary and backup untouched.
                 std::filesystem::rename(temp, path, error);

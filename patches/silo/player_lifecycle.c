@@ -1,6 +1,7 @@
 /* Reconstructed original initialization and inherited destruction flow.
  * Port-owned retirement additions are marked below. */
 #include "silo_bridge.h"
+#include "details_hooks.h"
 #if !defined(TOOIE_BACKPACK621) || (TOOIE_BACKPACK621 != 0 && TOOIE_BACKPACK621 != 1)
 #error Explicit boolean TOOIE_BACKPACK621 selection required
 #endif
@@ -108,6 +109,8 @@ SI void player_lifecycle(u8* self, u32 complete) {
  * @recomp CPU625/Backpack/Trot retirements and player_lifecycle begin/end
  * are port additions; original call/store and body-reload order stays intact. */
 PATCH void func_80092898(u8* self) {
+    tooie_details_retire(self);
+    tooie_orbit_retire(self);
 #if TOOIE_CPU625 && TOOIE_LIFECYCLE_ROW_RETIRES
     tooie_cpu625_retire((u32)self, 0u, 3u);
 #endif
@@ -171,6 +174,8 @@ PATCH void func_80092898(u8* self) {
 /* Original core2/1ECD170 C destruction flow, re-expressed in this guest ABI.
  * @recomp The retirement prelude and player_lifecycle call are port additions. */
 PATCH void func_800F3880(u8* self) {
+    tooie_details_retire(self);
+    tooie_orbit_retire(self);
 #if TOOIE_CPU625 && TOOIE_LIFECYCLE_ROW_RETIRES
     tooie_cpu625_retire((u32)self, 0u, 4u);
 #endif

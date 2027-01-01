@@ -1,4 +1,5 @@
 #include "player_startup.hpp"
+#include "save_persistence.hpp"
 #include <windows.h>
 #include <cstdio>
 #include <fstream>
@@ -73,6 +74,216 @@ void write_previous(const fs::path& old) {
     write(old / L"rt64" / L"cache.bin", "cache");
     write(old / L"general.json", "{}");
 }
+
+void portable_and_return(const fs::path& folder) {
+    const auto exe = folder / "Player.exe";
+    write(exe, "test file");
+    write(folder / "portable.txt", "");
+    write(folder / "unrelated.txt", "keep");
+    const auto selected = choose_location({}, exe, std::nullopt);
+    check(selected.kind == Location::Portable && selected.root == folder, "portable root belongs beside executable");
+    const auto managed = folder.parent_path() / L"managed \u65e5\u672c";
+    check(choose_location({}, exe, managed).root == managed, "managed data precedes portable marker");
+    const auto qa = parse_arguments({L"--profile-dir", L"qa"});
+    check(choose_location(qa, exe, managed).kind == Location::Qa, "explicit QA precedes managed data");
+    check(refused([&] { choose_location({}, exe, fs::path("relative")); }), "relative managed path refused");
+    check(refused([&] { choose_location({}, exe, fs::path()); }), "empty managed path refused");
+    check(refused([&] { Profile::acquire(folder); }), "only portable mode adopts the package");
+    std::optional<Profile> profile(Profile::acquire(folder, selected.kind));
+    check(refused([&] { Profile::acquire(folder, selected.kind); }), "locked portable profile refuses a second copy");
+    prepare_saves({}, profile->storage(), selected.kind);
+    check(!fs::exists(folder / import_record_name), "portable start never offers an old save");
+    const auto id = profile->identity();
+    const auto restart = parse_arguments({L"--return-profile", folder.native(), std::wstring(id.begin(), id.end())});
+    int launches = 0;
+    return_to_launcher(profile, [&](const fs::path& target, const std::string& identity) {
+        ++launches;
+        check(!profile && target == folder && identity == id, "release before an immediately scheduled child");
+        const auto again = choose_location(restart, exe, std::nullopt);
+        const auto child = Profile::acquire(again.root, again.kind, restart.return_identity);
+        check(child.identity() == id, "same root and marker reopen immediately");
+    });
+    check(!profile && launches == 1 && read(folder / "unrelated.txt") == "keep", "one handoff preserves other files");
+    check(refused([&] { choose_location(restart, exe, managed); }), "changed environment cannot redirect child");
+    fs::rename(folder / "portable.txt", folder / "inactive.txt");
+    check(refused([&] { choose_location(restart, exe, std::nullopt); }), "removed portable marker cannot fall back on return");
+    fs::rename(folder / "inactive.txt", folder / "portable.txt");
+    fs::rename(folder / marker_name, folder / "previous-marker");
+    check(refused([&] { Profile::acquire(folder, selected.kind, id); }) && !fs::exists(folder / marker_name),
+        "removed profile marker cannot be re-created on return");
+    write(folder / marker_name, marker_text);
+    check(refused([&] { Profile::acquire(folder, selected.kind, id); }), "replacement profile at same path refused");
+
+    const auto moved = folder.parent_path() / L"moved \u00e9";
+    fs::rename(folder, moved);
+    const auto next = choose_location({}, moved / exe.filename(), std::nullopt);
+    const auto resumed = Profile::acquire(next.root, next.kind);
+    check(resumed.root() == moved, "ordinary launch follows a moved portable package");
+}
+
+void storage_conflicts(const fs::path& base) {
+    const auto package = base / "collision";
+    write(package / "portable.txt", "");
+    for (const auto* name : {"general.json", "graphics.json", "sound.json", "tooie_tools.json", "controls.json",
+            "tooie_imgui.json", "tooie_imgui.json.bak.tmp", "player.log", "mods.json", "mods.json.bak.temp",
+            "bt.n64.us.1.0.z64"}) {
+        write(package / name, "keep");
+        check(refused([&] { Profile::acquire(package, Location::Portable); }) && !fs::exists(package / marker_name)
+            && read(package / name) == "keep", "portable collision refused without claiming folder");
+        fs::remove(package / name);
+    }
+    for (const auto* name : {"rt64", "saves", "mods", "mod_config"}) {
+        fs::create_directory(package / name);
+        check(refused([&] { Profile::acquire(package, Location::Portable); }) && !fs::exists(package / marker_name),
+            "portable folder collision refused");
+        fs::remove(package / name);
+    }
+    const auto marker = package / "portable.txt";
+    const auto exe = package / "Player.exe";
+    const HANDLE hold = CreateFileW(marker.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    check(hold != INVALID_HANDLE_VALUE && refused([&] { choose_location({}, exe, std::nullopt); }),
+        "unreadable marker cannot silently fall back");
+    if (hold != INVALID_HANDLE_VALUE) CloseHandle(hold);
+    fs::remove(marker);
+    fs::create_directory(marker);
+    check(refused([&] { choose_location({}, exe, std::nullopt); }), "directory masquerading as portable.txt refused");
+
+    const auto managed = base / "bad-restore";
+    write(managed / "tooie_imgui.json", R"({"baseline_resolution":0})");
+    check(refused([&] { Profile::acquire(managed, Location::Managed); }), "invalid managed resolution refused");
+    write(managed / "tooie_imgui.json", R"({"baseline_fullscreen":true})");
+    check(refused([&] { Profile::acquire(managed, Location::Managed); }), "managed fullscreen must be numeric");
+    write(managed / "tooie_imgui.json", "{}");
+    write(managed / "personal.txt", "keep");
+    check(refused([&] { Profile::acquire(managed, Location::Managed); }) && !fs::exists(managed / marker_name),
+        "unrelated file in unmanaged first restore refused");
+    fs::remove(managed / "personal.txt");
+    write(managed / "saves" / save_name, "short");
+    check(refused([&] { Profile::acquire(managed, Location::Managed); }) && !fs::exists(managed / marker_name),
+        "short restored save refused before marking");
+}
+
+void save_selection(const fs::path& root) {
+    namespace storage = tooie::save_persistence;
+    const auto input = root.parent_path() / L"external \u65e5.z64";
+    const auto setup = parse_arguments({L"--check-rom=" + input.native()});
+    check(setup.check_rom && !setup.qa && !setup.direct_play && setup.rom == input,
+        "setup checks the Unicode path without starting play");
+    check(refused([] { parse_arguments({L"--check-rom="}); }), "empty setup path refused");
+    check(refused([] { parse_arguments({L"--check-rom=x", L"--play-rom=y"}); }), "mixed setup and play refused");
+    check(refused([] { parse_arguments({L"--check-rom=x", L"--profile-dir", L"qa"}); }), "mixed setup and QA refused");
+    const auto direct = parse_arguments({L"--play-rom=" + input.native()});
+    check(direct.direct_play && !direct.check_rom && !direct.qa && direct.seconds == 0 && direct.rom == input,
+        "managed play is untimed and preserves Unicode");
+    check(refused([&] { choose_location(direct, input, std::nullopt); }), "direct play requires a managed root");
+    const auto folder = fs::absolute(root.parent_path() / L"shortcut \u65e5");
+    const auto shortcut = parse_arguments({L"--play-rom=" + input.native(), L"--launcher-data=" + folder.native()});
+    const auto selected = choose_location(shortcut, input, std::nullopt);
+    check(selected.kind == Location::Managed && selected.root == folder && shortcut.rom == input,
+        "a direct shortcut keeps its managed folder without the launcher environment");
+    check(choose_location(shortcut, input, folder).root == folder, "matching managed paths agreed");
+    check(refused([&] { choose_location(shortcut, input, folder.parent_path()); }),
+        "contradictory managed paths refused");
+    check(refused([] { parse_arguments({L"--play-rom=x", L"--launcher-data=relative"}); }),
+        "relative shortcut location refused");
+    check(refused([] { parse_arguments({L"--play-rom=x", L"--launcher-data="}); }),
+        "empty shortcut location refused");
+    check(refused([] { parse_arguments({L"--launcher-data=C:\\test"}); }), "no implicit direct play");
+    check(refused([] { parse_arguments({L"--play-rom="}); }), "empty direct path refused");
+    check(refused([] { parse_arguments({L"--play-rom=x", L"--profile-dir", L"qa"}); }), "mixed QA and direct play refused");
+    const auto main = root / "saves" / save_name;
+    const auto backup = root / "saves" / "bt.n64.us.1.0.bin.bak";
+    const auto original = pattern(save_bytes, 8);
+    const auto older = pattern(save_bytes, 7);
+    write(root / "tooie_imgui.json", R"({"baseline_fullscreen":1,"baseline_resolution":6})");
+    write(backup, older);
+    std::string output(save_bytes, '?');
+    {
+        const auto owner = Profile::acquire(root, Location::Managed);
+        write(input, "external");
+        check_direct_rom(input, owner.storage());
+        write(root / "local input.z64", "separate");
+        check_direct_rom(root / "local input.z64", owner.storage());
+        for (const auto* name : {"player.log", "player-previous.log", "tooie_imgui.json.tmp",
+                "bt.n64.us.1.0.z64", "bt.n64.us.1.0.z64.new", "cache/texture/input.z64"}) {
+            const auto path = root / name;
+            write(path, "keep");
+            check(refused([&] { check_direct_rom(path, owner.storage()); }) && read(path) == "keep",
+                "profile destinations cannot double as a direct input, even on a failed launch");
+        }
+        check(refused([&] { check_direct_rom(root / "saves" / ".." / "PlAyEr.LoG", owner.storage()); }) &&
+            refused([&] { check_direct_rom(backup, owner.storage()); }) &&
+            refused([&] { check_direct_rom(root, owner.storage()); }),
+            "alternate spellings, managed saves and directories refused before log rotation");
+        prepare_saves(direct, owner.storage(), Location::Managed);
+        check(storage::expected_save_set && storage::read_initial_save,
+            "valid restored backup selected under lock");
+        storage::read_initial_save(main, output);
+        check(output == older && !fs::exists(main) && read(backup) == older, "backup-only load preserves the backup");
+    }
+    write(main, original);
+    const auto partial = root / "saves" / "bt.n64.us.1.0.bin.temp";
+    write(partial, "incomplete");
+    check(refused([&] { Profile::acquire(root, Location::Managed); }) &&
+        read(partial) == "incomplete" && read(main) == original && read(backup) == older,
+        "unfinished save is preserved separately from lock contention");
+    fs::remove(partial);
+    {
+        const auto owner = Profile::acquire(root, Location::Managed);
+        prepare_saves(direct, owner.storage(), Location::Managed);
+        storage::read_initial_save(main, output);
+        check(output == original && read(backup) == older, "valid primary wins with different older backup");
+        write(backup, original);
+        check(refused([&] { prepare_saves(direct, owner.storage(), Location::Managed); }) &&
+            refused([&] { storage::read_initial_save(main, output); }),
+            "changed backup refused before Play and PI even under an unchanged primary");
+        fs::remove(backup);
+        check(refused([&] { storage::read_initial_save(main, output); }), "disappeared backup cannot be hidden by primary");
+        write(backup, older);
+        check(refused([&] { storage::read_initial_save(backup, output); }), "incorrect runtime save name refused");
+        check(refused([&] { storage::read_initial_save(main, std::span(output).first(4)); }), "incorrect runtime size refused");
+        for (const auto& changed : {older, pattern(save_bytes - 1, 8), pattern(save_bytes + 1, 8)}) {
+            write(main, changed);
+            check(refused([&] { storage::read_initial_save(main, output); }) && output == original,
+                "changed, short and oversized reads cannot replace the runtime buffer");
+        }
+        write(main, original);
+        const HANDLE hold = CreateFileW(main.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        check(hold != INVALID_HANDLE_VALUE && refused([&] { storage::read_initial_save(main, output); }),
+            "locked primary does not silently use backup");
+        if (hold != INVALID_HANDLE_VALUE) CloseHandle(hold);
+        fs::remove(main);
+        write(backup, original);
+        check(refused([&] { storage::read_initial_save(main, output); }), "disappeared primary refused despite matching backup");
+        check(refused([&] { prepare_saves(direct, owner.storage(), Location::Managed); }),
+            "save changed while launcher open refused before Play");
+    }
+    fs::remove(backup);
+    write(main, original);
+    {
+        const auto owner = Profile::acquire(root, Location::Managed);
+        write(backup, older);
+        check(refused([&] { storage::read_initial_save(main, output); }), "backup added after selection refused");
+    }
+    fs::remove(main);
+    write(backup, "broken");
+    check(refused([&] { Profile::acquire(root, Location::Managed); }) && read(backup) == "broken",
+        "even previously marked roots revalidate restored saves");
+    fs::remove(backup);
+    {
+        const auto owner = Profile::acquire(root, Location::Managed);
+        storage::read_initial_save(main, output);
+        check(output == std::string(save_bytes, '\0') && !fs::exists(main), "confirmed empty profile starts blank");
+        write(main, older);
+        check(refused([&] { storage::read_initial_save(main, output); }), "late restore cannot be lost on blank initialization");
+    }
+    const auto qa_folder = root.parent_path() / "qa-import";
+    const auto qa = parse_arguments({L"--profile-dir", qa_folder.native(), L"--import-save", main.native()});
+    const auto owner = Profile::acquire(qa_folder, Location::Qa);
+    prepare_saves(qa, owner.storage(), Location::Qa);
+    storage::read_initial_save(qa_folder / "saves" / save_name, output);
+    check(output == older && read(main) == older, "explicit QA import refreshes the locked selection");
+}
 }
 
 int main(int argc, char** argv) try {
@@ -96,6 +307,9 @@ int main(int argc, char** argv) try {
     // Non-ASCII components exercise the wide Windows paths end to end.
     const auto root = run / L"Encore \u00e9t\u00e9 \u65e5\u672c";
     fs::create_directories(root);
+    portable_and_return(fs::absolute(root / "portable"));
+    storage_conflicts(fs::absolute(root));
+    save_selection(fs::absolute(root / L"restored \u65e5"));
 
     // Zero-argument play, explicit QA, nothing engineering-shaped.
     const auto play = parse_arguments({});
@@ -140,6 +354,70 @@ int main(int argc, char** argv) try {
     check(play.api == Arguments::Api::Default, "zero-argument play keeps the default graphics API");
     check(qa.api == Arguments::Api::Default && scripted.api == Arguments::Api::Default,
         "QA without --api keeps the default graphics API");
+    const auto game_test = parse_arguments({L"--profile-dir", root.wstring(), L"--seconds", L"120", L"--rom", L"x.z64",
+        L"--input-script", L"jump.tape", L"--import-save", L"seed.bin", L"--game-test", L"jump"});
+    check(game_test.qa && game_test.game_test == "jump", "bounded game test");
+    check(game_test.game_rate == -1 && !game_test.game_trot_toggle && !game_test.game_hidden,
+        "default game test keeps player preferences and shown window");
+    auto hidden = std::vector<std::wstring>{L"--profile-dir", L"qa", L"--seconds", L"5",
+        L"--rom", L"x.z64", L"--input-script", L"jump.tape", L"--import-save", L"seed.bin",
+        L"--game-window", L"hidden"};
+    const auto malformed_hidden = std::vector<std::wstring>{L"--seconds", L"--game-window", L"hidden"};
+    check(hidden_window_requested(malformed_hidden) && refused([&] { parse_arguments(malformed_hidden); }),
+        "a malformed hidden request suppresses the error dialog before parsing");
+    check(hidden_window_requested(hidden) && !hidden_window_requested({L"--rom", L"hidden"}) &&
+        !hidden_window_requested({L"--game-window"}), "dialog suppression requires the adjacent hidden pair");
+    check(refused([&] { parse_arguments(hidden); }), "seeded hidden script requires a game test");
+    const std::vector<std::wstring> opening{L"--profile-dir", L"qa", L"--seconds", L"180",
+        L"--rom", L"x.z64", L"--input-script", L"opening.tape", L"--game-window", L"hidden"};
+    const auto new_file = parse_arguments(opening);
+    check(new_file.qa && new_file.game_hidden && new_file.game_test.empty() && new_file.import_save.empty() &&
+          new_file.seconds == 180 && !new_file.direct_play, "bounded hidden script starts a fresh QA file");
+    for (unsigned i : {0u, 2u, 4u, 6u}) {
+        auto missing = opening;
+        missing.erase(missing.begin() + i, missing.begin() + i + 2);
+        check(refused([&] { parse_arguments(missing); }), "hidden new-file script requires all four inputs");
+    }
+    for (const auto& [option, value] : {
+            std::pair{L"--import-save", L"seed.bin"}, std::pair{L"--state-mod", L"test.nrm"},
+            std::pair{L"--game-rate", L"original"}, std::pair{L"--game-trot", L"toggle"},
+            std::pair{L"--game-details", L"yes"}, std::pair{L"--report-at-script-end", L"yes"},
+            std::pair{L"--game-test", L"observe"}}) {
+        auto extra = opening;
+        extra.insert(extra.end(), {option, value});
+        check(refused([&] { parse_arguments(extra); }), "hidden new-file script rejects extra gameplay or report options");
+    }
+    hidden.insert(hidden.end(), {L"--game-test", L"jump"});
+    check(parse_arguments(hidden).game_hidden, "bounded game test can request a hidden QA window");
+    auto details = hidden;
+    details[10] = L"--game-details";
+    details[11] = L"yes";
+    check(parse_arguments(details).game_details, "visible measured route may request Details");
+    details.back() = L"observe";
+    check(refused([&] { parse_arguments(details); }), "Details requires a measured action");
+    details.back() = L"jump";
+    details.insert(details.end(), {L"--game-window", L"hidden"});
+    check(refused([&] { parse_arguments(details); }), "no Details in hidden mode");
+    details[details.size() - 2] = L"--game-details";
+    details.back() = L"yes";
+    check(refused([&] { parse_arguments(details); }), "no repeated Details request");
+    hidden[11] = L"shown";
+    check(refused([&] { parse_arguments(hidden); }), "unknown window mode");
+    hidden[11] = L"hidden";
+    hidden.insert(hidden.end(), {L"--game-window", L"hidden"});
+    check(refused([&] { parse_arguments(hidden); }), "duplicate window mode");
+    const auto game_controls = parse_arguments({L"--profile-dir", root.wstring(), L"--seconds", L"120",
+        L"--rom", L"x.z64", L"--input-script", L"toggle.tape", L"--import-save", L"seed.bin",
+        L"--game-test", L"trot", L"--game-rate", L"display", L"--game-trot", L"toggle"});
+    check(game_controls.game_rate == 2 && game_controls.game_trot_toggle, "game test transient controls");
+    check(refused([] { parse_arguments({L"--profile-dir", L"qa", L"--game-rate", L"display"}); }),
+        "test controls cannot change ordinary QA settings");
+    check(refused([] { parse_arguments({L"--profile-dir", L"qa", L"--game-trot", L"toggle"}); }),
+        "toggle override requires a test");
+    check(refused([] { parse_arguments({L"--profile-dir", L"qa", L"--game-test", L"jump"}); }),
+        "a game test requires isolated inputs");
+    check(refused([] { parse_arguments({L"--profile-dir", L"qa", L"--input-script", L"x", L"--rom", L"y",
+        L"--seconds", L"5", L"--import-save", L"save", L"--game-test", L"unknown"}); }), "unknown game test");
     const auto d3d12 = parse_arguments({L"--profile-dir", root.wstring(), L"--seconds", L"150", L"--api", L"d3d12"});
     check(d3d12.qa && d3d12.api == Arguments::Api::D3D12 && d3d12.seconds == 150 && d3d12.profile == root,
         "bounded QA requests D3D12 explicitly");
@@ -321,6 +599,7 @@ int main(int argc, char** argv) try {
     {
         const auto folder = root / L"migrate-locked";
         write_previous(folder / L"old");
+        fs::remove(folder / L"old" / L"saves" / (std::wstring(save_name) + L".temp"));
         const auto before = snapshot(folder / L"old");
         {
             const auto held = Profile::acquire(folder / L"old");

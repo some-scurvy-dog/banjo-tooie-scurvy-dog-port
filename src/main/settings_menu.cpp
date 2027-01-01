@@ -2,14 +2,21 @@
 // Snapshot and only queues the host's typed Requests; the SDL owner applies and
 // persists them. Nothing here reads game state or writes settings directly.
 #include "main/settings_menu.hpp"
+#include "texture_pack_menu.hpp"
+#include "main/ui_style.hpp"
 #include "../../include/first_person_aim_abi.h"
 #include "main/frontend_render.hpp"
 #include "minimum_host.hpp"
 #include "imgui/imgui.h"
+#include "imgui/imgui_internal.h"
 #include <algorithm>
 #include <initializer_list>
 #include <string>
 #include <utility>
+#include <cstring>
+#include <cstdio>
+#include <vector>
+#include <cctype>
 
 namespace baseline::host {
 namespace {
@@ -19,8 +26,21 @@ using tooie::input::BindingLayer;
 using tooie::input::ControllerType;
 using tooie::input::Device;
 
-constexpr ImGuiTableFlags binding_table_flags =
-    ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp;
+ImGuiID capture_return_id = 0;
+float capture_scroll = 0;
+bool restore_capture_focus = false;
+bool open_binding_editor = false;
+bool binding_editor_captured = false;
+Request binding_edit_request;
+std::string binding_edit_title;
+bool focus_first_option = false;
+float menu_scale = 1.f;
+// Resolve the current window's inherited font scale before assigning a pixel
+// size. Children and popups must not multiply the root's scale a second time.
+void text_size(float pixels) {
+    ImGui::SetWindowFontScale(1.f);
+    ImGui::SetWindowFontScale(pixels / ImGui::GetFontSize());
+}
 
 void preference(Preference key, int value) {
     Request request;
@@ -57,10 +77,244 @@ void push_label_room(std::initializer_list<const char*> labels) {
     ImGui::PushItemWidth(std::max(1.f, std::min(ImGui::CalcItemWidth(), room)));
 }
 
-void note(const char* text) {
-    ImGui::PushTextWrapPos(0.f);
-    ImGui::TextDisabled("%s", text);
-    ImGui::PopTextWrapPos();
+std::string detail_text, detail_title, detail_value, detail_compact;
+ImGuiID last_option_id = 0;
+ImGuiID selected_row = 0;
+void help(const char* text) {
+    if (last_option_id == selected_row) {
+        detail_text=text;
+        std::string first=text;
+        const auto end=first.find('.');
+        if(end!=std::string::npos) first.resize(end+1);
+        detail_compact=detail_title+(detail_value.empty()?"":": "+detail_value)+"\n"+first;
+    }
+}
+void note(const char* text) { help(text); }
+
+// Leave room even on the first frame of a long list. ImGui computes scroll
+// limits from the preceding frame, which may have been a shorter page.
+float options_width() {
+    return std::max(1.f, ImGui::GetWindowSize().x - ImGui::GetCursorPosX() - ImGui::GetStyle().ScrollbarSize);
+}
+
+// One consistent game-menu row: action on the left, value on the right.
+// The full row is the keyboard/controller/mouse target, never a label appended
+// to a default ImGui control. Values may open compact editors.
+bool option_row(const char* label, const std::string& value, bool show_current = true) {
+    ImGui::PushID(label);
+    const ImGuiID id = ImGui::GetID("##option");
+    last_option_id = id;
+    const bool disabled = (ImGui::GetCurrentContext()->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;
+    const bool restoring = restore_capture_focus && id == capture_return_id;
+    if (focus_first_option && !disabled) {
+        ImGui::SetWindowFocus();
+        ImGui::SetKeyboardFocusHere();
+        focus_first_option = false;
+        selected_row = id;
+    }
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0,0,0,0));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0,0,0,0));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0,0,0,0));
+    ImGui::PushStyleColor(ImGuiCol_NavHighlight, ImVec4(0,0,0,0));
+    const bool pressed = ImGui::Button("##option", ImVec2(options_width(), 48.f*menu_scale));
+    ImGui::PopStyleColor(4);
+    if (restoring && !disabled) {
+        ImGui::SetWindowFocus();
+        ImGui::SetFocusID(id,ImGui::GetCurrentWindow());
+        ImGui::ScrollToItem(ImGuiScrollFlags_KeepVisibleEdgeY);
+        restore_capture_focus = false;
+    } else {
+        tooie::ui::focus_on_pointer_motion();
+    }
+    if (ImGui::IsItemFocused() && !disabled) selected_row = id;
+    const bool selected = selected_row == id;
+    if(selected) {
+        detail_title = label;
+        detail_value = show_current ? value : "";
+        detail_text="Select to continue.";
+        detail_compact=detail_title+"\n"+detail_text;
+    }
+    const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    if (ImGui::IsItemFocused() && !disabled) tooie::ui::highlight_row(lo,hi);
+    const ImU32 color = ImGui::GetColorU32(tooie::ui::text);
+    const float middle = lo.x + (hi.x-lo.x)*.53f;
+    const float y = lo.y + (hi.y-lo.y-ImGui::GetFontSize())*.5f;
+    draw->PushClipRect(ImVec2(lo.x+22.f*menu_scale,lo.y),ImVec2(middle-8.f*menu_scale,hi.y),true);
+    const float available = middle - lo.x - 30.f*menu_scale;
+    const float label_width = ImGui::CalcTextSize(label).x;
+    const float label_size = label_width > available ?
+        std::max(16.f*menu_scale, ImGui::GetFontSize()*available/label_width) : ImGui::GetFontSize();
+    draw->AddText(ImGui::GetFont(),label_size,ImVec2(lo.x+22.f*menu_scale,lo.y+(hi.y-lo.y-label_size)*.5f),color,label);
+    draw->PopClipRect();
+    draw->PushClipRect(ImVec2(middle,lo.y),ImVec2(hi.x-10.f*menu_scale,hi.y),true);
+    draw->AddText(ImGui::GetFont(),ImGui::GetFontSize(),ImVec2(std::max(middle,hi.x-12.f*menu_scale-ImGui::CalcTextSize(value.c_str()).x),y),color,value.c_str());
+    draw->PopClipRect();
+    ImGui::LogText("%s: %s\n", label, value.c_str());
+    draw->AddLine(ImVec2(lo.x,hi.y),hi,IM_COL32(112,112,112,255));
+    ImGui::PopID();
+    return pressed;
+}
+
+// A navigation arrow or file extension belongs on the row only.
+bool action_row(const char* label, const std::string& hint = ">") {
+    return option_row(label, hint, false);
+}
+
+// Row owns horizontal navigation; the compact mouse targets are not extra
+// controller stops. Cancel only ImGui's corresponding lateral move request.
+int horizontal_step() {
+    if(!ImGui::IsItemFocused() || (ImGui::GetCurrentContext()->CurrentItemFlags & ImGuiItemFlags_Disabled)) return 0;
+    const bool left=ImGui::IsKeyPressed(ImGuiKey_LeftArrow) || ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft);
+    const bool right=ImGui::IsKeyPressed(ImGuiKey_RightArrow) || ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight);
+    if(left || right) ImGui::NavMoveRequestCancel();
+    return left==right?0:(right?1:-1);
+}
+
+void value_text(ImVec2 lo,ImVec2 hi,const char* value,float right_space) {
+    ImDrawList* draw=ImGui::GetWindowDrawList();
+    const float x=lo.x+(hi.x-lo.x)*.53f;
+    const float width=std::max(1.f,hi.x-right_space-x);
+    const float natural_width=ImGui::CalcTextSize(value).x;
+    const float size=natural_width>width ? std::max(16.f*menu_scale,ImGui::GetFontSize()*width/natural_width) :
+        ImGui::GetFontSize();
+    draw->PushClipRect(ImVec2(x,lo.y),ImVec2(hi.x-right_space,hi.y),true);
+    draw->AddText(ImGui::GetFont(),size,ImVec2(x,lo.y+(hi.y-lo.y-size)*.5f),
+        ImGui::GetColorU32(tooie::ui::text),value);
+    draw->PopClipRect();
+}
+
+int cycle_row(const char* label,const char* value) {
+    ImGui::SetNextItemAllowOverlap();
+    const bool activated=option_row(label,"");
+    int delta=horizontal_step();
+    if(activated && !delta) delta=1;
+    const ImGuiID row=last_option_id;
+    const ImVec2 lo=ImGui::GetItemRectMin(),hi=ImGui::GetItemRectMax(),next=ImGui::GetCursorPos();
+    const float size=28.f*menu_scale,gap=8.f*menu_scale;
+    value_text(lo,hi,value,2*size+gap+16.f*menu_scale);
+    ImGui::PushID(label);
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav,true);
+    for(int direction=0;direction<2;++direction) {
+        const float x=hi.x-12.f*menu_scale-(2-direction)*size-(1-direction)*gap;
+        ImGui::SetCursorScreenPos(ImVec2(x,lo.y+(hi.y-lo.y-size)*.5f));
+        ImGui::PushID(direction);
+        const bool click=ImGui::InvisibleButton("##chevron",ImVec2(size,size));
+        const bool bright=ImGui::IsItemHovered() || selected_row==row;
+        const ImVec2 a=ImGui::GetItemRectMin(),b=ImGui::GetItemRectMax();
+        ImDrawList* draw=ImGui::GetWindowDrawList();
+        const ImU32 color=ImGui::GetColorU32(bright?ImVec4(.95f,.95f,.95f,1):ImVec4(.79f,.79f,.79f,1));
+        draw->AddRect(a,b,ImGui::GetColorU32(bright?ImVec4(.95f,.95f,.95f,1):ImVec4(.43f,.44f,.45f,1)),2.f);
+        const float center=(a.x+b.x)*.5f, y=(a.y+b.y)*.5f, sign=direction?1.f:-1.f;
+        draw->AddLine(ImVec2(center-sign*3.f*menu_scale,y-6.f*menu_scale),ImVec2(center+sign*3.f*menu_scale,y),color,2.f);
+        draw->AddLine(ImVec2(center+sign*3.f*menu_scale,y),ImVec2(center-sign*3.f*menu_scale,y+6.f*menu_scale),color,2.f);
+        if(click) {delta=direction?1:-1;selected_row=row;}
+        ImGui::PopID();
+    }
+    ImGui::PopItemFlag();
+    ImGui::PopID();
+    ImGui::SetCursorPos(next);
+    last_option_id=row;
+    if(selected_row==row) {
+        detail_value=value; detail_text="Use left or right to choose an option. Changes apply immediately.";
+        detail_compact=detail_title+": "+value+"\nUse left or right to change.";
+    }
+    ImGui::LogText("%s: %s\n",label,value);
+    return delta;
+}
+
+bool choice(const char* label,int* value,const char* options) {
+    std::vector<const char*> items;
+    for(const char* p=options;*p;p+=std::strlen(p)+1) items.push_back(p);
+    if(items.empty()) return false;
+    const int index=std::clamp(*value,0,int(items.size())-1);
+    const int delta=cycle_row(label,items[index]);
+    if(!delta) return false;
+    *value=(index+delta+int(items.size()))%int(items.size());
+    return true;
+}
+
+bool toggle_row(const char* label,bool* value) {
+    const bool activated=option_row(label,"");
+    const int delta=horizontal_step();
+    const bool next=delta?delta>0:(activated?!*value:*value);
+    const bool changed=next!=*value;
+    *value=next;
+    const ImVec2 hi=ImGui::GetItemRectMax(),lo=ImGui::GetItemRectMin();
+    const float size=27.f*menu_scale;
+    const ImVec2 a(hi.x-22.f*menu_scale-size,lo.y+(hi.y-lo.y-size)*.5f),b(a.x+size,a.y+size);
+    ImDrawList* draw=ImGui::GetWindowDrawList();
+    draw->AddRectFilled(a,b,ImGui::GetColorU32(ImVec4(.02f,.02f,.02f,1.f)));
+    draw->AddRect(a,b,ImGui::GetColorU32(tooie::ui::text),0,0,1.5f);
+    if(*value) draw->AddRectFilled(ImVec2(a.x+6.f*menu_scale,a.y+6.f*menu_scale),ImVec2(b.x-6.f*menu_scale,b.y-6.f*menu_scale),ImGui::GetColorU32(tooie::ui::text));
+    if(selected_row==last_option_id) {
+        detail_value=*value?"On":"Off"; detail_text="Select to toggle, or use right for On and left for Off.";
+        detail_compact=detail_title+": "+detail_value+"\nSelect to toggle. Right turns on; left turns off.";
+    }
+    return changed;
+}
+
+bool number_row(const char* label,int* value,int minimum,int maximum,const char* format) {
+    ImGui::SetNextItemAllowOverlap();
+    option_row(label,"");
+    const int delta=horizontal_step();
+    const int original=*value;
+    *value=std::clamp(*value+delta,minimum,maximum);
+    const ImGuiID row=last_option_id;
+    const ImVec2 lo=ImGui::GetItemRectMin(),hi=ImGui::GetItemRectMax(),next=ImGui::GetCursorPos();
+    const bool resolution=std::strcmp(label,"Resolution scale")==0;
+    const float width=hi.x-lo.x,end=hi.x-86.f*menu_scale;
+    const float base_start=lo.x+width*.57f;
+    const float start=resolution ? end-(end-base_start)*1.1f : base_start;
+    const float slider_scale=menu_scale*(resolution?1.1f:1.f);
+    ImGui::PushID(label);
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav,true);
+    ImGui::SetCursorScreenPos(ImVec2(start,lo.y+5.f*menu_scale));
+    ImGui::InvisibleButton("##track",ImVec2(std::max(1.f,end-start),hi.y-lo.y-10.f*menu_scale));
+    if(ImGui::IsItemActive() && ImGui::IsMouseDown(0)) {
+        const float fraction=std::clamp((ImGui::GetIO().MousePos.x-start)/std::max(1.f,end-start),0.f,1.f);
+        *value=minimum+int(fraction*float(maximum-minimum)+.5f);
+        selected_row=row;
+    }
+    ImGui::PopItemFlag(); ImGui::PopID();
+    const float y=lo.y+(resolution?18.f:24.f)*menu_scale;
+    ImDrawList* draw=ImGui::GetWindowDrawList();
+    draw->AddLine(ImVec2(start,y),ImVec2(end,y),IM_COL32(155,155,155,255),2.f);
+    const float tick=start+(end-start)*float(*value-minimum)/float(maximum-minimum);
+    draw->AddLine(ImVec2(tick,y-10.f*slider_scale),ImVec2(tick,y+10.f*slider_scale),ImGui::GetColorU32(tooie::ui::text),4.f*slider_scale);
+    if(resolution) for(int n=minimum;n<=maximum;++n) {
+        const float x=start+(end-start)*float(n-minimum)/float(maximum-minimum);
+        draw->AddLine(ImVec2(x,y-5.f*slider_scale),ImVec2(x,y+5.f*slider_scale),IM_COL32(155,155,155,255));
+        if(n==1 || n==2 || n==4 || n==6 || n==8) {
+            char text[8]; std::snprintf(text,sizeof(text),"%dx",n);
+            draw->AddText(ImGui::GetFont(),16.5f*menu_scale,ImVec2(x-8.8f*menu_scale,y+9.9f*menu_scale),ImGui::GetColorU32(tooie::ui::text),text);
+        }
+    }
+    char shown[64];std::snprintf(shown,sizeof(shown),format,*value);
+    const float value_size=ImGui::GetFontSize()*(resolution?1.1f:1.f);
+    const float value_width=ImGui::CalcTextSize(shown).x*(resolution?1.1f:1.f);
+    draw->AddText(ImGui::GetFont(),value_size,ImVec2(hi.x-18.f*menu_scale-value_width,lo.y+(hi.y-lo.y-value_size)*.5f),ImGui::GetColorU32(tooie::ui::text),shown);
+    ImGui::SetCursorPos(next); last_option_id=row;
+    if(selected_row==row) {
+        detail_value=shown;
+        if(resolution) detail_text="Changes the internal rendering resolution.\n\nHigher values sharpen the picture and use more GPU power.";
+        else detail_text="Use left or right to adjust, or drag the slider. Changes apply immediately.";
+        detail_compact=detail_title+": "+shown+"\n"+(resolution?"Sharper rendering uses more GPU power.":"Use left or right to adjust, or drag the slider.");
+    }
+    ImGui::LogText("%s: %s\n",label,shown);
+    return *value!=original;
+}
+
+bool text_tab(const char* label, bool selected, float width = 0.f) {
+    ImGui::PushStyleColor(ImGuiCol_Button, selected?tooie::ui::panel:ImVec4(0,0,0,0));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(.32f,.33f,.34f,1));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(.18f,.19f,.20f,1));
+    ImGui::PushStyleColor(ImGuiCol_Text, selected?tooie::ui::accent:tooie::ui::text);
+    const bool pressed = tooie::ui::focus_button(label, ImVec2(width,0));
+    const ImVec2 lo=ImGui::GetItemRectMin(),hi=ImGui::GetItemRectMax();
+    ImGui::GetWindowDrawList()->AddRect(lo,hi,IM_COL32(130,130,130,255));
+    ImGui::PopStyleColor(4);
+    return pressed;
 }
 
 const char* status_text(render::Status value) {
@@ -89,16 +343,14 @@ std::string binding_name(Binding binding, ControllerType type) {
 #if BASELINE_PLAYER && BASELINE_FIRST_PERSON_AIM
 void aim_options(const Preferences& prefs) {
     bool aim = prefs.first_person_aim != 0;
-    if (ImGui::Checkbox("First-person aiming with right stick", &aim)) {
+    if (toggle_row("Right-stick aiming", &aim)) {
         preference(Preference::FirstPersonAim, int(aim));
     }
-    ImGui::TextWrapped("Uses the selected controller's right stick where the game supports it.");
-    if (!aim) {
-        return;
-    }
+    help("Uses the selected controller's right stick where the game supports it.");
+    ImGui::BeginDisabled(!aim);
 
     int sensitivity = prefs.first_person_aim_sensitivity;
-    if (ImGui::SliderInt("Aim sensitivity", &sensitivity, TOOIE_FP_AIM_SENSITIVITY_MIN,
+    if (number_row("Aim sensitivity", &sensitivity, TOOIE_FP_AIM_SENSITIVITY_MIN,
             TOOIE_FP_AIM_SENSITIVITY_MAX, "%d%%")) {
         preference(Preference::FirstPersonAimSensitivity, sensitivity);
     }
@@ -106,8 +358,8 @@ void aim_options(const Preferences& prefs) {
     bool invert_x = (prefs.first_person_aim_invert & 1) != 0;
     bool invert_y = (prefs.first_person_aim_invert & 2) != 0;
     // Draw both checkboxes every frame before checking for a change.
-    const bool changed_x = ImGui::Checkbox("Invert aim horizontal", &invert_x);
-    const bool changed_y = ImGui::Checkbox("Invert aim vertical", &invert_y);
+    const bool changed_x = toggle_row("Invert aim horizontal", &invert_x);
+    const bool changed_y = toggle_row("Invert aim vertical", &invert_y);
     if (changed_x || changed_y) {
         int invert_bits = 0;
         if (invert_x) {
@@ -118,6 +370,7 @@ void aim_options(const Preferences& prefs) {
         }
         preference(Preference::FirstPersonAimInvert, invert_bits);
     }
+    ImGui::EndDisabled();
 }
 #endif
 
@@ -133,18 +386,14 @@ SDL_JoystickID controller_choice(const Snapshot& snapshot) {
         preview = snapshot.controller_auto ? "Automatic: " + display_name(pad) : display_name(pad);
     }
 
-    if (ImGui::BeginCombo("Controller", preview.c_str())) {
-        if (ImGui::Selectable("Automatic", snapshot.controller_auto)) {
-            choose_controller(-1);
-        }
-        for (const auto& pad : snapshot.controllers) {
-            ImGui::PushID(pad.instance);
-            if (ImGui::Selectable(display_name(pad).c_str(), pad.selected && !snapshot.controller_auto)) {
-                choose_controller(pad.instance);
-            }
-            ImGui::PopID();
-        }
-        ImGui::EndCombo();
+    const int delta=cycle_row("Controller",preview.c_str());
+    if(delta) {
+        int index=0;
+        if(!snapshot.controller_auto) for(size_t i=0;i<snapshot.controllers.size();++i)
+            if(snapshot.controllers[i].instance==shown_controller) index=int(i)+1;
+        const int count=int(snapshot.controllers.size())+1;
+        index=(index+delta+count)%count;
+        choose_controller(index?snapshot.controllers[size_t(index-1)].instance:-1);
     }
     return shown_controller;
 }
@@ -158,80 +407,95 @@ void rumble_option(const Snapshot& snapshot) {
     }
 
     int strength = snapshot.preferences.rumble_strength;
-    if (ImGui::SliderInt("Rumble strength", &strength, 0, 100, "%d%%")) {
+    if (number_row("Rumble strength", &strength, 0, 100, "%d%%")) {
         preference(Preference::RumbleStrength, strength);
     }
-    ImGui::TextWrapped("Rumble strength is shared by all controllers and applies to the selected one. 0 turns rumble off.");
+    help("Rumble strength is shared by all controllers and applies to the selected one. 0 turns rumble off.");
 }
 #endif
 
+void profile_choice(const Snapshot& snapshot, SDL_JoystickID shown_controller) {
+    ImGui::BeginDisabled(snapshot.capture.active || shown_controller < 0 || snapshot.profiles.empty());
+    const int delta=cycle_row("Controller profile",snapshot.active_profile.c_str());
+    if(delta && !snapshot.profiles.empty()) {
+        auto found=std::find(snapshot.profiles.begin(),snapshot.profiles.end(),snapshot.active_profile);
+        const int index=found==snapshot.profiles.end()?0:int(found-snapshot.profiles.begin());
+        const int count=int(snapshot.profiles.size());
+        Request request=controller_request(RequestKind::Profile,shown_controller);
+        request.expected_profile=snapshot.active_profile;
+        request.name=snapshot.profiles[size_t((index+delta+count)%count)];
+        enqueue(std::move(request));
+    }
+    ImGui::EndDisabled();
+}
+
+void new_profile_layout(const Snapshot& snapshot, SDL_JoystickID controller, bool full) {
+    // Browsing a template is local to this editor. Only Create can change
+    // the active profile, and only for the device the player was editing.
+    static SDL_JoystickID owner = -1;
+    static std::string profile;
+    static ControllerType choice = ControllerType::Other;
+    if (owner != controller || profile != snapshot.active_profile) {
+        owner = controller;
+        profile = snapshot.active_profile;
+        choice = snapshot.controller_layout;
+    }
+    constexpr ControllerType layouts[] = {ControllerType::Other, ControllerType::N64, ControllerType::DualSense,
+        ControllerType::DualShock, ControllerType::Xbox, ControllerType::NintendoPro,
+        ControllerType::Steam, ControllerType::SteamDeck};
+    const char* name = choice == ControllerType::Other ? "Generic" : tooie::input::controller_type_name(choice);
+    const int delta = cycle_row("New profile layout", name);
+    if (delta) {
+        const auto index = std::find(std::begin(layouts), std::end(layouts), choice) - std::begin(layouts);
+        const int count = int(std::size(layouts));
+        choice = layouts[(int(index) + delta + count) % count];
+    }
+    help(choice == ControllerType::N64 ?
+        "N64 leaves Menu unbound. Use Escape or add L + Start on Setup. Some USB adapters need manual C button bindings." :
+        "Choose a layout for a new profile. Your current bindings stay in place until you create it.");
+    if (action_row("Create profile", full ? "Limit reached" : ">") &&
+        !full && controller >= 0 && !snapshot.capture.active) {
+        auto request = controller_request(RequestKind::CreateProfile, controller);
+        request.expected_profile = snapshot.active_profile;
+        request.value = int(choice);
+        enqueue(std::move(request));
+    }
+    help("Start with this layout's defaults and switch to the new profile. Your other profiles stay unchanged.");
+}
+
 void profile_options(const Snapshot& snapshot, SDL_JoystickID shown_controller, bool has_controller) {
-    ImGui::BeginDisabled(snapshot.capture.active); // The host also refuses this switch during capture.
-    if (ImGui::BeginCombo("Controller profile", snapshot.active_profile.c_str())) {
-        for (const auto& profile : snapshot.profiles) {
-            if (ImGui::Selectable(profile.c_str(), profile == snapshot.active_profile)) {
-                Request request = controller_request(RequestKind::Profile, shown_controller);
-                request.name = profile;
-                enqueue(std::move(request));
-            }
-        }
-        ImGui::EndCombo();
+    profile_choice(snapshot, shown_controller);
+    const bool full = snapshot.controller_profile_count >= 16;
+    help("Choose a saved profile for this controller. You can keep up to 16 profiles per controller.");
+    ImGui::BeginDisabled(!has_controller || snapshot.capture.active || full);
+    new_profile_layout(snapshot, shown_controller, full);
+    if (action_row("Duplicate profile", full ? "Limit reached" : ">") && !full && has_controller && !snapshot.capture.active) {
+        auto request = controller_request(RequestKind::DuplicateProfile, shown_controller);
+        request.expected_profile = snapshot.active_profile;
+        enqueue(std::move(request));
     }
+    help("Copy this controller's bindings into a new profile and switch to it.");
     ImGui::EndDisabled();
-
-    ImGui::BeginDisabled(!has_controller || snapshot.capture.active);
-    if (ImGui::Button("Duplicate profile")) {
-        enqueue(controller_request(RequestKind::DuplicateProfile, shown_controller));
-    }
-    // Keep the second button on the same row only when it fits beside the first.
-    const auto& style = ImGui::GetStyle();
-    const float row_needed = ImGui::GetItemRectSize().x + style.ItemSpacing.x +
-        ImGui::CalcTextSize("Create direct-C profile").x + 2 * style.FramePadding.x;
-    if (ImGui::GetContentRegionAvail().x >= row_needed) {
-        ImGui::SameLine();
-    }
-    if (ImGui::Button("Create direct-C profile")) {
-        enqueue(controller_request(RequestKind::CreateDirectCProfile, shown_controller));
-    }
-    ImGui::EndDisabled();
-
-    note("Duplicate copies this controller's current bindings into a new profile and switches to it.");
-    ImGui::TextWrapped("Creates and selects a new profile with all four C directions on buttons and triggers. Existing profiles and keyboard bindings are unchanged. The right stick does not drive C buttons here; first-person aiming remains its own option.");
 }
 
 void label_options(const Snapshot& snapshot, SDL_JoystickID shown_controller, bool has_controller) {
     const ControllerType shown_type =
         offered_controller_labels(snapshot.controller_type) ? snapshot.controller_type : ControllerType::Other;
     ImGui::BeginDisabled(!has_controller || snapshot.capture.active);
-    if (ImGui::BeginCombo("Controller button labels", label_type_name(shown_type))) {
-        for (auto type : {ControllerType::Other, ControllerType::Xbox, ControllerType::DualSense,
-                ControllerType::DualShock, ControllerType::Steam, ControllerType::SteamDeck, ControllerType::N64,
-                ControllerType::NintendoPro, ControllerType::GameCube}) {
-            if (!offered_controller_labels(type)) {
-                continue;
-            }
-            if (ImGui::Selectable(label_type_name(type), type == shown_type)) {
-                Request request = controller_request(RequestKind::ControllerLabels, shown_controller);
-                request.value = int(type);
-                enqueue(std::move(request));
-            }
-        }
-        ImGui::EndCombo();
-    }
-    ImGui::EndDisabled();
-    note("Changes labels only, for this controller. SDL mappings and bindings stay the same.");
-}
-
-void capture_prompt(const tooie::input::CaptureStatus& capture) {
-    ImGui::TextWrapped("%s", capture.arming
-        ? "Release the controls, then press a new binding. Escape cancels."
-        : "Press the new binding. Escape cancels.");
-    ImGui::Text("%d seconds remaining", capture.remaining_seconds);
-    if (ImGui::Button("Cancel binding")) {
-        Request request;
-        request.kind = RequestKind::CancelCapture;
+    std::vector<ControllerType> types;
+    for(auto type : {ControllerType::Other,ControllerType::Xbox,ControllerType::DualSense,
+        ControllerType::DualShock,ControllerType::Steam,ControllerType::SteamDeck,
+        ControllerType::NintendoPro}) if(offered_controller_labels(type)) types.push_back(type);
+    const int delta=cycle_row("Controller button labels",label_type_name(shown_type));
+    if(delta && !types.empty()) {
+        const auto found=std::find(types.begin(),types.end(),shown_type);
+        const int index=found==types.end()?0:int(found-types.begin()),count=int(types.size());
+        Request request=controller_request(RequestKind::ControllerLabels,shown_controller);
+        request.value=int(types[size_t((index+delta+count)%count)]);
         enqueue(std::move(request));
     }
+    ImGui::EndDisabled();
+    note("Changes button names only. To start with different bindings, create a profile on Setup.");
 }
 
 // What the binding tables edit during one frame.
@@ -263,118 +527,71 @@ std::string cell_label(const BindingRow& row, unsigned slot, bool keyboard) {
     return label;
 }
 
-// One Primary/Secondary cell: the binding button arms capture and Clear removes
-// the binding. Both address the same action, layer, device and slot.
-void binding_cell(const BindingTarget& target, const BindingRow& row, Action action, unsigned slot,
-        BindingLayer layer) {
-    ImGui::TableSetColumnIndex(int(slot + 1));
-    ImGui::PushID(int(slot));
+void binding_row(const BindingTarget& target, const BindingRow& row, Action action, BindingLayer layer) {
+    ImGui::PushID(int(action));
     ImGui::PushID(int(layer));
-
-    const std::string label = cell_label(row, slot, target.keyboard);
-    const Device device = target.keyboard ? Device::Keyboard : Device::Button;
-    const auto binding_request = [&](RequestKind kind) {
-        Request request;
-        request.kind = kind;
+    const std::string primary = cell_label(row,0,target.keyboard);
+    const std::string secondary = cell_label(row,1,target.keyboard);
+    const bool shortcut = !target.keyboard && action == Action::Menu &&
+        layer == BindingLayer::Base && target.snapshot.menu_shortcut;
+    const char* displayed = primary.empty() ? (shortcut ? "L + Start" : "Unbound") : primary.c_str();
+    const bool open = option_row(row.action.c_str(), "");
+    const ImGuiID row_id = ImGui::GetItemID();
+    const ImVec2 lo=ImGui::GetItemRectMin(),hi=ImGui::GetItemRectMax();
+    value_text(lo,hi,displayed,42.f*menu_scale);
+    ImDrawList* draw=ImGui::GetWindowDrawList();
+    const float x=hi.x-23.f*menu_scale,y=(lo.y+hi.y)*.5f;
+    draw->AddLine(ImVec2(x-4.f*menu_scale,y-7.f*menu_scale),ImVec2(x+3.f*menu_scale,y),ImGui::GetColorU32(tooie::ui::text),2.f);
+    draw->AddLine(ImVec2(x+3.f*menu_scale,y),ImVec2(x-4.f*menu_scale,y+7.f*menu_scale),ImGui::GetColorU32(tooie::ui::text),2.f);
+    ImGui::LogText("%s: %s\n",row.action.c_str(),displayed);
+    if (selected_row == row_id) {
+        detail_value=displayed;
+        detail_compact="Primary: "+detail_value+" | Secondary: "+(secondary.empty()?"Unbound":secondary)+
+            "\nSelect to edit. Escape cancels recording.";
+        detail_text = "Primary: " + (primary.empty()?std::string("Unbound"):primary) +
+            "\nSecondary: " + (secondary.empty()?"Unbound":secondary) +
+            "\n\nSelect to change or clear either binding. Escape cancels recording.";
+    }
+    if (selected_row == row_id && !target.keyboard && action == Action::Menu &&
+        layer == BindingLayer::Base && target.snapshot.controller_layout == ControllerType::N64)
+        help(shortcut ? "Hold L and press Start to open Settings. Change the shortcut on Setup. Select to edit a separate single-button binding." :
+            "N64 leaves Menu unbound by default. Escape opens Settings. To use L + Start, enable the shortcut on Setup.");
+    if (open && target.capturable) {
+        capture_return_id = row_id;
+        capture_scroll = ImGui::GetScrollY();
+        binding_edit_title = row.action;
+        binding_edit_request = {};
+        binding_edit_request.action = action;
+        binding_edit_request.layer = layer;
+        binding_edit_request.device = target.keyboard ? Device::Keyboard : Device::Button;
         if (!target.keyboard) {
-            request.controller = target.shown_controller;
+            binding_edit_request.controller = target.shown_controller;
+            binding_edit_request.expected_profile = target.snapshot.active_profile;
         }
-        request.action = action;
-        request.layer = layer;
-        request.device = device;
-        request.slot = slot;
-        return request;
-    };
-
-    ImGui::BeginDisabled(!target.capturable);
-    const float clear_width = ImGui::CalcTextSize("Clear").x + 2 * ImGui::GetStyle().FramePadding.x;
-    const float binding_width = std::max(1.f,
-        ImGui::GetContentRegionAvail().x - clear_width - ImGui::GetStyle().ItemSpacing.x);
-    const char* shown_label = label.empty() ? "Unbound" : label.c_str();
-    if (ImGui::Button(shown_label, ImVec2(binding_width, 0)) && target.capturable) {
-        enqueue(binding_request(RequestKind::Capture));
+        binding_editor.store(BindingEditor::Open);
+        open_binding_editor = true;
+        binding_editor_captured = false;
     }
-    ImGui::SameLine();
-    ImGui::BeginDisabled(target.snapshot.capture.active);
-    if (ImGui::Button("Clear", ImVec2(clear_width, 0)) && target.capturable) {
-        enqueue(binding_request(RequestKind::ClearBinding));
-    }
-    ImGui::EndDisabled();
-    ImGui::EndDisabled();
-
     ImGui::PopID();
     ImGui::PopID();
 }
 
-void setup_binding_columns(float action_width) {
-    ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, action_width);
-    ImGui::TableSetupColumn("Primary", ImGuiTableColumnFlags_WidthStretch, 1.f);
-    ImGui::TableSetupColumn("Secondary", ImGuiTableColumnFlags_WidthStretch, 1.f);
-    ImGui::TableHeadersRow();
-}
-
-// Base-layer bindings for every game action, then the player's utility row.
 void base_binding_table(const BindingTarget& target) {
-    const Snapshot& snapshot = target.snapshot;
-    if (!ImGui::BeginTable("bindings", 3, binding_table_flags)) {
-        return;
-    }
-
-    float action_width = ImGui::CalcTextSize("Action").x;
-    for (const auto& row : snapshot.bindings) {
-        action_width = std::max(action_width, ImGui::CalcTextSize(row.action.c_str()).x);
-    }
+    const Snapshot& snapshot=target.snapshot;
+    unsigned count=unsigned(snapshot.bindings.size());
 #if BASELINE_PLAYER
-    action_width = std::max(action_width, ImGui::CalcTextSize(snapshot.fast_forward.action.c_str()).x);
+    ++count;
 #endif
-    setup_binding_columns(action_width);
-
-    unsigned row_count = unsigned(snapshot.bindings.size());
-#if BASELINE_PLAYER
-    row_count += 1; // The fast-forward utility row follows the game actions.
-#endif
-    for (unsigned row_index = 0; row_index < row_count; ++row_index) {
-        const bool utility = row_index == snapshot.bindings.size();
-        const Action action = utility ? Action::FastForward : Action(row_index);
-        const BindingRow& row = utility ? snapshot.fast_forward : snapshot.bindings[row_index];
-        ImGui::PushID(int(action));
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::TextUnformatted(row.action.c_str());
-        for (unsigned slot = 0; slot < 2; ++slot) {
-            binding_cell(target, row, action, slot, BindingLayer::Base);
-        }
-        ImGui::PopID();
-    }
-    ImGui::EndTable();
-}
-
-void modifier_option(const BindingTarget& target, Binding binding) {
-    const Snapshot& snapshot = target.snapshot;
-    const std::string label = binding_name(binding, snapshot.controller_type);
-    const bool selected = binding.device == snapshot.modifier.device && binding.code == snapshot.modifier.code;
-    if (ImGui::Selectable(label.c_str(), selected)) {
-        Request request = controller_request(RequestKind::Modifier, target.shown_controller);
-        request.device = binding.device;
-        request.value = binding.code;
-        enqueue(std::move(request));
+    for (unsigned i=0;i<count;++i) {
+        const bool utility=i==snapshot.bindings.size();
+        binding_row(target,utility?snapshot.fast_forward:snapshot.bindings[i],
+            utility?Action::FastForward:Action(i),BindingLayer::Base);
     }
 }
 
 // The modified-layer Menu row, drawn only while a profile modifier is set.
 void held_menu_table(const BindingTarget& target) {
-    if (!ImGui::BeginTable("modified-menu", 3, binding_table_flags)) {
-        return;
-    }
-    const char* held_label = "Open Menu (hold modifier)";
-    setup_binding_columns(std::max(ImGui::CalcTextSize("Action").x, ImGui::CalcTextSize(held_label).x));
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
-    ImGui::TextUnformatted(held_label);
-    for (unsigned slot = 0; slot < 2; ++slot) {
-        binding_cell(target, target.snapshot.held_menu, Action::Menu, slot, BindingLayer::Modified);
-    }
-    ImGui::EndTable();
+    binding_row(target,target.snapshot.held_menu,Action::Menu,BindingLayer::Modified);
 }
 
 void modifier_options(const BindingTarget& target) {
@@ -383,80 +600,94 @@ void modifier_options(const BindingTarget& target) {
     const std::string current = binding_name(modifier, snapshot.controller_type);
 
     ImGui::BeginDisabled(snapshot.capture.active);
-    if (ImGui::BeginCombo("Profile modifier", current.c_str())) {
-        modifier_option(target, {Device::Button, -1});
-        for (int button = 0; button < SDL_CONTROLLER_BUTTON_MAX; ++button) {
-            modifier_option(target, {Device::Button, button});
-        }
-        modifier_option(target, {Device::AxisPositive, SDL_CONTROLLER_AXIS_TRIGGERLEFT});
-        modifier_option(target, {Device::AxisPositive, SDL_CONTROLLER_AXIS_TRIGGERRIGHT});
-        ImGui::EndCombo();
+    std::vector<Binding> choices{{Device::Button,-1}};
+    for(int button=0;button<SDL_CONTROLLER_BUTTON_MAX;++button) choices.push_back({Device::Button,button});
+    choices.push_back({Device::AxisPositive,SDL_CONTROLLER_AXIS_TRIGGERLEFT});
+    choices.push_back({Device::AxisPositive,SDL_CONTROLLER_AXIS_TRIGGERRIGHT});
+    int index=0;
+    for(size_t i=0;i<choices.size();++i) if(choices[i].device==modifier.device && choices[i].code==modifier.code) index=int(i);
+    const int delta=cycle_row("Profile modifier",current.c_str());
+    if(delta) {
+        const Binding selected=choices[size_t((index+delta+int(choices.size()))%int(choices.size()))];
+        Request request=controller_request(RequestKind::Modifier,target.shown_controller);
+        request.device=selected.device;request.value=selected.code;enqueue(std::move(request));
     }
     ImGui::EndDisabled();
-    ImGui::TextWrapped("The modifier applies to the whole controller profile. None disables modified bindings without clearing them.");
+    help("The modifier applies to the whole controller profile. None disables modified bindings without clearing them.");
     if (modifier.code < 0) {
         return;
     }
 
-    ImGui::TextWrapped("Hold the modifier first; pressing the second control first also sends it to the game. When recording, press only the second control.");
+    help("Hold the modifier first; pressing the second control first also sends it to the game. When recording, press only the second control.");
     if (snapshot.modifier_solo == tooie::input::ModifierSoloBehavior::ModifierOnly) {
-        ImGui::TextWrapped("This saved profile suppresses the modifier's normal action while it is held.");
+        help("This saved profile suppresses the modifier's normal action while it is held.");
     } else {
-        ImGui::TextWrapped("The modifier's own action still reaches the game, including during the combination.");
+        help("The modifier's own action still reaches the game, including during the combination.");
     }
     held_menu_table(target);
 }
 
-void binding_options(const Snapshot& snapshot, SDL_JoystickID shown_controller, bool has_controller) {
-    // Menu-local choice of binding set (0 Keyboard, 1 Controller); not a saved preference.
-    static int binding_type = 0;
-    ImGui::Combo("Binding type", &binding_type, "Keyboard\0Controller\0");
-    const bool keyboard = binding_type == 0;
-    const bool capturable = keyboard || has_controller;
-    if (!capturable) {
-        ImGui::TextWrapped("Connect or select a controller to change its bindings.");
-    }
-    if (snapshot.capture.active) {
-        capture_prompt(snapshot.capture);
-    }
-
-    const BindingTarget target{snapshot, shown_controller, keyboard, capturable};
-    base_binding_table(target);
-    if (!keyboard && capturable) {
-        modifier_options(target);
-    }
-}
-
 void controls(const Snapshot& snapshot) {
-    push_label_room({"Aim sensitivity", "Controller", "Rumble strength", "Controller profile",
-        "Controller button labels", "Binding type", "Profile modifier"});
-#if BASELINE_PLAYER && BASELINE_FIRST_PERSON_AIM
-    aim_options(snapshot.preferences);
-#endif
-#if BASELINE_PLAYER && BASELINE_TROT_TOGGLE
-    bool toggle = snapshot.preferences.talon_trot_toggle != 0;
-    if (ImGui::Checkbox("Talon Trot: press Z again to stop", &toggle)) {
-        preference(Preference::TalonTrotToggle, int(toggle));
+    static int page = 0;
+    const char* pages[] = {"Setup", "Controller", "Keyboard", "Options"};
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2.f*menu_scale,4.f*menu_scale));
+    const float page_width = (options_width() - 3.f * ImGui::GetStyle().ItemSpacing.x) / 4.f;
+    for (int i=0; i<4; ++i) {
+        if (i) ImGui::SameLine();
+        if (text_tab(pages[i], page == i, page_width)) { page = i; focus_first_option = true; selected_row = 0; }
     }
-    ImGui::TextWrapped("Turning off restores hold-Z now. Turning on applies when you next enter Talon Trot.");
+    ImGui::PopStyleVar();
+    SDL_JoystickID shown_controller = -1;
+    for (const auto& pad : snapshot.controllers) if (pad.selected) shown_controller = pad.instance;
+    const bool has_controller = shown_controller != -1;
+    push_label_room({"Aim sensitivity", "Controller", "Rumble strength", "Controller profile",
+        "Controller button labels", "Profile modifier"});
+    if (page == 1 || page == 2) {
+        const bool keyboard = page == 2;
+        detail_text = keyboard ? "Select a binding to change it. Each action has a primary and secondary binding. Escape cancels capture."
+            : "A selects and B goes back. Use the D-pad or movement controls to navigate.";
+        if (!keyboard && !has_controller) detail_text = "No controller selected. Connect a controller, then choose it on Setup.";
+        const BindingTarget target{snapshot, shown_controller, keyboard, keyboard || has_controller};
+        ImGui::BeginDisabled(!target.capturable);
+        base_binding_table(target);
+        if (action_row("Reset bindings")) {
+            Request reset{};
+            reset.kind = RequestKind::ResetBindings;
+            if (!keyboard) {
+                reset.device = Device::Button;
+                reset.controller = shown_controller;
+                reset.expected_profile = snapshot.active_profile;
+            }
+            enqueue(std::move(reset));
+        }
+        help(keyboard ? "Reset keyboard bindings only. Controller profiles stay unchanged." :
+            "Reset this controller profile's bindings, modifier, solo behavior and trigger thresholds. Keyboard bindings and other profiles stay unchanged.");
+        ImGui::EndDisabled();
+    } else if (page == 0) {
+        shown_controller = controller_choice(snapshot);
+        profile_options(snapshot, shown_controller, has_controller);
+        for (const auto& pad : snapshot.controllers) {
+            if (!pad.selected || !pad.needs_menu_chord) continue;
+            bool enabled = snapshot.menu_shortcut;
+            if (toggle_row("Use L + Start for Menu", &enabled)) {
+                auto request = controller_request(RequestKind::MenuChord, shown_controller);
+                request.value = int(enabled);
+                request.expected_profile = snapshot.active_profile;
+                enqueue(std::move(request));
+            }
+            help("Hold L and press Start to open Settings. Uses this profile's current L and Start bindings. Assign them to two different controls. Each still works on its own.");
+        }
+        if (has_controller) modifier_options({snapshot, shown_controller, false, true});
+    } else {
+        label_options(snapshot, shown_controller, has_controller);
+#if BASELINE_PLAYER && BASELINE_TROT_TOGGLE
+        bool toggle = snapshot.preferences.talon_trot_toggle != 0;
+        if (toggle_row("Toggle Talon Trot", &toggle)) preference(Preference::TalonTrotToggle, int(toggle));
+        help("Press Z again to stop Talon Trot. Turning off restores hold-Z immediately; turning on applies on your next Talon Trot.");
 #endif
-
-    const SDL_JoystickID shown_controller = controller_choice(snapshot);
 #if BASELINE_PLAYER
-    rumble_option(snapshot);
+        rumble_option(snapshot);
 #endif
-    const bool has_controller = std::any_of(snapshot.controllers.begin(), snapshot.controllers.end(),
-        [](const auto& pad) { return pad.selected; });
-    profile_options(snapshot, shown_controller, has_controller);
-    label_options(snapshot, shown_controller, has_controller);
-    binding_options(snapshot, shown_controller, has_controller);
-
-#if BASELINE_PLAYER
-    ImGui::TextWrapped("Hold Fast-forward for 2x speed with audio muted.");
-#endif
-    ImGui::TextWrapped("Escape opens and closes this menu. During binding capture it cancels.");
-    if (ImGui::Button("Reset bindings")) {
-        enqueue(controller_request(RequestKind::ResetBindings, shown_controller));
     }
     ImGui::PopItemWidth();
 }
@@ -466,68 +697,77 @@ void video(const Snapshot& snapshot) {
     push_label_room({"Resolution scale", "Output rate", "Manual rate", "Texture filtering", "Output scaling",
         "Widescreen", "Gameplay aspect", "Cutscene aspect"});
 #if BASELINE_PLAYER
-    ImGui::TextWrapped("Resolution, output rate, texture filtering, output scaling, Widescreen, gameplay aspect, Cutscene aspect, VSync and fullscreen apply now. On/Off overrides the in-game widescreen option; Use game setting follows it.");
+    help("Resolution, output rate, texture filtering, output scaling, Widescreen, gameplay aspect, Cutscene aspect, VSync and fullscreen apply now. On/Off overrides the in-game widescreen option; Use game setting follows it.");
     bool fullscreen = prefs.fullscreen != 0;
-    if (ImGui::Checkbox("Fullscreen", &fullscreen)) {
+    if (toggle_row("Fullscreen", &fullscreen)) {
         preference(Preference::Fullscreen, int(fullscreen));
     }
+    help("Fill the display or play in a window. Changes apply immediately.");
 #else
-    ImGui::TextWrapped("Display settings except VSync take effect next launch.");
+    help("Display settings except VSync take effect next launch.");
 #endif
 
     int resolution = prefs.resolution;
-    if (ImGui::SliderInt("Resolution scale", &resolution, 1, 8, "%dx")) {
+    if (number_row("Resolution scale", &resolution, 1, 8, "%dx")) {
         preference(Preference::Resolution, resolution);
     }
 
     // The manual-rate slider follows this frame's combo choice.
     int rate = prefs.output_rate;
-    if (ImGui::Combo("Output rate", &rate, "Default (Original)\0Original\0Display\0Manual\0")) {
+    if (choice("Output rate", &rate, "Default (Original)\0Original\0Display\0Manual\0")) {
         preference(Preference::OutputRate, rate);
     }
+    help("Choose the rendered frame rate. This does not change game speed.");
     const int manual_rate_option = 3;
     if (rate == manual_rate_option) {
         int hz = prefs.manual_hz;
-        if (ImGui::SliderInt("Manual rate", &hz, 20, 360, "%d Hz")) {
+        if (number_row("Manual rate", &hz, 20, 360, "%d Hz")) {
             preference(Preference::ManualHz, hz);
         }
+        help("Set the rendered frame rate from 20 to 360 Hz.");
     }
 
 #if BASELINE_PLAYER
     int texture = prefs.texture_filter;
-    if (ImGui::Combo("Texture filtering", &texture, "N64 three-point (original)\0Standard bilinear\0")) {
+    if (choice("Texture filtering", &texture, "N64 three-point\0Standard bilinear\0")) {
         preference(Preference::TextureFilter, texture);
     }
+    help("Choose original N64 three-point filtering or standard bilinear filtering for game textures.");
     int output = prefs.output_filter;
-    if (ImGui::Combo("Output scaling", &output, "Pixel scaling (default)\0Nearest\0Linear\0")) {
+    if (choice("Output scaling", &output, "Pixel scaling\0Nearest\0Linear\0")) {
         preference(Preference::OutputFilter, output);
     }
-    note("Texture filtering smooths game textures; it does not add mipmaps. Output scaling changes only how the final image fits the window.");
+    help("Choose how the rendered image is scaled to the window. This does not change internal resolution.");
 #endif
 
     // Stored -1 use game, 0 off, 1 on; shown as combo entries 0..2.
     int wide = prefs.wide + 1;
-    if (ImGui::Combo("Widescreen", &wide, "Use game setting\0Off\0On\0")) {
+    if (choice("Widescreen", &wide, "Use game setting\0Off\0On\0")) {
         preference(Preference::Wide, wide - 1);
     }
+    help("Follow the in-game widescreen setting, or override it with On or Off.");
     int aspect = prefs.native_aspect;
-    if (ImGui::Combo("Gameplay aspect", &aspect,
+    if (choice("Gameplay aspect", &aspect,
             "16:9\0" "21:9\0" "32:9\0" "43:18\0" "Fit window (16:9\xe2\x80\x93" "32:9)\0")) {
         preference(Preference::NativeAspect, aspect);
     }
-    note("Gameplay aspect is used when the game is widescreen.");
+    help("Choose the picture shape used during widescreen gameplay.");
     int cutscene = prefs.cutscene_aspect;
-    if (ImGui::Combo("Cutscene aspect", &cutscene, "Original (4:3)\0Match gameplay\0")) {
+    if (choice("Cutscene aspect", &cutscene, "Original (4:3)\0Match gameplay\0")) {
         preference(Preference::CutsceneAspect, cutscene);
     }
+    help("Keep cutscenes at their original 4:3 shape or match the gameplay aspect.");
 
     // Without a saved VSync preference the checkbox shows the backend's current state.
     bool vsync = prefs.vsync < 0 ? render::effective_vsync() : prefs.vsync != 0;
-    if (ImGui::Checkbox("VSync", &vsync)) {
+    if (toggle_row("VSync", &vsync)) {
         preference(Preference::VSync, int(vsync));
     }
-    ImGui::Text("VSync: %s", status_text(render::vsync_status()));
-    ImGui::Text("Aspect request: %s", status_text(render::aspect_status()));
+    help("Synchronize presentation with the display to reduce screen tearing.");
+    if (render::vsync_status() != render::Status::Applied)
+        ImGui::Text("VSync: %s", status_text(render::vsync_status()));
+    if (render::aspect_status() != render::Status::Applied)
+        ImGui::Text("Aspect request: %s", status_text(render::aspect_status()));
     ImGui::PopItemWidth();
 }
 
@@ -535,49 +775,470 @@ void video(const Snapshot& snapshot) {
 void audio(const Snapshot& snapshot) {
     const auto& prefs = snapshot.preferences;
     int master_volume = prefs.master_volume;
-    if (ImGui::SliderInt("Master volume", &master_volume, 0, 100, "%d%%")) {
+    if (number_row("Master volume", &master_volume, 0, 100, "%d%%")) {
         preference(Preference::MasterVolume, master_volume);
     }
-    ImGui::TextWrapped("Scales all game audio, including music and sound effects. "
+    help("Scales all game audio, including music and sound effects. "
         "Music volume below applies on top of this setting. Applies to the next audio the game sends.");
 
     int music_volume = prefs.music_volume;
-    if (ImGui::SliderInt("Music volume", &music_volume, 0, 100, "%d%%")) {
+    if (number_row("Music volume", &music_volume, 0, 100, "%d%%")) {
         preference(Preference::MusicVolume, music_volume);
     }
-    ImGui::TextWrapped("Scales sequenced music, including jingles and cues. "
+    help("Scales sequenced music, including jingles and cues. "
         "Positional sound effects are unaffected. The game requests the new volume on its next update. "
         "If its audio queue is full, later music-volume requests still use this setting.");
 
 #if BASELINE_QUIET_TROT
     bool quiet = prefs.quiet_talon_trot != 0;
-    if (ImGui::Checkbox("Mute Talon Trot movement sound", &quiet)) {
+    if (toggle_row("Mute Talon Trot movement sound", &quiet)) {
         preference(Preference::QuietTalonTrot, int(quiet));
     }
-    ImGui::TextWrapped("Applies on the next movement sound. Long-legged and stilt movement sounds are unchanged.");
+    help("Applies on the next movement sound. Long-legged and stilt movement sounds are unchanged.");
 #endif
 }
 #endif
 
-void settings_tabs(const Snapshot& snapshot) {
-    if (!ImGui::BeginTabBar("settings")) {
-        return;
-    }
-    if (ImGui::BeginTabItem("Controls")) {
-        controls(snapshot);
-        ImGui::EndTabItem();
-    }
-    if (ImGui::BeginTabItem("Video")) {
-        video(snapshot);
-        ImGui::EndTabItem();
-    }
+// All pages share one scroll region; capture and navigation live outside it.
+enum class ExitChoice { None, Launcher, Quit };
+ExitChoice pending_exit = ExitChoice::None;
+
+void ask_to_exit(ExitChoice choice) {
+    capture_return_id = last_option_id;
+    capture_scroll = ImGui::GetScrollY();
+    pending_exit = choice;
+    // Mapped Menu presses should dismiss the modal, just like the remap dialog.
+    binding_editor.store(BindingEditor::Open);
+}
+
+void game_options(const Snapshot& snapshot) {
+#if BASELINE_PLAYER && BASELINE_TROT_TOGGLE
+    bool toggle=snapshot.preferences.talon_trot_toggle!=0;
+    if (toggle_row("Toggle Talon Trot",&toggle)) preference(Preference::TalonTrotToggle,int(toggle));
+#endif
+    ImGui::BeginDisabled();
+    option_row("Pause while menu is open","Unavailable");
+    ImGui::EndDisabled();
 #if BASELINE_PLAYER
-    if (ImGui::BeginTabItem("Audio")) {
-        audio(snapshot);
-        ImGui::EndTabItem();
+    bool detailed = snapshot.detailed_reports;
+    if (snapshot.launcher) {
+        if (toggle_row("Detailed F4 reports", &detailed)) {
+            Request request{};
+            request.kind = RequestKind::ReportDetail;
+            request.value = int(detailed);
+            enqueue(std::move(request));
+        }
+        help("For this play session only. Turn on before Play to collect rendering detail. This can affect performance. Off keeps F4 summaries small.");
+    } else {
+        ImGui::BeginDisabled();
+        option_row("F4 reports", detailed ? "Detailed" : "Summary");
+        ImGui::EndDisabled();
+    }
+    if (action_row("Open report folder")) {
+        Request request{};
+        request.kind = RequestKind::OpenReportFolder;
+        enqueue(std::move(request));
+    }
+    help(snapshot.report_status.empty() ?
+        "Press F4 soon after an issue. Reports cover up to the last ten seconds. Choose detailed reports before Play." :
+        snapshot.report_status.c_str());
+    if (!snapshot.report_status.empty() && last_option_id == selected_row)
+        detail_compact = snapshot.report_status;
+#endif
+    if (snapshot.has_launcher) {
+        if (action_row("Return to launcher")) {
+            if (snapshot.launcher) request_return_to_launcher();
+            else ask_to_exit(ExitChoice::Launcher);
+        }
+        help(snapshot.launcher ? "Close settings and return to the launcher." :
+            "End this game session and return to the launcher.");
+    }
+    if (action_row("Quit game")) {
+        if (snapshot.launcher) request_quit();
+        else ask_to_exit(ExitChoice::Quit);
+    }
+    help(snapshot.launcher ? "Close the launcher." : "End this game session and close the player.");
+}
+
+void camera_options(const Snapshot& snapshot) {
+#if BASELINE_PLAYER
+    bool camera = snapshot.preferences.ordinary_camera != 0;
+    if (toggle_row("Right-stick camera", &camera))
+        preference(Preference::OrdinaryCamera, int(camera));
+    if (camera && snapshot.preferences.ordinary_camera && !snapshot.ordinary_camera_problem.empty()) {
+        help(snapshot.ordinary_camera_problem.c_str());
+        if (selected_row == last_option_id) {
+            detail_value = "On (inactive)";
+            detail_compact = "Camera inactive\n" + snapshot.ordinary_camera_problem;
+        }
+    } else {
+        help("Move the right stick to turn and zoom in third person. Your bindings stay unchanged. First-person aim is separate.");
+    }
+    if (camera) {
+        int sensitivity = snapshot.preferences.camera_sensitivity;
+        if (number_row("Camera sensitivity", &sensitivity, 1, 10, "%d"))
+            preference(Preference::CameraSensitivity, sensitivity);
+        help("Turn and zoom speed. Default 3. First-person aim has its own sensitivity.");
+        int deadzone = snapshot.preferences.camera_deadzone;
+        if (number_row("Camera deadzone", &deadzone, 0, 99, "%d%%"))
+            preference(Preference::CameraDeadzone, deadzone);
+        help("Ignore stick drift before the camera applies its per-axis threshold. Default 5%. Movement and aim stay unchanged.");
+        bool invert_x = (snapshot.preferences.ordinary_camera_invert & 1) != 0;
+        bool invert_y = (snapshot.preferences.ordinary_camera_invert & 2) != 0;
+        const bool changed_x = toggle_row("Invert camera horizontal", &invert_x);
+        const bool changed_y = toggle_row("Invert camera vertical", &invert_y);
+        if (changed_x || changed_y)
+            preference(Preference::OrdinaryCameraInvert, int(invert_x) | (int(invert_y) << 1));
     }
 #endif
-    ImGui::EndTabBar();
+#if BASELINE_PLAYER && BASELINE_FIRST_PERSON_AIM
+    aim_options(snapshot.preferences);
+#endif
+    ImGui::BeginDisabled();
+    option_row("Detached camera","Unavailable");
+    ImGui::EndDisabled();
+}
+
+bool back_pressed() {
+    return ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+        ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false);
+}
+
+bool binding_target_present(const Snapshot& snapshot) {
+    if (!binding_edit_request.controller) return true;
+    return snapshot.active_profile == binding_edit_request.expected_profile &&
+        std::any_of(snapshot.controllers.begin(), snapshot.controllers.end(), [](const auto& pad) {
+            return pad.selected && pad.instance == *binding_edit_request.controller;
+        });
+}
+
+std::string current_binding(const Snapshot& snapshot) {
+    const auto& request = binding_edit_request;
+    const auto& row = request.layer == BindingLayer::Modified ? snapshot.held_menu :
+        request.action == Action::FastForward ? snapshot.fast_forward : snapshot.bindings[unsigned(request.action)];
+    const auto value = cell_label(row, request.slot, request.device == Device::Keyboard);
+    return "Current: " + (value.empty() ? std::string("Unbound") : value);
+}
+
+void close_dialog(bool restore) {
+    binding_editor.store(BindingEditor::Closed);
+    binding_editor_captured = false;
+    restore_capture_focus = restore && capture_return_id != 0;
+    if (!restore) {
+        selected_row = 0;
+        focus_first_option = true;
+    }
+    ImGui::CloseCurrentPopup();
+}
+
+void exit_dialog(const Snapshot& snapshot) {
+    if (pending_exit == ExitChoice::None) return;
+    const bool opening = !ImGui::IsPopupOpen("End session");
+    if (opening) ImGui::OpenPopup("End session");
+    const auto* viewport = ImGui::GetMainViewport();
+    const float width = std::min(520.f, viewport->Size.x - 32.f);
+    ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Always, ImVec2(.5f,.5f));
+    ImGui::SetNextWindowSize(ImVec2(width, 192.f), ImGuiCond_Always);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24.f,22.f));
+    if (ImGui::BeginPopupModal("End session", nullptr, ImGuiWindowFlags_NoTitleBar |
+        ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
+        const bool returning = pending_exit == ExitChoice::Launcher;
+        text_size(28.f);
+        ImGui::TextUnformatted(returning ? "Return to launcher?" : "Quit game?");
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+        text_size(22.f);
+        ImGui::TextWrapped("Any unsaved progress will be lost.");
+        ImGui::SetCursorPosY(130.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,1.f);
+        const ImVec2 size((ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * .5f, 38.f);
+        const bool cancel = tooie::ui::focus_button("Cancel", size);
+        ImGui::SetItemDefaultFocus();
+        ImGui::SameLine();
+        const bool confirm = tooie::ui::focus_button(returning ? "Return to launcher" : "Quit game", size);
+        ImGui::PopStyleVar();
+        const bool back = binding_editor.load() == BindingEditor::Back || back_pressed();
+        const bool stale = snapshot.launcher || (returning && !snapshot.has_launcher);
+        if (back || stale || (!opening && (cancel || confirm))) {
+            pending_exit = ExitChoice::None;
+            close_dialog(true);
+            if (!back && !stale && !cancel && confirm) {
+                if (returning) request_return_to_launcher();
+                else request_quit();
+            }
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar();
+}
+
+void binding_dialog(const Snapshot& snapshot) {
+    const bool opening = open_binding_editor;
+    if (opening || (snapshot.capture.active && !ImGui::IsPopupOpen("Remap binding"))) {
+        ImGui::OpenPopup("Remap binding");
+        open_binding_editor = false;
+    }
+    if (!ImGui::IsPopupOpen("Remap binding")) return;
+    const bool target_present = binding_target_present(snapshot);
+    const auto& capture = snapshot.capture;
+    const bool back = binding_editor.load() == BindingEditor::Back || back_pressed();
+    const auto* viewport = ImGui::GetMainViewport();
+    const float width = std::min(600.f, viewport->Size.x - 32.f);
+    const auto current = current_binding(snapshot);
+    // Measure at the dialog's actual type size before laying out fixed buttons.
+    const float value_height = ImGui::GetFont()->CalcTextSizeA(23.f, FLT_MAX,
+        std::max(1.f, width - 48.f), current.c_str()).y;
+    const float height = std::min(viewport->Size.y - 32.f, 252.f + std::max(0.f, value_height - 23.f));
+    ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Always, ImVec2(.5f,.5f));
+    ImGui::SetNextWindowSize(ImVec2(width,height),ImGuiCond_Always);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(24.f,22.f));
+    if (ImGui::BeginPopupModal("Remap binding",nullptr,ImGuiWindowFlags_NoTitleBar |
+        ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,1.f);
+        text_size(28.f);
+        const auto title = "Remap Binding " + binding_edit_title;
+        const float natural_width = ImGui::CalcTextSize(title.c_str()).x;
+        if (natural_width > width - 48.f) text_size(28.f * (width - 48.f) / natural_width);
+        ImGui::TextUnformatted(title.c_str());
+        text_size(23.f);
+        ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
+        const float buttons_y = height - 58.f;
+        if (!target_present) {
+            close_dialog(false);
+        } else if (capture.active) {
+            binding_editor_captured = true;
+            ImGui::TextDisabled("%s binding",capture.slot == 0 ? "Primary" : "Secondary");
+            ImGui::Spacing();
+            ImGui::TextUnformatted(capture.arming ? "Release the controls" :
+                (capture.device == Device::Keyboard ? "Press a key" : "Press a button or move a stick"));
+            ImGui::TextDisabled("Escape cancels  |  %d seconds left", capture.remaining_seconds);
+            ImGui::SetCursorPosY(buttons_y);
+            ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+            if (tooie::ui::focus_button("Cancel",ImVec2(120.f,36.f))) {
+                auto request = binding_edit_request;
+                request.kind = RequestKind::CancelCapture;
+                request.capture_id = capture.id;
+                enqueue(std::move(request));
+            }
+            ImGui::PopItemFlag();
+        } else if (back && !snapshot.suppressed) {
+            close_dialog(true);
+        } else {
+            for (unsigned slot = 0; slot < 2; ++slot) {
+                if (slot) ImGui::SameLine();
+                if (text_tab(slot == 0 ? "Primary" : "Secondary",binding_edit_request.slot == slot,145.f))
+                    binding_edit_request.slot = slot;
+            }
+            ImGui::Spacing();
+            ImGui::TextWrapped("%s",current.c_str());
+            const bool keyboard_needs_focus = binding_edit_request.device == Device::Keyboard && !snapshot.focused;
+            if (keyboard_needs_focus) ImGui::TextDisabled("Focus the game window to record a key.");
+            ImGui::SetCursorPosY(buttons_y);
+            if (opening || binding_editor_captured) ImGui::SetKeyboardFocusHere();
+            binding_editor_captured = false;
+            ImGui::BeginDisabled(keyboard_needs_focus);
+            if (tooie::ui::focus_button("Change",ImVec2(130.f,36.f)) && !keyboard_needs_focus) {
+                binding_edit_request.kind=RequestKind::Capture;
+                enqueue(binding_edit_request);
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (tooie::ui::focus_button("Clear",ImVec2(110.f,36.f))) {
+                binding_edit_request.kind=RequestKind::ClearBinding;
+                enqueue(binding_edit_request);
+            }
+            ImGui::SameLine();
+            if (tooie::ui::focus_button("Back",ImVec2(110.f,36.f))) close_dialog(true);
+        }
+        ImGui::PopStyleVar();
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar();
+}
+
+// Above another texture pack means higher priority. The render thread only
+// draws a copied list and queues requests against that particular revision.
+void pack_options(const Snapshot& snapshot) {
+    static std::string expanded;
+    static std::weak_ptr<const packs::Page> last_page;
+    const auto state = packs::view();
+    if (!snapshot.launcher || !state.page) {
+        // No selectable row can replace the help left by the launcher.
+        ImGui::TextWrapped("%s", snapshot.launcher ? "Reading texture packs..." :
+            "Return to the launcher to change texture packs before Play.");
+        detail_title = "Texture packs";
+        detail_value.clear();
+        detail_text = "The first enabled pack takes priority when two packs replace the same texture.";
+        detail_compact = detail_text;
+        return;
+    }
+    const auto& page = *state.page;
+    if (last_page.lock() != state.page) {
+        last_page = state.page;
+        if (!page.imported.empty()) expanded = page.imported;
+        else if (std::none_of(page.rows.begin(), page.rows.end(),
+                    [&](const auto& row) { return expanded == row.id; })) expanded.clear();
+    }
+    text_size(20.f * menu_scale);
+    if (!page.message.empty()) ImGui::TextWrapped("%s", page.message.c_str());
+    if (state.busy) ImGui::TextWrapped("Updating texture packs...");
+    ImGui::PushStyleColor(ImGuiCol_Text, tooie::ui::accent);
+    if (!page.problem.empty()) ImGui::TextWrapped("%s", page.problem.c_str());
+    for (const auto& notice : page.notices) ImGui::TextWrapped("%s", notice.c_str());
+    ImGui::PopStyleColor();
+    text_size(26.f * menu_scale);
+    using packs::Action;
+    if (page.editable) {
+        if (action_row("Import texture pack", ".rtz")) packs::request(state, {Action::Import});
+        help("Copy an RTZ to your mods folder. Existing files are never replaced.");
+    }
+    if (action_row("Refresh list")) packs::request(state, {Action::Rescan});
+    help("Check the mods folder again after adding, removing or repairing packs.");
+    if (action_row("Open mods folder")) packs::request(state, {Action::Folder});
+    help("Open the folder used by this profile.");
+    if (page.rows.empty() && page.editable) ImGui::TextWrapped("No packs installed.");
+    for (const auto& row : page.rows) {
+        // A pack ID is data. ImGui's string IDs discard prefixes before "###".
+        const auto parent = ImGui::GetCurrentWindow()->IDStack.back();
+        ImGui::PushOverrideID(ImHashData(row.id.data(), row.id.size(), parent));
+        const auto status = row.required && !row.enabled ? "Required" :
+            row.enabled ? (row.texture ? "On" : "Unsupported") : "Off";
+        if (option_row(row.title.c_str(), status)) expanded = expanded == row.id ? "" : row.id;
+        std::string explanation = row.kind + ". " + row.file + " (" + row.id + ").";
+        if (!row.required_by.empty()) explanation += " Required by " + row.required_by + ".";
+        if (!row.texture) explanation += " Only texture packs are supported.";
+        help(explanation.c_str());
+        if (expanded == row.id) {
+            text_size(20.f * menu_scale);
+            ImGui::TextWrapped("%s", explanation.c_str());
+            text_size(26.f * menu_scale);
+            ImGui::PushID("pack controls");
+            if (page.editable && (row.enabled || (row.texture && !row.required))) {
+                bool enabled = row.enabled;
+                if (toggle_row("Enabled", &enabled)) packs::request(state, {Action::Enable, row.id, enabled});
+                help("Changes are saved here. Packs load when you choose Play.");
+            }
+            if (page.editable && row.hd.has_value()) {
+                bool hd = *row.hd;
+                if (toggle_row("HD textures", &hd)) packs::request(state, {Action::HD, row.id, hd});
+                help("Use this pack's high-resolution textures when the pack is enabled.");
+            }
+            if (page.editable && row.higher) {
+                if (action_row("Move up", "Higher priority")) packs::request(state, {Action::Raise, row.id});
+                help("The first enabled texture pack wins when packs replace the same texture.");
+            }
+            if (page.editable && row.lower) {
+                if (action_row("Move down", "Lower priority")) packs::request(state, {Action::Lower, row.id});
+                help("Give the next texture pack priority over this one.");
+            }
+            ImGui::PopID();
+        }
+        ImGui::PopID();
+    }
+}
+
+struct TabLabels { const char* left; const char* right; const char* both; };
+
+TabLabels tab_labels(ControllerType layout) {
+    switch (layout) {
+    case ControllerType::N64:
+    case ControllerType::NintendoPro: return {"L", "R", "L / R"};
+    case ControllerType::Xbox:
+    case ControllerType::Steam:
+    case ControllerType::SteamDeck: return {"LB", "RB", "LB / RB"};
+    default: return {"L1", "R1", "L1 / R1"};
+    }
+}
+
+void settings_tabs(const Snapshot& snapshot, float footer_height) {
+    static int selected_tab=0;
+    if (snapshot.launcher && std::exchange(packs::open_tab, false)) {
+        selected_tab = 5;
+        selected_row = 0;
+        focus_first_option = true;
+    }
+    const char* tabs[]={"GAME","CONTROLS","CAMERA","DISPLAY","AUDIO","MODS"};
+    const bool editing = pending_exit != ExitChoice::None || snapshot.capture.active || ImGui::IsPopupOpen("Remap binding");
+    ImGui::BeginDisabled(editing);
+    if (!editing) {
+        const bool previous=ImGui::IsKeyPressed(ImGuiKey_GamepadL1,false) ||
+            (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_PageUp,false));
+        const bool next=ImGui::IsKeyPressed(ImGuiKey_GamepadR1,false) ||
+            (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_PageDown,false));
+        if (previous) selected_tab=(selected_tab+5)%6;
+        if (next) selected_tab=(selected_tab+1)%6;
+        if (previous || next) {focus_first_option=true; selected_row=0;}
+    }
+    const auto shoulders = tab_labels(snapshot.controller_layout);
+    const float shoulder_width = 46.f * menu_scale;
+    const float tab_width=(ImGui::GetContentRegionAvail().x-2.f*shoulder_width-7.f*ImGui::GetStyle().ItemSpacing.x)/6.f;
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,menu_scale);
+    if(tooie::ui::focus_button(shoulders.left,ImVec2(shoulder_width,0))) {selected_tab=(selected_tab+5)%6; focus_first_option=true; selected_row=0;}
+    ImGui::PopStyleVar();
+    for(int i=0;i<6;++i) {
+        ImGui::SameLine();
+        if(text_tab(tabs[i],selected_tab==i,tab_width)) {selected_tab=i; focus_first_option=true; selected_row=0;}
+    }
+    ImGui::SameLine();
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,menu_scale);
+    if(tooie::ui::focus_button(shoulders.right,ImVec2(shoulder_width,0))) {selected_tab=(selected_tab+1)%6; focus_first_option=true; selected_row=0;}
+    ImGui::PopStyleVar();
+    ImGui::EndDisabled();
+    const bool wide=ImGui::GetMainViewport()->Size.x>=1100.f;
+    ImGui::Dummy(ImVec2(0,(wide?60.f:14.f)*menu_scale));
+    const float available=ImGui::GetContentRegionAvail().x;
+    const float help_height=wide?0.f:96.f;
+    const float height=std::max(80.f,ImGui::GetContentRegionAvail().y-footer_height-help_height);
+    const float gap=28.f*menu_scale;
+    const float left_width=wide?(available-gap)*.65f:available;
+    if (restore_capture_focus) ImGui::SetNextWindowScroll(ImVec2(-1, capture_scroll));
+    else if (focus_first_option) ImGui::SetNextWindowScroll(ImVec2(-1, 0));
+    ImGui::BeginChild("settings-content",ImVec2(left_width,height),false);
+    text_size(28.f*menu_scale);
+    ImGui::TextColored(ImVec4(.88f,.88f,.87f,1),"%s",tabs[selected_tab]);
+    ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
+    text_size(26.f*menu_scale);
+    ImGui::BeginDisabled(editing);
+    switch(selected_tab) {
+    case 0: game_options(snapshot); break;
+    case 1: controls(snapshot); break;
+    case 2: camera_options(snapshot); break;
+    case 3: video(snapshot); break;
+    case 4:
+#if BASELINE_PLAYER
+        audio(snapshot);
+#endif
+        break;
+    case 5: pack_options(snapshot); break;
+    }
+    ImGui::EndDisabled();
+    ImGui::EndChild();
+    if(wide) ImGui::SameLine(0,gap);
+    ImGui::BeginChild("settings-help",wide?ImVec2(0,height):ImVec2(0,help_height),false);
+    if (!snapshot.notice.empty()) {
+        text_size(wide ? 19.f : 16.f);
+        ImGui::PushStyleColor(ImGuiCol_Text, tooie::ui::accent);
+        ImGui::TextWrapped("%s", snapshot.notice.c_str());
+        ImGui::PopStyleColor();
+        ImGui::Separator();
+    }
+    if(wide) {
+        text_size(28.f*menu_scale);
+        std::string heading=detail_title;
+        std::transform(heading.begin(),heading.end(),heading.begin(),[](unsigned char c){return char(std::toupper(c));});
+        ImGui::TextColored(ImVec4(.88f,.88f,.87f,1),"%s",heading.c_str());
+        ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
+        text_size(23.f*menu_scale);
+        ImGui::TextWrapped("%s",detail_text.c_str());
+        if(!detail_value.empty()) {ImGui::Spacing();ImGui::TextWrapped("Current: %s",detail_value.c_str());}
+    } else {
+        text_size(16.f);
+        ImGui::TextWrapped("%s",detail_compact.c_str());
+    }
+    ImGui::EndChild();
+    binding_dialog(snapshot);
+    exit_dialog(snapshot);
 }
 
 // Issue-marker confirmation, bottom-left of the work area; never takes input or focus.
@@ -589,39 +1250,26 @@ void draw_toast(const std::string& toast) {
         ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing |
         ImGuiWindowFlags_NoSavedSettings;
     if (ImGui::Begin("##issue-marker-toast", nullptr, toast_flags)) {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::max(80.f, viewport->WorkSize.x - 72.f));
         ImGui::TextUnformatted(toast.c_str());
+        ImGui::PopTextWrapPos();
     }
     ImGui::End(); // Paired with Begin even when Begin returns false.
 }
 
-// Area available to the settings window: the main viewport's work area less a
-// margin of up to 12 px per side, never smaller than 1x1.
-struct SettingsArea {
-    ImVec2 origin;
-    ImVec2 size;
-};
-
-SettingsArea settings_area(const ImGuiViewport& viewport) {
-    const ImVec2 margin(std::min(12.f, std::max(0.f, (viewport.WorkSize.x - 1.f) / 2.f)),
-                        std::min(12.f, std::max(0.f, (viewport.WorkSize.y - 1.f) / 2.f)));
-    const ImVec2 size(std::max(1.f, viewport.WorkSize.x - 2 * margin.x),
-                      std::max(1.f, viewport.WorkSize.y - 2 * margin.y));
-    const ImVec2 origin(viewport.WorkPos.x + margin.x, viewport.WorkPos.y + margin.y);
-    return {origin, size};
 }
 
-// Keeps the current window inside the area after a move or resize.
-void keep_window_inside(const SettingsArea& area) {
-    const ImVec2 position = ImGui::GetWindowPos();
-    const ImVec2 window_size = ImGui::GetWindowSize();
-    const ImVec2 furthest(std::max(area.origin.x, area.origin.x + area.size.x - window_size.x),
-                          std::max(area.origin.y, area.origin.y + area.size.y - window_size.y));
-    ImGui::SetWindowPos(ImVec2(std::clamp(position.x, area.origin.x, furthest.x),
-                               std::clamp(position.y, area.origin.y, furthest.y)));
-}
-}
-
-void draw_menu(const Snapshot& snapshot) {
+void draw_menu(const Snapshot& snapshot, bool before_game) {
+    static bool was_open = false;
+    const bool opening = snapshot.menu && !was_open;
+    was_open = snapshot.menu;
+    if (!snapshot.menu) {
+        pending_exit = ExitChoice::None;
+        capture_return_id = 0;
+        restore_capture_focus = binding_editor_captured = open_binding_editor = false;
+        binding_editor.store(BindingEditor::Closed);
+    }
+    if (opening) { focus_first_option = true; selected_row = 0; }
     if (!snapshot.toast.empty()) {
         draw_toast(snapshot.toast);
     }
@@ -629,34 +1277,61 @@ void draw_menu(const Snapshot& snapshot) {
         return;
     }
 
-    const SettingsArea area = settings_area(*ImGui::GetMainViewport());
-    ImGui::SetNextWindowSizeConstraints(ImVec2(1, 1), area.size);
-    ImGui::SetNextWindowSize(ImVec2(std::min(720.f, area.size.x), std::min(620.f, area.size.y)), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowPos(area.origin, ImGuiCond_FirstUseEver);
-
-    bool open = true;
-    // A permanent scrollbar keeps tab content width fixed: an automatic one is
-    // chosen from the previous frame and resizes stretch columns one frame late.
-    const ImGuiWindowFlags window_flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysVerticalScrollbar;
-    if (ImGui::Begin("Banjo-Tooie settings", &open, window_flags)) {
-        keep_window_inside(area);
-        if (!snapshot.notice.empty()) {
-            ImGui::TextWrapped("%s", snapshot.notice.c_str());
-        }
-        settings_tabs(snapshot);
+    tooie::ui::ScopedStyle style;
+    ImFont* font=ImGui::GetFont();
+    for (ImFont* available : ImGui::GetIO().Fonts->Fonts)
+        if (available->FontSize>font->FontSize) font=available;
+    ImGui::PushFont(font);
+    // Compact local spacing keeps the real 960x540 player useful; shared theme
+    // remains owned by all three screens.
+    const ImVec2 display=ImGui::GetMainViewport()->Size;
+    // Larger windows show more rows; they do not magnify the menu.
+    // Only compact windows reduce spacing and type, with a readable lower bound.
+    menu_scale=std::clamp(std::min(display.x/960.f,display.y/540.f),.75f,1.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(display.x*.05f,display.y*.05f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.f*menu_scale,4.f*menu_scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.f*menu_scale,2.f*menu_scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize,14.f*menu_scale);
+    if (tooie::ui::begin_fullscreen("##settings")) {
+        const bool editing = pending_exit != ExitChoice::None || snapshot.capture.active || ImGui::IsPopupOpen("Remap binding");
+        ImGui::Dummy(ImVec2(0,6.f*menu_scale));
+        text_size(32.f*menu_scale);
+        const ImVec2 title_origin(ImGui::GetMainViewport()->Pos.x + display.x*.05f,
+            ImGui::GetMainViewport()->Pos.y + display.y*.055f);
+        ImGui::GetForegroundDrawList()->AddText(ImGui::GetFont(),ImGui::GetFontSize(),title_origin,
+            ImGui::GetColorU32(tooie::ui::text),"SETTINGS");
+        ImGui::Dummy(ImVec2(0,ImGui::GetFontSize()));
+        text_size(20.f*menu_scale);
+        ImGui::Dummy(ImVec2(0,12.f*menu_scale));
+        settings_tabs(snapshot, 35.2f*menu_scale);
         ImGui::Separator();
-        if (ImGui::Button("Resume")) {
-            request_close();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Quit")) {
-            request_quit();
-        }
+        ImGui::BeginChild("settings-footer", ImVec2(0,0), false,
+            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        text_size(19.8f*menu_scale);
+        ImGui::BeginDisabled(editing);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,menu_scale);
+        if (ImGui::SmallButton("B / ESC") || (!editing && !opening && back_pressed())) request_close();
+        ImGui::PopStyleVar();
+        ImGui::EndDisabled();
+        ImGui::SameLine(); ImGui::TextUnformatted(before_game ? "Back" : "Back to game");
+        ImGui::SameLine(0,28.f*menu_scale);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,menu_scale);
+        ImGui::PushItemFlag(ImGuiItemFlags_NoNav,true);
+        ImGui::SmallButton("A / ENTER");
+        ImGui::PopItemFlag();
+        ImGui::PopStyleVar();
+        ImGui::SameLine(); ImGui::TextUnformatted("Select");
+        ImGui::SameLine(0,28.f*menu_scale);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,menu_scale);
+        ImGui::PushItemFlag(ImGuiItemFlags_NoNav,true);
+        ImGui::SmallButton(tab_labels(snapshot.controller_layout).both);
+        ImGui::PopItemFlag();
+        ImGui::PopStyleVar();
+        ImGui::SameLine(); ImGui::TextUnformatted("Tabs");
+        ImGui::EndChild();
     }
-    ImGui::End(); // Paired with Begin even when Begin returns false.
-    // The window's close button resumes, like Resume.
-    if (!open) {
-        request_close();
-    }
+    ImGui::End();
+    ImGui::PopStyleVar(4);
+    ImGui::PopFont();
 }
 }

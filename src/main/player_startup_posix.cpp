@@ -55,6 +55,7 @@ constexpr char rom_name[] = "bt.n64.us.1.0.z64";
 constexpr off_t copy_limit = off_t(64) << 20;
 constexpr std::string_view marker_bytes{marker_text, sizeof(marker_text) - 1};
 fs::path log_file;
+bool stdout_redirected = false;
 std::atomic<bool> log_only_errors{false};
 struct NoAnswer {}; // The consent dialog closed or could not open; nothing is recorded.
 
@@ -194,7 +195,7 @@ Marker read_marker(int folder, const fs::path& root) {
         fail("The profile marker in " + utf8(root) + " could not be opened" + os_error(error) + ". Nothing was changed.");
     case Entry::Opened: break;
     }
-    if (st.st_size != off_t(marker_bytes.size())) return Marker::Different;
+    if (st.st_nlink != 1 || st.st_size != off_t(marker_bytes.size())) return Marker::Different;
     std::string text(marker_bytes.size(), '\0');
     if (!read_exact(file.value, text.data(), text.size()))
         fail("The profile marker in " + utf8(root) + " could not be read. Nothing was changed.");
@@ -421,15 +422,24 @@ fs::path default_profile_root() {
 fs::path previous_profile_root() { return data_home() / previous_folder; }
 fs::path legacy_save_path() { return home() / ".config" / legacy_folder / "saves" / save_file.c_str(); }
 
+std::optional<fs::path> managed_data_path() {
+    const char* value = std::getenv("RECOMPLAUNCHER_DATA");
+    if (!value) return std::nullopt;
+    if (!*value) fail("RECOMPLAUNCHER_DATA is empty.");
+    return fs::path(value);
+}
+
 Profile::Profile(fs::path root, int directory, fs::path storage)
     : root_(std::move(root)), storage_(std::move(storage)), directory_(directory) {
     std::lock_guard lock(held_mutex);
     held.push_back({directory_, root_, storage_});
 }
 Profile::Profile(Profile&& other) noexcept
-    : root_(std::move(other.root_)), storage_(std::move(other.storage_)), directory_(std::exchange(other.directory_, -1)) {}
+    : root_(std::move(other.root_)), storage_(std::move(other.storage_)), directory_(std::exchange(other.directory_, -1)),
+      identity_(std::move(other.identity_)) {}
 Profile::~Profile() {
     if (directory_ < 0) return;
+    detail::forget_save(storage_);
     {
         std::lock_guard lock(held_mutex);
         std::erase_if(held, [&](const Held& entry) { return entry.fd == directory_; });
@@ -437,7 +447,7 @@ Profile::~Profile() {
     ::close(directory_);
 }
 
-Profile Profile::acquire(const fs::path& requested) {
+Profile Profile::acquire(const fs::path& requested, Location kind, const std::string& return_identity) {
     const auto [parent_path, name] = place(requested);
     const auto root = parent_path / name;
     Fd parent(::open(parent_path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
@@ -449,6 +459,8 @@ Profile Profile::acquire(const fs::path& requested) {
     bool created = false;
     Fd folder(::openat(parent.value, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
     if (!folder && errno == ENOENT) {
+        if (!return_identity.empty() || kind == Location::Portable)
+            fail("The selected player folder is missing: " + utf8(root));
         // A new root is private; an existing folder's permissions are never changed.
         if (::mkdirat(parent.value, name.c_str(), 0700) == 0) created = true;
         else if (errno != EEXIST) {
@@ -475,14 +487,25 @@ Profile Profile::acquire(const fs::path& requested) {
     if (::fstat(folder.value, &held_stat) || ::fstatat(parent.value, name.c_str(), &named, AT_SYMLINK_NOFOLLOW) ||
         !same_inode(held_stat, named))
         fail("The profile folder " + utf8(root) + " changed while it was being opened. Nothing was changed.");
+    // Carry the directory identity over exec. Do not accidentally adopt a
+    // replacement at the same path, even when it has a valid marker.
+    const auto identity = detail::location_name(kind) + "-" + std::to_string(held_stat.st_dev) +
+        "-" + std::to_string(held_stat.st_ino);
+    if (!return_identity.empty() && identity != return_identity)
+        fail("The previous profile was replaced while returning to the launcher.");
+    auto storage = fs::path("/proc/self/fd") / std::to_string(folder.value);
+    struct stat anchored{};
+    if (::stat(storage.c_str(), &anchored) || !same_inode(anchored, held_stat))
+        fail("This system does not provide /proc/self/fd, which Banjo-Tooie: Scurvy Dog Port needs to keep using "
+            "the profile folder it opened. Nothing was started.");
     switch (read_marker(folder.value, root)) {
     case Marker::Matches: break;
     case Marker::Different:
         fail("The folder " + utf8(root) + " has a profile marker this version does not recognize. Nothing was changed.");
     case Marker::Absent: {
-        if (!directory_empty(folder.value, root))
-            fail("The folder " + utf8(root) + " already contains files that are not a Banjo-Tooie: Scurvy Dog Port profile. "
-                "Move them elsewhere or choose another folder. Nothing was changed.");
+        if (!return_identity.empty()) fail("The previous profile marker is missing from " + utf8(root));
+        if (!directory_empty(folder.value, root) || kind == Location::Portable)
+            detail::check_initial_files(storage, kind);
         bool published = false;
         try { published = publish_new(folder.value, marker_file.c_str(), marker_bytes); }
         catch (const Failure& failure) {
@@ -497,13 +520,14 @@ Profile Profile::acquire(const fs::path& requested) {
         const int error = errno;
         fail("The profile folder " + utf8(root) + " could not be flushed to disk" + os_error(error) + ".");
     }
-    // Runtime storage goes through the held descriptor for the process lifetime.
-    auto storage = fs::path("/proc/self/fd") / std::to_string(folder.value);
-    struct stat anchored{};
-    if (::stat(storage.c_str(), &anchored) || !same_inode(anchored, held_stat))
-        fail("This system does not provide /proc/self/fd, which Banjo-Tooie: Scurvy Dog Port needs to keep using "
-            "the profile folder it opened. Nothing was started.");
-    return Profile(root, folder.release(), std::move(storage));
+    detail::check_owned_files(storage, kind);
+    const auto probe_name = ".write-check-" + std::to_string(::getpid());
+    Fd probe(::openat(folder.value, probe_name.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0600));
+    if (!probe || ::unlinkat(folder.value, probe_name.c_str(), 0) || !write_all(probe.value, "1", 1))
+        fail("The profile folder is not writable: " + utf8(root));
+    Profile profile(root, folder.release(), std::move(storage));
+    profile.identity_ = identity;
+    return profile;
 }
 
 Migration migrate_profile(const fs::path& previous, const fs::path& destination) {
@@ -696,34 +720,35 @@ bool offer_import(const fs::path& source, const fs::path& root,
     return true;
 }
 
-void prepare_saves(const Arguments& arguments, const fs::path& root) {
+bool detail::import_requested_save(const Arguments& arguments, const fs::path& root) {
     if (arguments.import_save.empty()) {
-        if (arguments.qa) return;
+        if (arguments.qa) return false;
         fs::path legacy;
         try { legacy = legacy_save_path(); }
         catch (const Failure& failure) {
             std::fprintf(stderr, "player older-save offer skipped: %s\n", failure.what());
-            return;
+            return false;
         }
-        try { offer_import(legacy, root, ask_import); }
+        try { return offer_import(legacy, root, ask_import); }
         catch (const NoAnswer&) {
             std::fputs("player older-save offer was not answered; it will be offered again\n", stderr);
         }
-        return;
+        return false;
     }
     switch (import_save(arguments.import_save, root)) {
     case ImportResult::Imported:
         std::fprintf(stderr, "player imported save %s\n", utf8(arguments.import_save).c_str());
-        return;
+        return true;
     case ImportResult::DestinationNotEmpty:
         std::fprintf(stderr, "player kept the existing profile save; --import-save ignored\n");
-        return;
+        return false;
     case ImportResult::SourceMissing:
         fail("The save to import was not found: " + utf8(arguments.import_save));
     case ImportResult::WrongSize:
         fail("The save to import is not a " + std::to_string(save_bytes) + "-byte Banjo-Tooie save: " +
             utf8(arguments.import_save));
     }
+    return false;
 }
 
 void open_log(const fs::path& root) {
@@ -764,7 +789,7 @@ void open_log(const fs::path& root) {
         std::fflush(stdout);
         std::fflush(stderr);
         if (::dup2(log.value, STDERR_FILENO) < 0) return;
-        ::dup2(log.value, STDOUT_FILENO);
+        stdout_redirected = ::dup2(log.value, STDOUT_FILENO) >= 0;
         log_file = shown_root / "player.log";
         std::fprintf(stderr, "%s %s\nprofile=%s\n", build::product, build::version, utf8(shown_root).c_str());
     } catch (const std::exception& error) {
@@ -772,14 +797,23 @@ void open_log(const fs::path& root) {
     }
 }
 
-std::optional<fs::path> pick_rom() {
+void close_log() noexcept {
+    if (log_file.empty()) return;
+    std::fflush(nullptr);
+    if (stdout_redirected) std::freopen("/dev/null", "w", stdout);
+    std::freopen("/dev/null", "w", stderr);
+    log_file.clear();
+    stdout_redirected = false;
+}
+
+static std::optional<fs::path> pick_file(bool pack) {
     if (!on_main_thread()) fail("The file picker can only open from the main thread.");
     if (NFD_Init() != NFD_OKAY) {
         const char* error = NFD_GetError();
         fail(std::string("The file picker could not open (") + (error ? error : "unknown error") + ").");
     }
     nfdnchar_t* chosen = nullptr;
-    const nfdnfilteritem_t filters[] = {{"N64 ROM", "z64,n64,v64"}};
+    const nfdnfilteritem_t filters[] = {{pack ? "Texture pack" : "N64 ROM", pack ? "rtz" : "z64,n64,v64"}};
     const nfdresult_t result = NFD_OpenDialogN(&chosen, filters, 1, nullptr);
     std::optional<fs::path> path;
     std::string problem;
@@ -793,6 +827,29 @@ std::optional<fs::path> pick_rom() {
     NFD_Quit();
     if (!problem.empty()) fail("The file picker could not open (" + problem + ").");
     return path;
+}
+
+std::optional<fs::path> pick_rom() { return pick_file(false); }
+std::optional<fs::path> pick_texture_pack() { return pick_file(true); }
+
+void show_mods_folder(const fs::path& folder) {
+    if (!on_main_thread() || !fs::is_directory(folder)) fail("Cannot open the mods folder.");
+    // Resolve /proc/self/fd while we still own this profile. The desktop opener
+    // runs in another process, where that descriptor would mean something else.
+    const auto native = fs::canonical(folder).native();
+    constexpr char hex[] = "0123456789ABCDEF";
+    std::string uri = "file://";
+    for (unsigned char c : native) {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '/' || c == '-' || c == '_' || c == '.' || c == '~') {
+            uri += char(c);
+        } else {
+            uri += '%';
+            uri += hex[c >> 4];
+            uri += hex[c & 15];
+        }
+    }
+    if (SDL_OpenURL(uri.c_str()) != 0) fail("Could not open " + native);
 }
 
 bool ask_retry(const std::string& text) {

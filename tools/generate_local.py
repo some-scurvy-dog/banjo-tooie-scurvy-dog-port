@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bootstrap pinned codegen dependencies and regenerate all local ROM-derived source.
 
---player --stage inputs prepares the decompressed ROM, symbols and audio on Windows.
+--player --stage inputs prepares the decompressed ROM, symbols and audio with native tools.
 It uses local original symbol references or a matching original ELF to create them.
 The optional --stage decomp and historical full generation use the legacy Linux tools.
 """
@@ -126,6 +126,10 @@ def verify_decomp_outputs(decomp: Path) -> None:
         raise FileNotFoundError(elf)
 
 
+def native_tool_name(name: str) -> str:
+    return name + ".exe" if os.name == "nt" else name
+
+
 def prepare_player_rom(rom: Path, decomp: Path, deps: Path) -> Path:
     output = decomp / "decompressed.us.z64"
     if output.exists():
@@ -133,17 +137,19 @@ def prepare_player_rom(rom: Path, decomp: Path, deps: Path) -> Path:
         return output
 
     build = ROOT / "build/native-rom"
-    compiler = deps / "LLVM-19.1.3-Windows-X64/bin/clang-cl.exe"
-    run(["cmake", "-S", ROOT / "tools/rom_decompressor", "-B", build, "-G", "Ninja",
-         "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_CXX_COMPILER={compiler}", "-DCMAKE_MT:STRING=mt.exe",
-         f"-DTOOIE_DEPS_ROOT={deps}"])
+    configure = ["cmake", "-S", ROOT / "tools/rom_decompressor", "-B", build, "-G", "Ninja",
+                 "-DCMAKE_BUILD_TYPE=Release"]
+    if os.name == "nt":
+        compiler = deps / "LLVM-19.1.3-Windows-X64/bin/clang-cl.exe"
+        configure.extend([f"-DCMAKE_CXX_COMPILER={compiler}", "-DCMAKE_MT:STRING=mt.exe"])
+    run([*configure, f"-DTOOIE_DEPS_ROOT={deps}"])
     run(["cmake", "--build", build, "--target", "rom_decompressor"])
     with tempfile.TemporaryDirectory(dir=decomp) as temporary:
         product = Path(temporary) / output.name
         # The pinned tool takes narrow argv. Relative ASCII names also work under Unicode Windows paths.
         staged_rom = product.with_name("original.z64")
         shutil.copyfile(rom, staged_rom)
-        run([build / "rom_decompressor.exe", staged_rom.name, product.name], cwd=product.parent)
+        run([build / native_tool_name("rom_decompressor"), staged_rom.name, product.name], cwd=product.parent)
         require_hash(product, DECOMP_SHA256, "native decompressor result")
         # Publish a verified complete file without clobbering a concurrent output.
         try:
@@ -168,11 +174,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--player", action="store_true",
                         help="prepare the player inputs or regenerate the original reference ELF (--stage)")
     parser.add_argument("--stage", choices=("decomp", "inputs"),
-                        help="--player: 'inputs' prepares the player on Windows with local original references; "
+                        help="--player: 'inputs' prepares the player natively with local original references; "
                              "'decomp' optionally rebuilds the original ELF on Linux/WSL")
-    parser.add_argument("--n64recomp", type=Path, default=ROOT / "build/native-codegen/N64Recomp.exe",
-                        help="--stage inputs: the corrected N64Recomp (tools/build_native_codegen.ps1)")
-    parser.add_argument("--rsp-recomp", type=Path, default=ROOT / "build/native-codegen/RSPRecomp.exe",
+    codegen = ROOT / "build/native-codegen"
+    parser.add_argument("--n64recomp", type=Path, default=codegen / native_tool_name("N64Recomp"),
+                        help="--stage inputs: the corrected native N64Recomp")
+    parser.add_argument("--rsp-recomp", type=Path, default=codegen / native_tool_name("RSPRecomp"),
                         help="--stage inputs: RSPRecomp from the same build")
     parser.add_argument("--reference-dir", type=Path, help="local original symbol references "
                         "(default inputs/us-references); created from the original ELF if absent")
@@ -213,7 +220,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         required_tools = (rsp_recomp,) if supplied else (n64recomp, rsp_recomp)
         for tool in required_tools:
             if not tool.is_file():
-                raise FileNotFoundError(f"{tool}; build it with tools/build_native_codegen.ps1")
+                hint = ("run tools/build_native_codegen.ps1" if os.name == "nt" else
+                        "build N64RecompCLI and RSPRecomp from deps/N64Recomp-codegen in build/native-codegen")
+                raise FileNotFoundError(f"{tool}; {hint}")
         decompressed = prepare_player_rom(rom, decomp, deps)
         run([sys.executable, ROOT / "tools/select_player_symbols.py",
              "--overlays", decomp / "overlays.us.toml", "--reference-dir", references,

@@ -2,6 +2,7 @@
 // Reference: deps/RecompFrontend/recompui/src/renderer/rt64_render_context.cpp.
 // RecompFrontend translation units stay unlinked; HOST selects authored baseline hooks.
 #include "devices.hpp"
+#include "game_test.hpp"
 #if TOOIE_BASELINE_HOST && defined(BASELINE_PLAYER)
 #include "../../include/first_person_aim_abi.h"
 #include "recomp.h"
@@ -18,6 +19,7 @@
 #if TOOIE_BASELINE_HOST
 #include "minimum_host.hpp"
 #include "main/frontend_render.hpp"
+#include "main/launcher_menu.hpp"
 #include "game/presentation_config.hpp"
 #if BASELINE_RENDERER_COMPARISON
 #error Minimum host and developer comparison own different Inspectors; select one
@@ -33,6 +35,8 @@
 #include "ultramodern/error_handling.hpp"
 #include "texture_pack_notice.hpp"
 #include "texture_pack_option.hpp"
+#include "texture_pack_menu.hpp"
+#include "player_startup.hpp"
 #include <unordered_map>
 #endif
 #include "SDL.h"
@@ -52,6 +56,7 @@
 #endif
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -66,9 +71,37 @@
 namespace baseline {
 namespace {
 SDL_Window* window = nullptr;
+// Set before the renderer starts. The SDL owner alone records observations.
+bool hidden_game_test = false;
+bool hidden_requires_display2 = false;
+bool hidden_window_failed = false;
+uint64_t hidden_window_ticks = 0;
+
+bool window_still_hidden() {
+#if defined(_WIN32)
+    const auto flags = SDL_GetWindowFlags(window);
+    SDL_SysWMinfo wm{};
+    SDL_VERSION(&wm.version);
+    if (!(flags & SDL_WINDOW_HIDDEN) || (flags & (SDL_WINDOW_SHOWN | SDL_WINDOW_INPUT_FOCUS | SDL_WINDOW_FULLSCREEN_DESKTOP)) ||
+        !SDL_GetWindowWMInfo(window, &wm) || wm.subsystem != SDL_SYSWM_WINDOWS)
+        return false;
+    const HWND handle = wm.info.win.window;
+    if (!IsWindow(handle) || IsWindowVisible(handle)) return false;
+    if (!hidden_requires_display2) return true;
+    MONITORINFOEXW monitor{};
+    monitor.cbSize = sizeof(monitor);
+    return GetMonitorInfoW(MonitorFromWindow(handle, MONITOR_DEFAULTTONULL), reinterpret_cast<MONITORINFO*>(&monitor)) &&
+        std::wstring_view(monitor.szDevice) == L"\\\\.\\DISPLAY2";
+#else
+    return false;
+#endif
+}
 SDL_AudioDeviceID audio = 0;
 uint32_t audio_frequency = 0;
 std::mutex audio_mutex;
+#ifdef TOOIE_TEST_OPENING_AUDIO
+#include "../../tests/opening_audio.inc"
+#endif
 std::filesystem::path data_root;
 RenderMode selected_render_mode = RenderMode::Original;
 std::chrono::steady_clock::time_point quit_at;
@@ -95,8 +128,11 @@ void report_lifecycle_failure() noexcept {
     }
 }
 #endif
+bool managed_storage = false;
 #ifdef BASELINE_PLAYER
 bool start_refused = false;
+std::function<void()> prepare_direct_start;
+recomp::mods::ModContentTypeId texture_content{};
 struct TexturePack { size_t order; std::filesystem::path path; };
 std::mutex texture_pack_mutex;
 std::unordered_map<std::string, TexturePack> texture_packs;
@@ -124,20 +160,6 @@ void disable_texture_pack(recomp::mods::ModContext&, const recomp::mods::ModHand
     texture_packs.erase(mod.manifest.mod_id);
     texture_packs_pending.store(true, std::memory_order_release);
 }
-bool texture_only_selection() {
-    for (const auto& mod : recomp::mods::get_all_mod_details("bt")) {
-        const bool required = recomp::mods::is_mod_auto_enabled(mod.mod_id);
-        if (!mod.runtime_toggleable && (recomp::mods::is_mod_enabled(mod.mod_id) || required)) {
-            // Before load_mods only code or ROM-patch content leaves a mod non-toggleable. Still fail closed.
-            const auto message = texture_pack_notice::refusal(mod.display_name,
-                texture_pack_notice::path_text(recomp::mods::get_mod_filename(mod.mod_id).filename()),
-                texture_pack_notice::path_text(recomp::mods::get_mods_directory()), required);
-            ultramodern::error_handling::message_box(message.c_str());
-            return false;
-        }
-    }
-    return true;
-}
 void apply_texture_packs(RT64::TextureCache& cache) {
     if (!texture_packs_pending.exchange(false, std::memory_order_acq_rel)) {
         return;
@@ -153,6 +175,8 @@ void apply_texture_packs(RT64::TextureCache& cache) {
     std::sort(packs.begin(), packs.end(), [](const auto& a, const auto& b) { return a.order > b.order; });
     std::vector<RT64::ReplacementDirectory> directories;
     for (const auto& pack : packs) {
+        std::fprintf(stderr, "baseline texture-pack source=%zu order=%zu name=%s\n",
+            directories.size(), pack.order, texture_pack_notice::path_text(pack.path.filename()).c_str());
         directories.emplace_back(pack.path);
     }
     cache.waitForGPUUploads();
@@ -375,6 +399,8 @@ public:
         if (developer != bool(BASELINE_RENDERER_COMPARISON)) fail("Developer mode differs from selected baseline admission");
         RT64::Application::Core core{};
 #if defined(_WIN32)
+        // RT64 would otherwise create its own visible window for a null handle.
+        if (hidden_game_test && !handle.window) fail("Missing hidden RT64 window", false);
         core.window = handle.window;
 #elif defined(__linux__)
         core.window = handle;
@@ -411,7 +437,7 @@ public:
         RT64::ApplicationConfiguration config;
         config.useConfigurationFile = false;
         config.detectDataPath = false;
-        config.dataPath = data_root / "rt64";
+        config.dataPath = data_root / (managed_storage ? "cache" : "rt64");
         app = std::make_unique<RT64::Application>(core, config);
         auto& user = app->userConfig;
         user.developerMode = bool(BASELINE_RENDERER_COMPARISON);
@@ -431,9 +457,10 @@ public:
         user.refreshRateTarget = 60;
         user.internalColorFormat = RT64::UserConfiguration::InternalColorFormat::Standard;
         // Explicit requests stay exact; the default request is RT64 Automatic with its own creation fallback.
-        if (get_graphics_config().api_option == GraphicsApi::D3D12)
+        const auto requested_api = get_graphics_config().api_option;
+        if (requested_api == GraphicsApi::D3D12)
             user.graphicsAPI = RT64::UserConfiguration::GraphicsAPI::D3D12;
-        else if (get_graphics_config().api_option == GraphicsApi::Vulkan)
+        else if (requested_api == GraphicsApi::Vulkan)
             user.graphicsAPI = RT64::UserConfiguration::GraphicsAPI::Vulkan;
         else
             user.graphicsAPI = RT64::UserConfiguration::GraphicsAPI::Automatic;
@@ -478,12 +505,21 @@ public:
             default:
                 fail("RT64 chose undeclared graphics API");
             }
+            // RT64 may have replaced its initially logged device during setup.
+            const auto& device = app->device->getDescription();
+            std::string name = device.name.empty() ? "Unknown" : device.name;
+            for (char& c : name) {
+                if (static_cast<unsigned char>(c) < 32 || c == 127) c = ' ';
+            }
+            std::fprintf(stderr, "baseline renderer-device requested_api=%d chosen_api=%d vendor=0x%X driver_raw=0x%llX name=%s\n",
+                int(requested_api), int(chosen_api), unsigned(device.vendor),
+                static_cast<unsigned long long>(device.driverVersion), name.c_str());
             // An explicit D3D12 request (QA or engineering --api d3d12; the default never asks for
             // it) must run D3D12. RT64's Windows creation fallback and its vendor compatibility
             // override can both create Vulkan instead; that is refused, never reported as D3D12.
-            if (get_graphics_config().api_option == GraphicsApi::D3D12 && chosen_api != GraphicsApi::D3D12)
+            if (requested_api == GraphicsApi::D3D12 && chosen_api != GraphicsApi::D3D12)
                 fail("Requested D3D12 but RT64 created another graphics API; no fallback accepted", false);
-            app->setFullScreen(false);
+            if (!hidden_game_test) app->setFullScreen(false);
 #if TOOIE_BASELINE_HOST
             host::render::publish_renderer(*app,window);
 #endif
@@ -640,6 +676,9 @@ void set_frequency(uint32_t frequency) {
         audio_fail("SDL audio format admission failed");
     }
     audio_frequency = frequency;
+#ifdef TOOIE_TEST_OPENING_AUDIO
+    if (opening::enabled) ++opening::output.generation;
+#endif
     SDL_PauseAudioDevice(audio, 0);
 }
 #ifdef BASELINE_PLAYER
@@ -668,6 +707,13 @@ void queue_samples(int16_t* samples, size_t count) {
 #ifdef BASELINE_PLAYER
     if (accelerated_audio_locked())
         return;
+#endif
+#ifdef TOOIE_TEST_OPENING_AUDIO
+    if (opening::enabled) opening::output.offered += count / 2;
+    // Observe game production before the test-only mute. Count a chunk
+    // only when SDL accepts its corresponding silent output below.
+    const bool produced_audio = opening::enabled &&
+        std::any_of(samples, samples + count, [](int16_t v) { return v != 0; });
 #endif
     static std::vector<int16_t> corrected; // Reused only under audio_mutex; SDL_QueueAudio copies.
     corrected.resize(count);
@@ -698,6 +744,19 @@ void queue_samples(int16_t* samples, size_t count) {
     const int queued = SDL_QueueAudio(audio, corrected.data(), Uint32(count * sizeof(int16_t)));
     if (queued)
         audio_fail("Audio queue failed");
+#ifdef TOOIE_TEST_OPENING_AUDIO
+    if (opening::enabled && queued == 0) {
+        auto& totals = opening::output;
+        totals.last_submit_us = opening::now_us();
+        totals.kept += count / 2;
+        ++totals.chunks;
+        const auto worker = ultramodern::this_thread();
+        if (opening::waiting_thread && worker && worker != opening::waiting_thread)
+            ++totals.other_worker_chunks;
+        if (produced_audio)
+            ++totals.nonzero_chunks;
+    }
+#endif
 }
 size_t frames_remaining() {
     std::lock_guard guard(audio_mutex);
@@ -722,15 +781,20 @@ void print_input_events(const input::Events& events) {
         if (e.kind == input::Receipt::Start) {
             std::fprintf(stderr, "baseline input-script start=first-port0-read\n");
         } else if (e.kind == input::Receipt::StepEntry) {
-            std::fprintf(stderr, "baseline input-script step=%zu kind=%s name=%s ms=%llu buttons=%04x x=%.0f y=%.0f\n",
+            const auto& pad = e.step->state;
+            char camera[64] = {};
+            if (pad.rx || pad.ry)
+                std::snprintf(camera, sizeof(camera), " rx=%.9g ry=%.9g", pad.rx, pad.ry);
+            std::fprintf(stderr, "baseline input-script step=%zu kind=%s name=%s ms=%llu buttons=%04x x=%.9g y=%.9g%s\n",
                 e.index, e.step->kind.c_str(), e.step->name.c_str(), (unsigned long long)e.step->ms,
-                unsigned(e.step->state.buttons), e.step->state.x, e.step->state.y);
+                unsigned(pad.buttons), pad.x, pad.y, camera);
         } else if (e.kind == input::Receipt::Delivered) {
             std::fprintf(stderr, "baseline input-script delivered name=%s reads=%llu elapsed_ms=%llu\n",
                 e.step->name.c_str(), (unsigned long long)e.reads, (unsigned long long)e.elapsed);
         } else {
             std::fprintf(stderr, "baseline input-script %s step=%zu reads=%llu elapsed_ms=%llu neutral_latch=1\n",
                 e.reason, e.index, (unsigned long long)e.reads, (unsigned long long)e.elapsed);
+            game_test::end_script(input::completed(e));
             // Callers print after unlocking the input mutex. Only an actual completion latches; an abort never does.
             if (input::completed(e) && report_at_script_end.load(std::memory_order_acquire) &&
                 !script_end_report_sent.exchange(true, std::memory_order_acq_rel))
@@ -758,7 +822,9 @@ bool keyboard_input(int port, uint16_t* buttons, float* x, float* y) {
     {
         std::lock_guard guard(input_mutex);
         scripted = input_player.owns_port();
-        state = input_player.read(now, quit_published.load(std::memory_order_acquire), &events);
+        const bool quit = quit_published.load(std::memory_order_acquire);
+        state = input_player.read(now, quit, &events, game_test::ready());
+        if (scripted && !quit) game_test::delivered(input_player.current_step(), state);
     }
     print_input_events(events);
     *buttons = state.buttons;
@@ -790,6 +856,15 @@ std::unique_ptr<ultramodern::renderer::RendererContext> create_renderer(uint8_t*
 }
 }
 
+#ifdef TOOIE_TEST_OPENING_AUDIO
+extern "C" void tooie_opening_point(uint8_t* rdram, unsigned point, unsigned first, unsigned second) {
+    opening::sample(rdram, point, first, second);
+}
+extern "C" void tooie_opening_sweep() {
+    if (opening::enabled) ++opening::sweeps;
+}
+#endif
+
 void load_input_script(const std::filesystem::path& path) {
     if (path.empty()) {
         return;
@@ -800,6 +875,10 @@ void load_input_script(const std::filesystem::path& path) {
     }
     std::ifstream file(path);
     auto plan = input::parse(file);
+    game_test::validate(plan);
+#ifdef TOOIE_TEST_OPENING_AUDIO
+    opening::enabled = !plan.steps.empty() && plan.steps.front().name == "opening_start";
+#endif
 #ifdef BASELINE_PLAYER
     // Player QA paths may be Unicode, where the narrow conversion throws; log UTF-8.
     const auto shown = path.u8string();
@@ -827,18 +906,33 @@ void set_report_at_script_end(bool enabled) {
 
 bool quit_was_requested() { return quit_published.load(std::memory_order_acquire); }
 #ifdef BASELINE_PLAYER
+void configure_managed_start(std::function<void()> prepare_direct_play) {
+    managed_storage = true;
+    prepare_direct_start = std::move(prepare_direct_play);
+}
+
+// Main thread after the runtime scan, before a Play click prepares any saves.
+// The direct route and the actual handoff to the guest check the same selection.
+std::string pack_start_problem() {
+    return packs::start_problem(texture_content.value);
+}
+
 void register_texture_packs() {
-    const auto content = recomp::mods::register_mod_content_type({
+    texture_content = recomp::mods::register_mod_content_type({
         .content_filename = "rt64.json", .allow_runtime_toggle = true,
         .on_enabled = enable_texture_pack, .on_disabled = disable_texture_pack, .on_reordered = nullptr
     });
-    if (!recomp::mods::register_mod_container_type("rtz", {content}, false))
+    if (!recomp::mods::register_mod_container_type("rtz", {texture_content}, false))
         throw std::runtime_error("Texture pack registration failed");
 }
 #endif
 
 ultramodern::renderer::WindowHandle open_devices(const std::filesystem::path& root,
-    ultramodern::renderer::GraphicsApi api, unsigned seconds, RenderMode render_mode) {
+    ultramodern::renderer::GraphicsApi api, unsigned seconds, RenderMode render_mode, int qa_rate, bool qa_trot_toggle,
+    bool qa_hidden) {
+    hidden_game_test = qa_hidden;
+    hidden_window_failed = false;
+    hidden_window_ticks = 0;
     selected_render_mode = render_mode;
     data_root = root;
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO))
@@ -850,6 +944,7 @@ ultramodern::renderer::WindowHandle open_devices(const std::filesystem::path& ro
     constexpr const char* window_title = "Banjo-Tooie baseline";
 #endif
     const char* required_display = std::getenv("TOOIE_REQUIRED_DISPLAY_NAME");
+    hidden_requires_display2 = hidden_game_test && required_display;
     int display_index = -1;
     SDL_Rect display_bounds{};
     if (required_display) {
@@ -903,9 +998,22 @@ ultramodern::renderer::WindowHandle open_devices(const std::filesystem::path& ro
 #endif
     }
     const int position = required_display ? SDL_WINDOWPOS_CENTERED_DISPLAY(display_index) : SDL_WINDOWPOS_CENTERED;
-    const int width = required_display ? std::min(960, display_bounds.w) : 960;
-    const int height = required_display ? std::min(540, display_bounds.h) : 540;
-    uint32_t flags = required_display ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN;
+    // Match BK's 1600x900 startup for the shared launcher/game window.
+    // Fit smaller desktops (including handhelds) without forcing fullscreen.
+    SDL_Rect usable_bounds{};
+    const int startup_display = required_display ? display_index : 0;
+    // A never-shown default window needs no desktop fit or selected monitor.
+    const bool have_usable_bounds = (!hidden_game_test || required_display) &&
+        SDL_GetDisplayUsableBounds(startup_display, &usable_bounds) == 0;
+    const SDL_Rect available = have_usable_bounds ? usable_bounds : display_bounds;
+    double window_scale = 1.0;
+    if (available.w > 0 && available.h > 40) {
+        window_scale = std::min({1.0, double(available.w) / 1600.0,
+            double(available.h - 40) / 900.0});
+    }
+    const int width = int(1600 * window_scale);
+    const int height = int(900 * window_scale);
+    uint32_t flags = (required_display || hidden_game_test) ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN;
 
 #if TOOIE_BASELINE_HOST
     flags |= SDL_WINDOW_RESIZABLE;
@@ -960,27 +1068,43 @@ ultramodern::renderer::WindowHandle open_devices(const std::filesystem::path& ro
             }
         };
         verify_display("hidden");
-        SDL_ShowWindow(window);
-        try {
-            verify_display("shown");
-        } catch (...) {
-            SDL_HideWindow(window);
-            throw;
+        if (!hidden_game_test) {
+            SDL_ShowWindow(window);
+            try {
+                verify_display("shown");
+            } catch (...) {
+                SDL_HideWindow(window);
+                throw;
+            }
         }
 #else
         throw std::runtime_error("Canonical DISPLAY2 guard requires Windows");
 #endif
     }
+    if (hidden_game_test) {
+        if (!window_still_hidden()) throw std::runtime_error("Hidden window creation check failed");
+        std::fprintf(stderr, "baseline game-window phase=created hidden=1 display=%s\n",
+            hidden_requires_display2 ? "guarded" : "default");
+    }
 #if TOOIE_BASELINE_HOST
     bool allow_background_controller = false;
+    bool scripted_test = false;
 #ifdef BASELINE_PLAYER
     {
         std::lock_guard guard(input_mutex);
         // Tape sessions keep their original focus policy even after completion.
-        allow_background_controller = !input_player.has_script();
+        scripted_test = input_player.has_script();
+        allow_background_controller = !scripted_test;
     }
 #endif
-    host::initialize(window,root,allow_background_controller);
+    host::initialize(window, root, allow_background_controller, qa_rate, qa_trot_toggle, hidden_game_test, scripted_test);
+#if BASELINE_PLAYER
+    if (scripted_test) {
+        if (host::requested_master_volume() != 0)
+            throw std::runtime_error("Scripted QA requires silent output");
+        std::fprintf(stderr, "baseline scripted-audio requested_master_volume=0\n");
+    }
+#endif
     host::render::install();
 #else
     input_window_id = SDL_GetWindowID(window);
@@ -998,6 +1122,8 @@ ultramodern::renderer::WindowHandle open_devices(const std::filesystem::path& ro
     SDL_VERSION(&wm.version);
     if (!SDL_GetWindowWMInfo(window, &wm))
         throw std::runtime_error(SDL_GetError());
+    if (hidden_game_test && (wm.subsystem != SDL_SYSWM_WINDOWS || !wm.info.win.window || !window_still_hidden()))
+        throw std::runtime_error("Invalid hidden window before renderer setup");
 #endif
     using namespace ultramodern::renderer;
     GraphicsConfig config{};
@@ -1029,7 +1155,10 @@ ultramodern::renderer::WindowHandle open_devices(const std::filesystem::path& ro
 #error Selected baseline window handle requires a platform implementation
 #endif
 }
-void close_devices() {
+bool close_devices() {
+#ifdef TOOIE_TEST_OPENING_AUDIO
+    opening::finish();
+#endif
 #if TOOIE_BASELINE_HOST
     // Called only before renderer startup or after start joined app.end/Deinit.
     host::shutdown();
@@ -1056,11 +1185,17 @@ void close_devices() {
         SDL_CloseAudioDevice(audio);
         audio = 0;
     }
+    const bool window_ok = !hidden_game_test ||
+        (window && window_still_hidden() && !hidden_window_failed && hidden_window_ticks != 0);
     if (window) {
         SDL_DestroyWindow(window);
         window = nullptr;
     }
     SDL_Quit();
+    if (hidden_game_test)
+        std::fprintf(stderr, "baseline game-window phase=closed hidden=%d ticks=%llu\n",
+            int(window_ok), static_cast<unsigned long long>(hidden_window_ticks));
+    return window_ok;
 }
 ultramodern::renderer::callbacks_t renderer_callbacks() { return {create_renderer, nullptr}; }
 ultramodern::audio_callbacks_t audio_callbacks() { return {queue_samples, frames_remaining, set_frequency}; }
@@ -1082,6 +1217,10 @@ void update_gfx(void*) {
 #if TOOIE_BASELINE_HOST
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
+        if (hidden_game_test && event.type == SDL_WINDOWEVENT &&
+            (event.window.event == SDL_WINDOWEVENT_SHOWN || event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) &&
+            event.window.windowID == SDL_GetWindowID(window))
+            hidden_window_failed = true;
         host::handle_event(event);
     }
 #ifdef BASELINE_PLAYER
@@ -1092,10 +1231,24 @@ void update_gfx(void*) {
         }
     }
 #endif
+    host::set_launcher_active(baseline::launcher::active());
     // Exactly one SDL-owner publication; no second controller registry/poller.
     const auto publication = host::tick(start_requested);
+#ifdef BASELINE_PLAYER
+    if (!publication.quit && launcher::active() && !launcher::ready_to_play())
+        packs::tick(texture_content.value, player::pick_texture_pack, player::show_mods_folder);
+#endif
+    if (!publication.quit) baseline::launcher::tick();
     const bool deadline_reached = std::chrono::steady_clock::now() >= quit_at;
-    const bool close = publication.quit;
+    if (hidden_game_test) {
+        ++hidden_window_ticks;
+        if (!window_still_hidden()) hidden_window_failed = true;
+        if (hidden_window_failed && !quit_requested) {
+            SDL_HideWindow(window);
+            std::fputs("baseline device failure: hidden window check failed\n", stderr);
+        }
+    }
+    const bool close = publication.quit || hidden_window_failed;
 #ifdef BASELINE_PLAYER
     const bool start_failed = start_requested && !ultramodern::is_game_started();
 #else
@@ -1125,7 +1278,8 @@ void update_gfx(void*) {
     {
         std::lock_guard guard(input_mutex);
         const bool focus_or_admitted_input = (publication.focused || publication.physical_admitted) && !stopping;
-        input_player.publish(physical, activity, stopping, now, focus_or_admitted_input, &events);
+        input_player.publish(physical, activity, stopping, now, focus_or_admitted_input, &events,
+                             publication.camera_admitted);
 #ifdef BASELINE_PLAYER
         physical_aim_sample = stopping ? 0 : publication.aim_sample;
         physical_aim_policy = stopping ? 0 : publication.aim_policy;
@@ -1149,7 +1303,7 @@ void update_gfx(void*) {
         // Remaining case when no earlier cause holds: deadline_reached.
         const char* reason = "deadline";
         if (start_refused) {
-            reason = "unsupported-mod";
+            reason = "start-refused";
         } else if (start_failed) {
             reason = "mod-load";
         } else if (lifecycle_quit) {
@@ -1164,10 +1318,15 @@ void update_gfx(void*) {
 #endif
     }
     if (!start_requested && !quit_requested && !start_refused && !lifecycle_stopping &&
-        initial_vi_ready.load(std::memory_order_acquire)) {
+        initial_vi_ready.load(std::memory_order_acquire) && baseline::launcher::ready_to_play()) {
 #ifdef BASELINE_PLAYER
-        if (!texture_only_selection()) {
+        try {
+            const auto problem = pack_start_problem();
+            if (!problem.empty()) throw std::runtime_error(problem);
+            if (prepare_direct_start) prepare_direct_start();
+        } catch (const std::exception& error) {
             start_refused = true;
+            ultramodern::error_handling::message_box(error.what());
             return;
         }
 #endif
@@ -1175,6 +1334,8 @@ void update_gfx(void*) {
         // Static capability is independent of lazy menu renderer readiness.
         host::render::latch_startup(true);
         host::note_game_started();
+        baseline::launcher::game_started();
+        host::set_launcher_active(false);
         start_requested = true;
 #ifdef BASELINE_PLAYER // Matches the port 0 Pak reported by keyboard_device.
         std::fputs("baseline start_game requested after initial VI; input=shared-mapper port0 pak=RumblePak\n", stderr);
@@ -1280,6 +1441,24 @@ void update_gfx(void*) {
 }
 
 #if TOOIE_BASELINE_HOST && defined(BASELINE_PLAYER)
+// Called while Tooie copies pad 0 for this update, before the controller
+// thread can publish a different read. No game state lives in the host.
+extern "C" void tooie_read_camera_stick(uint8_t* rdram, recomp_context* ctx) {
+    using namespace baseline;
+    ctx->r2 = 0;
+    const uint32_t output = uint32_t(ctx->r4);
+    if (!rdram || output < 0x80000000u || output > 0x81000000u - 8u || (output & 3u)) return;
+    std::lock_guard guard(input_mutex);
+    const auto camera_read = input_player.camera_read();
+    if (!camera_read.reserve_stick || quit_published.load(std::memory_order_acquire)) return;
+    MEM_W(0, ctx->r4) = std::bit_cast<int32_t>(camera_read.x);
+    MEM_W(4, ctx->r4) = std::bit_cast<int32_t>(camera_read.y);
+    // Low 16 bits carry independent controls. Flags distinguish live
+    // motion from a reserved stick. The same read carries the selected gain.
+    ctx->r2 = (uint32_t(camera_read.sensitivity) << 20) |
+        (camera_read.available ? 0x10000u : 0x20000u) | camera_read.independent_buttons;
+}
+
 extern "C" void tooie_baseline_first_person_aim(uint8_t*, recomp_context* ctx) {
     using namespace baseline;
     uint32_t sample = 0, policy = 0;

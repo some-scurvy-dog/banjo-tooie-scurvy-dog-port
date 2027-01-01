@@ -1,5 +1,5 @@
 /* bsbflip_update, deps/banjo-tooie/src/overlays/bs/bflip.c:
- * inherited body except the @recomp declaration, snapshot and argument below. */
+ * inherited body except the @recomp landing snapshot and Details observation. */
 #include "common.h"
 
 #include "core2/anctrl.h"
@@ -27,12 +27,15 @@ extern void func_80800064_bsbflip(PlayerState *self, s32 substate);
 extern s32 anctrl_getPlaybackType(AnimCtrl *anctrl);
 extern s32 bainput_should_beak_bust(PlayerState *self);
 extern s32 func_8008DA24(PlayerState *self);
+extern void tooie_details_flap_flip(PlayerState *self);
 
 __attribute__((section(".recomp_patch"), noinline))
 void bsbflip_update(PlayerState *self) {
     BanjoStateId next_state = BS_STATE_0_INVALID;
     BanjoStateId landing_state; /* @recomp Port-added landing snapshot. */
     AnimCtrl *anctrl = baanim_getAnimCtrlPtr(self);
+    /* @recomp Observe this update even if bs_setState changes the move below. */
+    tooie_details_flap_flip(self);
     if ( anctrl_isAt(anctrl, 0.2394f)
         && (anctrl_getPlaybackType(anctrl) != 2)
         && (anctrl_getIndex(anctrl) == ASSET_4B_ANIM_BSBFLIP_ENTER)

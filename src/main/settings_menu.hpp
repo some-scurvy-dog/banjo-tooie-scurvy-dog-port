@@ -4,5 +4,5 @@
 
 namespace baseline::host {
 struct Snapshot;
-void draw_menu(const Snapshot&);
+void draw_menu(const Snapshot&, bool before_game = false);
 }

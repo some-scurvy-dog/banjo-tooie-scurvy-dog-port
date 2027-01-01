@@ -1,4 +1,4 @@
-// Windows only: Baseline.cmake rejects other hosts.
+// Windows player paths, profile lock, dialogs and migration.
 #define _CRT_SECURE_NO_WARNINGS
 #include "player_startup.hpp"
 #include "player_version.hpp"
@@ -31,6 +31,7 @@ constexpr wchar_t rom_name[] = L"bt.n64.us.1.0.z64";
 constexpr DWORD copy_limit = 64u << 20;
 using SaveBytes = std::array<char, save_bytes>;
 fs::path log_file;
+bool stdout_redirected = false;
 std::atomic<bool> log_only_errors{false};
 
 [[noreturn]] void fail(const std::string& text) { throw Failure(text); }
@@ -138,7 +139,7 @@ bool marker_matches(HANDLE marker, const fs::path& root) {
         fail("The profile marker in " + utf8(root) + " could not be inspected" + windows_error(error) +
             ". The original profile is unchanged.");
     }
-    if (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) return false;
+    if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || info.nNumberOfLinks != 1) return false;
     if (!ReadFile(marker, text, sizeof(text), &bytes, nullptr)) {
         const DWORD error = GetLastError();
         fail("The profile marker in " + utf8(root) + " could not be read" + windows_error(error) +
@@ -224,15 +225,32 @@ fs::path default_profile_root() { return local_app_data() / product_folder; }
 fs::path previous_profile_root() { return local_app_data() / previous_folder; }
 fs::path legacy_save_path() { return local_app_data() / legacy_folder / L"saves" / save_name; }
 
-Profile::Profile(Profile&& other) noexcept
-    : root_(std::move(other.root_)), handle_(std::exchange(other.handle_, nullptr)) {}
-Profile::~Profile() { if (handle_) CloseHandle(handle_); }
+std::optional<fs::path> managed_data_path() {
+    std::wstring buffer(32768, L'\0');
+    SetLastError(ERROR_SUCCESS);
+    const DWORD size = GetEnvironmentVariableW(L"RECOMPLAUNCHER_DATA", buffer.data(), DWORD(buffer.size()));
+    if (!size && GetLastError() == ERROR_ENVVAR_NOT_FOUND) return std::nullopt;
+    if (!size || size >= buffer.size()) fail("RECOMPLAUNCHER_DATA is empty or unreadable.");
+    buffer.resize(size);
+    return fs::path(buffer);
+}
 
-Profile Profile::acquire(const fs::path& requested) {
+Profile::Profile(Profile&& other) noexcept
+    : root_(std::move(other.root_)), handle_(std::exchange(other.handle_, nullptr)),
+      identity_(std::move(other.identity_)) {}
+Profile::~Profile() {
+    if (!handle_) return;
+    detail::forget_save(storage());
+    CloseHandle(handle_);
+}
+
+Profile Profile::acquire(const fs::path& requested, Location kind, const std::string& return_identity) {
     const auto root = fs::absolute(requested).lexically_normal();
     DWORD attributes = GetFileAttributesW(root.c_str());
     if (attributes == INVALID_FILE_ATTRIBUTES) {
         const DWORD error = GetLastError();
+        if (!return_identity.empty() || kind == Location::Portable)
+            fail("The selected player folder is no longer accessible: " + utf8(root));
         if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
             fail("The profile folder " + utf8(root) + " could not be inspected" + windows_error(error) + ".");
         if (!CreateDirectoryW(root.c_str(), nullptr)) {
@@ -248,24 +266,43 @@ Profile Profile::acquire(const fs::path& requested) {
         fail("The profile location " + utf8(root) + " is not an ordinary folder. Rename or remove it, "
             "then start the game again. Nothing was changed.");
     const auto marker = root / marker_name;
+    const auto locked_profile = [&](HANDLE owned_marker) {
+        Profile profile(root, owned_marker);
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (!GetFileInformationByHandle(owned_marker, &info))
+            fail("The profile marker could not be identified in " + utf8(root));
+        profile.identity_ = detail::location_name(kind) + "-" + std::to_string(info.dwVolumeSerialNumber) +
+            "-" + std::to_string(info.nFileIndexHigh) + "-" + std::to_string(info.nFileIndexLow);
+        if (!return_identity.empty() && profile.identity_ != return_identity)
+            fail("The previous profile was replaced while returning to the launcher.");
+        detail::check_owned_files(root, kind);
+        // The exclusive marker may be readable in a read-only folder.
+        // Check create/write/remove without replacing any existing file.
+        const auto probe = root / (L".write-check-" + std::to_wstring(GetCurrentProcessId()));
+        File file(CreateFileW(probe.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+            FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr));
+        DWORD written = 0;
+        if (!file || !WriteFile(file.handle, "1", 1, &written, nullptr) || written != 1)
+            fail("The profile folder is not writable: " + utf8(root));
+        return profile;
+    };
     HANDLE handle = open_marker(root);
     if (handle != INVALID_HANDLE_VALUE) {
-        Profile profile(root, handle);
+        File existing(handle);
         if (!marker_matches(handle, root))
             fail("The folder " + utf8(root) + " has a profile marker this version does not recognize. "
                 "Nothing was changed.");
-        return profile;
+        return locked_profile(std::exchange(existing.handle, INVALID_HANDLE_VALUE));
     }
     DWORD error = GetLastError();
     if (error == ERROR_SHARING_VIOLATION) fail(in_use(root));
     if (error != ERROR_FILE_NOT_FOUND)
         fail("The profile folder " + utf8(root) + " could not be opened" + windows_error(error) + ".");
+    if (!return_identity.empty()) fail("The previous profile marker is missing from " + utf8(root));
     std::error_code listing;
     const bool empty = fs::is_empty(root, listing);
     if (listing) fail("The profile folder " + utf8(root) + " could not be read (" + listing.message() + ").");
-    if (!empty)
-        fail("The folder " + utf8(root) + " already contains files that are not a Banjo-Tooie: Scurvy Dog Port profile. "
-            "Move them elsewhere or choose another folder. Nothing was changed.");
+    if (!empty || kind == Location::Portable) detail::check_initial_files(root, kind);
     // CREATE_NEW: of two simultaneous first launches exactly one owns the folder.
     handle = CreateFileW(marker.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_NEW,
         FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -283,7 +320,7 @@ Profile Profile::acquire(const fs::path& requested) {
         DeleteFileW(marker.c_str()); // Back to the empty folder that was found.
         fail("The profile folder " + utf8(root) + " could not be marked" + windows_error(error) + ".");
     }
-    return Profile(root, handle);
+    return locked_profile(handle);
 }
 
 Migration migrate_profile(const fs::path& previous, const fs::path& destination) {
@@ -458,24 +495,24 @@ bool offer_import(const fs::path& source, const fs::path& root,
     return true;
 }
 
-void prepare_saves(const Arguments& arguments, const fs::path& root) {
+bool detail::import_requested_save(const Arguments& arguments, const fs::path& root) {
     if (arguments.import_save.empty()) {
-        if (!arguments.qa) offer_import(legacy_save_path(), root, ask_import);
-        return;
+        return !arguments.qa && offer_import(legacy_save_path(), root, ask_import);
     }
     switch (import_save(arguments.import_save, root)) {
     case ImportResult::Imported:
         std::fprintf(stderr, "player imported save %s\n", utf8(arguments.import_save).c_str());
-        return;
+        return true;
     case ImportResult::DestinationNotEmpty:
         std::fprintf(stderr, "player kept the existing profile save; --import-save ignored\n");
-        return;
+        return false;
     case ImportResult::SourceMissing:
         fail("The save to import was not found: " + utf8(arguments.import_save));
     case ImportResult::WrongSize:
         fail("The save to import is not a " + std::to_string(save_bytes) + "-byte Banjo-Tooie save: " +
             utf8(arguments.import_save));
     }
+    return false;
 }
 
 void open_log(const fs::path& root) {
@@ -484,20 +521,33 @@ void open_log(const fs::path& root) {
     // Both streams append to one shareable file; a failure leaves startup unlogged, not blocked.
     if (!_wfreopen(path.c_str(), L"a", stderr)) return;
     std::setvbuf(stderr, nullptr, _IONBF, 0);
-    if (_wfreopen(path.c_str(), L"a", stdout)) std::setvbuf(stdout, nullptr, _IONBF, 0);
+    stdout_redirected = _wfreopen(path.c_str(), L"a", stdout) != nullptr;
+    if (stdout_redirected) std::setvbuf(stdout, nullptr, _IONBF, 0);
     log_file = path;
     std::fprintf(stderr, "%s %s\nprofile=%s\n", build::product, build::version, utf8(root).c_str());
 }
 
-std::optional<fs::path> pick_rom() {
+void close_log() noexcept {
+    if (log_file.empty()) return;
+    std::fflush(nullptr);
+    // Keep a valid stream for late CRT messages or a relaunch error.
+    if (stdout_redirected) _wfreopen(L"NUL", L"w", stdout);
+    _wfreopen(L"NUL", L"w", stderr);
+    log_file.clear();
+    stdout_redirected = false;
+}
+
+static std::optional<fs::path> pick_file(bool pack) {
     const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     std::vector<wchar_t> buffer(32768, L'\0');
     OPENFILENAMEW dialog{};
     dialog.lStructSize = sizeof(dialog);
-    dialog.lpstrFilter = L"N64 ROM (*.z64;*.n64;*.v64)\0*.z64;*.n64;*.v64\0All files (*.*)\0*.*\0";
+    dialog.lpstrFilter = pack ? L"Texture pack (*.rtz)\0*.rtz\0" :
+        L"N64 ROM (*.z64;*.n64;*.v64)\0*.z64;*.n64;*.v64\0All files (*.*)\0*.*\0";
     dialog.lpstrFile = buffer.data();
     dialog.nMaxFile = DWORD(buffer.size());
-    dialog.lpstrTitle = L"Banjo-Tooie: Scurvy Dog Port - choose your Banjo-Tooie (USA) ROM";
+    dialog.lpstrTitle = pack ? L"Choose a Banjo-Tooie texture pack" :
+        L"Banjo-Tooie: Scurvy Dog Port - choose your Banjo-Tooie (USA) ROM";
     dialog.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR |
         OFN_DONTADDTORECENT | OFN_HIDEREADONLY;
     const BOOL chosen = GetOpenFileNameW(&dialog);
@@ -506,6 +556,15 @@ std::optional<fs::path> pick_rom() {
     if (chosen) return fs::path(buffer.data());
     if (error) fail("The file picker could not open (error " + std::to_string(error) + ").");
     return std::nullopt;
+}
+
+std::optional<fs::path> pick_rom() { return pick_file(false); }
+std::optional<fs::path> pick_texture_pack() { return pick_file(true); }
+
+void show_mods_folder(const fs::path& folder) {
+    if (!fs::is_directory(folder) ||
+        reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"explore", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
+        fail("Could not open " + utf8(folder));
 }
 
 bool ask_retry(const std::string& text) {

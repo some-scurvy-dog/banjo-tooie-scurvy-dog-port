@@ -12,6 +12,7 @@ else()
         ${_baseline_player_startup})
 endif()
 target_include_directories(BaselinePlayerStartupTest PRIVATE "${CMAKE_SOURCE_DIR}/src/main" "${CMAKE_SOURCE_DIR}/src/game" "${_player_generated}")
+target_include_directories(BaselinePlayerStartupTest PRIVATE "${_baseline_rt64}/src/contrib")
 target_compile_definitions(BaselinePlayerStartupTest PRIVATE NOMINMAX)
 if(NOT _baseline_elf)
     target_link_libraries(BaselinePlayerStartupTest PRIVATE ${_baseline_startup_libraries})
@@ -86,6 +87,36 @@ set_tests_properties(baseline_overlay_dispatch_prefree-other-image baseline_over
 add_executable(BaselineDPFreezeRegression tests/baseline_dp_freeze_test.cpp "${RUNTIME_ROOT}/librecomp/src/dp.cpp")
 target_include_directories(BaselineDPFreezeRegression PRIVATE "${RUNTIME_RECOMP_INCLUDE}" "${RUNTIME_ROOT}/ultramodern/include")
 target_link_libraries(BaselineDPFreezeRegression PRIVATE Threads::Threads)
+add_test(NAME baseline_dp_freeze COMMAND BaselineDPFreezeRegression)
+set_tests_properties(baseline_dp_freeze PROPERTIES TIMEOUT 15)
+if(WIN32)
+    # Exercise the selected Plume loop and RT64 error propagation without a window or a GPU.
+    set(_graphics_fixture "${CMAKE_BINARY_DIR}/baseline/test-fixtures/graphics")
+    function(_graphics_test_section source first last output)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
+        file(READ "${source}" contents)
+        string(FIND "${contents}" "${first}" start)
+        string(FIND "${contents}" "${first}" start_last REVERSE)
+        string(FIND "${contents}" "${last}" end)
+        string(FIND "${contents}" "${last}" end_last REVERSE)
+        if(start LESS 0 OR end LESS_EQUAL start OR NOT start EQUAL start_last OR NOT end EQUAL end_last)
+            message(FATAL_ERROR "Could not identify the graphics startup code in ${source}")
+        endif()
+        math(EXPR count "${end} - ${start}")
+        string(SUBSTRING "${contents}" ${start} ${count} section)
+        file(CONFIGURE OUTPUT "${_graphics_fixture}/${output}" CONTENT "@section@" @ONLY)
+    endfunction()
+    _graphics_test_section("${_baseline_rt64}/src/contrib/plume/plume_d3d12.cpp"
+        "// Detect adapter to use that will offer" "#ifdef D3D12_DEBUG_SET_STABLE_POWER_STATE" adapter.inc)
+    _graphics_test_section("${_baseline_rt64}/src/hle/rt64_application.cpp"
+        "#   ifdef _WIN64\n        if (!DynamicLibraries::load())" "// Attempt to load the configuration." libraries.inc)
+    add_executable(graphics_startup_test tests/graphics_startup_test.cpp)
+    target_include_directories(graphics_startup_test PRIVATE "${_graphics_fixture}" "${_baseline_rt64}/src"
+        "${_baseline_rt64}/src/contrib")
+    target_compile_definitions(graphics_startup_test PRIVATE NOMINMAX)
+    target_compile_features(graphics_startup_test PRIVATE cxx_std_20)
+    add_test(NAME graphics_startup COMMAND graphics_startup_test)
+endif()
 set(_sp_fixture "${CMAKE_BINARY_DIR}/baseline/test-fixtures/sp-task")
 # Negative-control parent: the player's events.cpp with the events-sp-exception repair reversed.
 add_custom_command(OUTPUT "${_sp_fixture}/events_parent.cpp"
@@ -198,7 +229,7 @@ else()
 endif()
 set_tests_properties(baseline_player_startup PROPERTIES TIMEOUT 30)
 add_executable(baseline_input_host_test
-    tests/baseline_input_host_test.cpp src/main/minimum_host.cpp
+    tests/baseline_input_host_test.cpp src/main/minimum_host.cpp src/main/details_sample.cpp
     src/main/issue_evidence.cpp src/main/platform_support.cpp
     src/main/frontend_input_preference.cpp src/main/frontend_config.cpp src/game/widescreen.cpp src/main/virtual_clock.cpp)
 target_compile_definitions(baseline_input_host_test PRIVATE BASELINE_PLAYER=1 SDL_MAIN_HANDLED NOMINMAX)
@@ -211,6 +242,7 @@ target_include_directories(baseline_input_host_test PRIVATE
 target_link_libraries(baseline_input_host_test PRIVATE
     ${_baseline_sdl_link} ${_baseline_startup_libraries} ${_baseline_platform_libraries})
 set_target_properties(baseline_input_host_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_baseline_executable_dir}")
+add_dependencies(baseline_input_host_test TooieControllerDatabase)
 if(NOT _baseline_elf)
     add_custom_command(TARGET baseline_input_host_test POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_baseline_sdl}/lib/x64/SDL2.dll"
@@ -284,12 +316,10 @@ target_compile_options(baseline_rt64_owner_S_test PRIVATE -UNDEBUG)
 target_include_directories(baseline_rt64_owner_S_test PRIVATE src src/main src/game
     "${_baseline_rt64}/src" "${_baseline_rt64}/src/contrib"
     "${_baseline_rt64}/src/contrib/hlslpp/include" "${_baseline_rt64}/src/contrib/plume")
+file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/baseline/rt64_generic")
 set(_baseline_owner_map "${CMAKE_BINARY_DIR}/baseline/rt64_generic/S_RETAINED.map")
-# verify_rt64_generic_map.py is MSVC-only; on ELF this registered test fails closed until ported.
 _baseline_link_map(baseline_rt64_owner_S_test "${_baseline_owner_map}")
 add_test(NAME baseline_rt64_owner_S COMMAND baseline_rt64_owner_S_test)
-add_test(NAME baseline_rt64_owner_map COMMAND "${Python3_EXECUTABLE}"
-    "${CMAKE_SOURCE_DIR}/tools/baseline/verify_rt64_generic_map.py" --map "${_baseline_owner_map}")
 
 # Same-scene projection eligibility regression against the sole selected archive.
 add_executable(baseline_rt64_projection_match_test tests/rt64_projection_match_test.cpp)
@@ -305,8 +335,15 @@ target_include_directories(baseline_rt64_projection_match_test PRIVATE "${CMAKE_
 set(_baseline_projection_map "${CMAKE_BINARY_DIR}/baseline/rt64_generic/PROJECTION_REUSE.map")
 _baseline_link_map(baseline_rt64_projection_match_test "${_baseline_projection_map}")
 add_test(NAME baseline_rt64_projection_match COMMAND baseline_rt64_projection_match_test)
-add_test(NAME baseline_rt64_projection_match_map COMMAND "${Python3_EXECUTABLE}"
-    "${CMAKE_SOURCE_DIR}/tools/baseline/verify_rt64_generic_map.py" --map "${_baseline_projection_map}")
+# Both C++ fixtures run on ELF. The map reader requires MSVC decorated names and archive:member rows.
+if(_baseline_elf)
+    message(STATUS "GNU maps unsupported for baseline_rt64_owner_map and baseline_rt64_projection_match_map")
+else()
+    add_test(NAME baseline_rt64_owner_map COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_SOURCE_DIR}/tools/baseline/verify_rt64_generic_map.py" --map "${_baseline_owner_map}")
+    add_test(NAME baseline_rt64_projection_match_map COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_SOURCE_DIR}/tools/baseline/verify_rt64_generic_map.py" --map "${_baseline_projection_map}")
+endif()
 
 # Preserve the combined projection supplied by the guest at frame endpoints.
 add_executable(baseline_rt64_projection_preservation_test tests/rt64_projection_preservation_test.cpp)
@@ -491,6 +528,28 @@ _baseline_link_map(continuous_wait_save_composition_test "${_ws_dir}/continuous_
 add_test(NAME continuous_wait_save_composition
     COMMAND continuous_wait_save_composition_test "${_ws_dir}/runs")
 set_tests_properties(continuous_wait_save_composition PROPERTIES TIMEOUT 15)
+foreach(_storage_test IN ITEMS baseline_pack_settings_test stored_rom_test state_mod_test)
+    add_executable(${_storage_test} tests/${_storage_test}.cpp
+        src/main/runtime_lifecycle.cpp src/main/virtual_clock.cpp src/main/runtime_save_root.cpp)
+    target_compile_features(${_storage_test} PRIVATE cxx_std_20)
+    target_include_directories(${_storage_test} BEFORE PRIVATE
+        $<TARGET_PROPERTY:librecomp,INCLUDE_DIRECTORIES>
+        "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/src/main" "${CMAKE_SOURCE_DIR}/src/game")
+    target_compile_definitions(${_storage_test} PRIVATE $<TARGET_PROPERTY:librecomp,COMPILE_DEFINITIONS>)
+    target_link_libraries(${_storage_test} PRIVATE librecomp ultramodern Threads::Threads ${_baseline_platform_libraries})
+    set_target_properties(${_storage_test} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_baseline_executable_dir}")
+endforeach()
+# Manual integration check with an independently built sample. No NRM needed by the regular suite.
+set_target_properties(state_mod_test PROPERTIES EXCLUDE_FROM_ALL TRUE)
+target_sources(baseline_pack_settings_test PRIVATE src/main/texture_pack_menu.cpp)
+foreach(mode IN ITEMS round-trip read-errors write-errors selection end editor)
+    add_test(NAME baseline_pack_settings_${mode} COMMAND baseline_pack_settings_test ${mode}
+        "${CMAKE_BINARY_DIR}/baseline/pack-settings")
+    set_tests_properties(baseline_pack_settings_${mode} PROPERTIES TIMEOUT 20)
+endforeach()
+add_test(NAME stored_rom COMMAND stored_rom_test "${CMAKE_BINARY_DIR}/baseline/stored-rom")
+set_tests_properties(stored_rom PROPERTIES TIMEOUT 15)
+
 add_test(NAME runtime_build_paths COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_SOURCE_DIR}/tests/runtime_build_paths_test.py")
 
@@ -499,3 +558,8 @@ add_executable(baseline_demo_render_test tests/demo_render_test.cpp patches/demo
 target_include_directories(baseline_demo_render_test PRIVATE "${CMAKE_SOURCE_DIR}/patches")
 target_compile_features(baseline_demo_render_test PRIVATE cxx_std_20)
 add_test(NAME baseline_demo_render COMMAND baseline_demo_render_test)
+
+# Actual guest draw-owner selector, including camera-relative intro actors.
+add_executable(baseline_bk_draw_owner_test tests/bk_draw_owner_test.cpp)
+target_compile_features(baseline_bk_draw_owner_test PRIVATE cxx_std_20)
+add_test(NAME baseline_bk_draw_owner COMMAND baseline_bk_draw_owner_test)

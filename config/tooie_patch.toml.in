@@ -7,6 +7,7 @@ func_reference_syms_file = "@TOOIE_GUEST_SYMS@"
 data_reference_syms_files = [ "@TOOIE_GUEST_DATA_SYMS@",]
 output_binary_path = "@TOOIE_GUEST_PATCH_BIN@"
 strict_patch_mode = true
+allow_exports = true
 unpaired_lo16_warnings = false
 recomp_include = "#include \"recomp.h\"\n#include \"minimum_host_imports.h\""
 use_absolute_symbols = true

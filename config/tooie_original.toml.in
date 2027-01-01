@@ -1,7 +1,7 @@
 # Original game translation (N64Recomp). Maintained effective configuration: the selected native hooks and providers.
 # CMake (cmake/GuestBuild.cmake) substitutes the local input/output paths; this is input preparation, not guest code.
 # Hooks are services only: core1/core2 publication at the original loaders' completion, the overlay header
-# hardware-word read and the SFX sweep wait.
+# hardware-word read and scheduler service during SFX and intro waits.
 [input]
 entrypoint = 2147484672
 functions_per_output_file = 50
@@ -40,6 +40,14 @@ text = "ctx->r21 = baseline_overlay_hardware_word((uint32_t)(ctx->r21 + 0x40));"
 func = "func_800C2AB8"
 before_vram = 2148281168
 text = "if (ctx->r19 != 0) baseline_sfx_sweep_service(rdram, ctx);"
+
+# Only the retry branch of the opening music wait reaches this loop head.
+# Service pending work before the original fresh elapsed-time read. Leave
+# deadlines, late cues and the original register context to the guest.
+[[patches.hook]]
+func = "glintrosyncDll_entrypoint_1"
+before_vram = 0x808002BC
+text = "tooie_wait_for_game_event(rdram);"
 
 [[patches.instruction]]
 func = "func_8001DE64"

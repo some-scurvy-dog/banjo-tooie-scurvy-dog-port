@@ -1,0 +1,166 @@
+diff --git a/librecomp/include/librecomp/game.hpp b/librecomp/include/librecomp/game.hpp
+--- a/librecomp/include/librecomp/game.hpp
++++ b/librecomp/include/librecomp/game.hpp
+@@ -37,6 +37,9 @@
+         void (*thread_create_callback)(uint8_t* rdram, recomp_context* context) = nullptr;
+ 
+         void (*on_init_callback)(uint8_t* rdram, recomp_context* context) = nullptr;
++
++        // When supplied, allow this one embedded event mod alone for the launch.
++        std::string embedded_event_mod;
+ 
+         std::u8string stored_filename() const;
+     };
+diff --git a/librecomp/include/librecomp/mods.hpp b/librecomp/include/librecomp/mods.hpp
+--- a/librecomp/include/librecomp/mods.hpp
++++ b/librecomp/include/librecomp/mods.hpp
+@@ -135,6 +135,7 @@
+             OfflineModHooked,
+             NoSpecifiedApiVersion,
+             UnsupportedApiVersion,
++            UnsupportedEventMod,
+         };
+ 
+         std::string error_to_string(CodeModLoadError);
+@@ -401,7 +402,7 @@
+             ModOpenError open_mod_from_memory(std::span<const uint8_t> mod_bytes, std::string &error_param, const std::vector<ModContentTypeId> &supported_content_types, bool requires_manifest);
+             ModLoadError load_mod(ModHandle& mod, std::string& error_param);
+             void check_dependencies(ModHandle& mod, std::vector<std::pair<ModLoadError, std::string>>& errors);
+-            CodeModLoadError init_mod_code(uint8_t* rdram, const std::unordered_map<uint32_t, uint16_t>& section_vrom_map, ModHandle& mod, int32_t load_address, bool hooks_available, uint32_t& ram_used, std::string& error_param);
++            CodeModLoadError init_mod_code(uint8_t* rdram, const std::unordered_map<uint32_t, uint16_t>& section_vrom_map, ModHandle& mod, int32_t load_address, bool hooks_available, bool event_only, uint32_t& ram_used, std::string& error_param);
+             CodeModLoadError load_mod_code(uint8_t* rdram, ModHandle& mod, uint32_t base_event_index, std::string& error_param);
+             CodeModLoadError resolve_code_dependencies(ModHandle& mod, size_t mod_index, const std::unordered_map<recomp_func_t*, recomp::overlays::BasePatchedFunction>& base_patched_funcs, std::string& error_param);
+             void add_opened_mod(ModManifest&& manifest, config::Config&& config, std::vector<size_t>&& game_indices, std::vector<ModContentTypeId>&& detected_content_types, std::vector<char>&& thumbnail);
+diff --git a/librecomp/src/mod_manifest.cpp b/librecomp/src/mod_manifest.cpp
+--- a/librecomp/src/mod_manifest.cpp
++++ b/librecomp/src/mod_manifest.cpp
+@@ -1117,6 +1117,8 @@
+     switch (error) {
+         case CodeModLoadError::Good:
+             return "Good";
++        case CodeModLoadError::UnsupportedEventMod:
++            return "Expected one movable event callback with no hooks or replacements";
+         case CodeModLoadError::InternalError:
+             return "Code mod loading internal error";
+         case CodeModLoadError::HasSymsButNoBinary:
+diff --git a/librecomp/src/mods.cpp b/librecomp/src/mods.cpp
+--- a/librecomp/src/mods.cpp
++++ b/librecomp/src/mods.cpp
+@@ -4,6 +4,7 @@
+ #include <functional>
+ #include <utility>
+ 
++#include "librecomp/addresses.hpp"
+ #include "librecomp/files.hpp"
+ #include "librecomp/mods.hpp"
+ #include "librecomp/overlays.hpp"
+@@ -1611,6 +1612,29 @@
+ 
+     std::vector<size_t> active_mods{};
+ 
++    // Check the actual enabled set before activation callbacks or a ROM patch.
++    // A disk mod may otherwise shadow an embedded mod with the same ID.
++    const auto& event_mod = game_entry.embedded_event_mod;
++    if (!event_mod.empty()) {
++        bool found = false;
++        for (const auto& mod : opened_mods) {
++            const auto& manifest = mod.manifest;
++            const auto& id = manifest.mod_id;
++            if (!mod.is_for_game(mod_game_index) || (!enabled_mods.contains(id) && !auto_enabled_mods.contains(id))) continue;
++            if (id != event_mod || !manifest.mod_root_path.empty() || manifest.custom_gamemode ||
++                !manifest.native_libraries.empty() || !manifest.dependencies.empty() ||
++                mod.content_types.size() != 1 || mod.content_types.front().value != code_content_type_id.value) {
++                ret.emplace_back(id, ModLoadError::FailedToLoadCode, "Expected the embedded event mod alone");
++                return ret;
++            }
++            found = true;
++        }
++        if (!found) {
++            ret.emplace_back(event_mod, ModLoadError::FailedToLoadCode, "Embedded event mod unavailable");
++            return ret;
++        }
++    }
++
+     // Find and load active mods.
+     for (size_t mod_index = 0; mod_index < opened_mods.size(); mod_index++) {
+         auto& mod = opened_mods[mod_index];
+@@ -1710,7 +1734,7 @@
+         auto& mod = opened_mods[mod_index];
+         std::string cur_error_param;
+         size_t base_event_index = num_events;
+-        CodeModLoadError cur_error = init_mod_code(rdram, section_vrom_map, mod, load_address, !decompressed_rom.empty(), cur_ram_used, cur_error_param);
++        CodeModLoadError cur_error = init_mod_code(rdram, section_vrom_map, mod, load_address, !decompressed_rom.empty(), !event_mod.empty(), cur_ram_used, cur_error_param);
+         if (cur_error != CodeModLoadError::Good) {
+             if (cur_error_param.empty()) {
+                 ret.emplace_back(mod.manifest.mod_id, ModLoadError::FailedToLoadCode, error_to_string(cur_error));
+@@ -2176,7 +2200,7 @@
+     }
+ }
+ 
+-recomp::mods::CodeModLoadError recomp::mods::ModContext::init_mod_code(uint8_t* rdram, const std::unordered_map<uint32_t, uint16_t>& section_vrom_map, ModHandle& mod, int32_t load_address, bool hooks_available, uint32_t& ram_used, std::string& error_param) {
++recomp::mods::CodeModLoadError recomp::mods::ModContext::init_mod_code(uint8_t* rdram, const std::unordered_map<uint32_t, uint16_t>& section_vrom_map, ModHandle& mod, int32_t load_address, bool hooks_available, bool event_only, uint32_t& ram_used, std::string& error_param) {
+     // Load the mod symbol data from the file provided in the manifest.
+     bool binary_syms_exists = false;
+     std::vector<char> syms_data = mod.manifest.file_handle->read_file(std::string{ modpaths::binary_syms_path }, binary_syms_exists);
+@@ -2199,6 +2223,61 @@
+     N64Recomp::ModSymbolsError symbol_load_error = N64Recomp::parse_mod_symbols(syms_data, binary_span, section_vrom_map, *mod.recompiler_context);
+     if (symbol_load_error != N64Recomp::ModSymbolsError::Good) {
+         return CodeModLoadError::FailedToParseSyms;
++    }
++
++    if (event_only) {
++        // These are properties of the parsed symbols, not the container or filename.
++        const auto& code = *mod.recompiler_context;
++        if (!code.hooks.empty() || !code.replacements.empty() || code.callbacks.size() != 1 ||
++            !code.event_symbols.empty() || !code.exported_funcs.empty() || code.sections.empty()) {
++            return CodeModLoadError::UnsupportedEventMod;
++        }
++
++        // Check the complete layout before the first copy, including the loader's
++        // alignment and per-section gap. The following heap needs mapped space too.
++        if (load_address != recomp::mod_rdram_start) return CodeModLoadError::UnsupportedEventMod;
++        constexpr uint64_t placement_limit = 1024 * 1024;
++        static_assert(uint32_t(recomp::mod_rdram_start) - 0x80000000u + placement_limit < recomp::mem_size);
++        uint64_t used = 0;
++        for (const auto& section : code.sections) {
++            if (section.fixed_address || uint64_t(section.rom_addr) + section.size > binary_span.size() ||
++                uint64_t(section.ram_addr) + section.size > (uint64_t(1) << 32)) {
++                return CodeModLoadError::UnsupportedEventMod;
++            }
++            used += uint64_t(section.size) + section.bss_size;
++            used = ((used + 15) & ~uint64_t(15)) + 0x400;
++            if (used > placement_limit) {
++                error_param = "placement exceeds 1 MiB";
++                return CodeModLoadError::UnsupportedEventMod;
++            }
++
++            // A local word relocation reads and then writes the copied section.
++            // Its site must be in the initialized bytes, never in BSS or a gap.
++            for (const auto& reloc : section.relocs) {
++                if (reloc.type != N64Recomp::RelocType::R_MIPS_32 || reloc.reference_symbol) continue;
++                const uint32_t offset = reloc.address - section.ram_addr;
++                if (reloc.address < section.ram_addr || (offset & 3) || (reloc.address & 3) ||
++                    uint64_t(offset) + sizeof(uint32_t) > section.size) {
++                    error_param = "invalid relocation word";
++                    return CodeModLoadError::UnsupportedEventMod;
++                }
++            }
++        }
++
++        // The file parser bounds each function against the entire binary.
++        // Dispatch also needs the same aligned span in its own loaded section.
++        for (const auto& func : code.functions) {
++            if (func.section_index >= code.sections.size()) return CodeModLoadError::UnsupportedEventMod;
++            const auto& section = code.sections[func.section_index];
++            const uint32_t offset = func.vram - section.ram_addr;
++            const uint64_t length = uint64_t(func.words.size()) * sizeof(uint32_t);
++            if (func.vram < section.ram_addr || (func.vram & 3) || (offset & 3) ||
++                uint64_t(section.rom_addr) + offset != func.rom || !length ||
++                uint64_t(offset) + length > section.size) {
++                error_param = "invalid function span";
++                return CodeModLoadError::UnsupportedEventMod;
++            }
++        }
+     }
+ 
+     // Prevent loading the mod if hooks aren't available and it has any hooks.

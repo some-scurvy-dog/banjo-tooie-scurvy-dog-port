@@ -32,6 +32,7 @@ const Uint8* baseline_fixture_keyboard_state(int* count) noexcept {
 namespace {
 bool opened = true;
 bool started = true;
+bool baseline_camera_case = false;
 std::unordered_map<std::string, int> saved_ints;
 std::unordered_map<std::string, bool> saved_bools;
 std::unordered_map<std::string, std::string> saved_strings;
@@ -82,7 +83,8 @@ void set_int(std::string_view id, int value) { saved_ints[std::string(id)] = val
 void set_bool(std::string_view id, bool value) { saved_bools[std::string(id)] = value; }
 void set_string(std::string_view id, std::string value) { saved_strings[std::string(id)] = std::move(value); }
 StoredKind stored_kind(std::string_view id) {
-    if (non_string_keys.contains(std::string(id))) return StoredKind::Other;
+    if (non_string_keys.contains(std::string(id)) || saved_ints.contains(std::string(id)))
+        return StoredKind::Other;
     return saved_strings.contains(std::string(id)) ? StoredKind::String : StoredKind::Missing;
 }
 }
@@ -295,15 +297,339 @@ const Host& host() noexcept {
         &ultramodern::is_game_started,
         &product,
     };
-    return value;
+    static constexpr Host player{true, value.menu_open, value.set_menu_open, value.game_started, &product};
+    return baseline_camera_case ? player : value;
+}
+}
+
+namespace {
+void ordinary_camera_checks(SDL_Window* window) {
+    using namespace tooie::input;
+    reset_store();
+    baseline_camera_case = true;
+    opened = false;
+    started = true;
+    fixture_keys.fill(0);
+    SDL_VirtualJoystickDesc desc{};
+    desc.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
+    desc.type = SDL_JOYSTICK_TYPE_GAMECONTROLLER;
+    desc.naxes = SDL_CONTROLLER_AXIS_MAX;
+    desc.nbuttons = SDL_CONTROLLER_BUTTON_MAX;
+    desc.axis_mask = (1u << SDL_CONTROLLER_AXIS_MAX) - 1;
+    desc.button_mask = (1u << SDL_CONTROLLER_BUTTON_MAX) - 1;
+    // Exercise SDL's actual type lookup with a synthetic Xbox VID/PID,
+    // then an NSO identity with the same number of reported axes.
+    desc.vendor_id = 0x045e;
+    desc.product_id = 0x0b12;
+    desc.name = "Xbox Series Controller";
+    const int xbox = SDL_JoystickAttachVirtualEx(&desc);
+    require(xbox >= 0, "camera fixture gamepad unavailable");
+    auto* pad = SDL_JoystickOpen(xbox);
+    require(pad != nullptr, "camera fixture joystick unavailable");
+    char guid[33]{};
+    SDL_JoystickGetGUIDString(SDL_JoystickGetGUID(pad), guid, sizeof(guid));
+    const auto layout = std::string(guid) +
+        ",Test pad,leftx:a0,lefty:a1,y:b3,b:b1,leftshoulder:b4,rightshoulder:b5,rightstick:b8,righttrigger:a5,rightx:a2,righty:a3,";
+    require(SDL_GameControllerAddMapping(layout.c_str()) >= 0, "camera fixture mapping failed");
+    require(SDL_JoystickSetVirtualAxis(pad, 5, -32768) == 0, "camera trigger initialization failed");
+    desc.vendor_id = 0x057e;
+    desc.product_id = 0x2019;
+    desc.name = "NSO N64 Controller";
+    const int n64 = SDL_JoystickAttachVirtualEx(&desc);
+    require(n64 >= 0, "camera fixture N64 pad unavailable");
+    auto* classic = SDL_JoystickOpen(n64);
+    require(classic != nullptr, "N64 joystick unavailable");
+    char classic_guid[33]{};
+    SDL_JoystickGetGUIDString(SDL_JoystickGetGUID(classic), classic_guid, sizeof(classic_guid));
+    const auto classic_map = std::string(classic_guid) +
+        ",8BitDo N64,a:b0,b:b1,leftshoulder:b6,rightshoulder:b7,leftx:a0,lefty:a1,"
+        "+rightx:b9,+righty:b3,-rightx:b4,-righty:b8,";
+    require(SDL_GameControllerAddMapping(classic_map.c_str()) >= 0, "N64 mapping unavailable");
+    // Dummy SDL windows never receive OS focus. Permit SDL to process the
+    // virtual axes while the fixture supplies the mapper's focused state.
+    initialize_settings(no_legacy_root(), true);
+    const auto instance = SDL_JoystickInstanceID(pad);
+    require(select_controller(instance), "camera pad selection failed");
+    float x = 1, y = 1;
+    auto sample = [&](bool enabled = true) {
+        tick(window, true, opened);
+        const bool eligible = ordinary_camera_stick(enabled, x, y);
+        require(eligible || (x == 0 && y == 0), "rejected camera leaked stale axes");
+        return eligible;
+    };
+    auto direct_c = [] {
+        set_binding(Action::CLeft, {Device::AxisNegative, -1});
+        set_binding(Action::CRight, {Device::AxisPositive, -1});
+        set_binding(Action::CUp, {Device::AxisNegative, -1});
+        set_binding(Action::CDown, {Device::AxisPositive, -1});
+        set_binding(Action::CLeft, {Device::Button, -1});
+        set_binding(Action::CLeft, {Device::AxisPositive, SDL_CONTROLLER_AXIS_TRIGGERRIGHT});
+        set_binding(Action::CRight, {Device::Button, SDL_CONTROLLER_BUTTON_LEFTSHOULDER});
+        set_binding(Action::CUp, {Device::Button, SDL_CONTROLLER_BUTTON_Y});
+        set_binding(Action::CDown, {Device::Button, SDL_CONTROLLER_BUTTON_B});
+        set_binding(Action::R, {Device::AxisPositive, -1});
+        set_binding(Action::R, {Device::Button, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER});
+        set_binding(Action::L, {Device::Button, SDL_CONTROLLER_BUTTON_LEFTSTICK});
+        set_binding(Action::B, {Device::Button, SDL_CONTROLLER_BUTTON_X});
+    };
+    require(sample() && !*ordinary_camera_problem(), "default camera unavailable");
+    SDL_Event flick{};
+    flick.type = SDL_CONTROLLERAXISMOTION;
+    flick.caxis.which = instance;
+    flick.caxis.axis = SDL_CONTROLLER_AXIS_RIGHTX;
+    flick.caxis.value = 32767;
+    handle_event(flick);
+    uint16_t independent = 0;
+    require(consume_transient_buttons(&independent) == 1 && !independent, "axis tap reached both samples");
+    handle_event(flick);
+    SDL_Event face{};
+    face.type = SDL_CONTROLLERBUTTONDOWN;
+    face.cbutton.which = instance;
+    face.cbutton.button = SDL_CONTROLLER_BUTTON_B;
+    handle_event(face);
+    require(consume_transient_buttons(&independent) == 1 && independent == 1, "independent C tap lost");
+    flick.caxis.axis = SDL_CONTROLLER_AXIS_RIGHTY;
+    for (int value : {25000, -25000}) {
+        flick.caxis.value = Sint16(value);
+        handle_event(flick);
+        const auto expected = value > 0 ? 4 : 8;
+        require(consume_transient_buttons(&independent) == expected && !independent, "C vertical tap leaked");
+        SDL_JoystickSetVirtualAxis(pad, 3, Sint16(value));
+        require(sample() && y * value < 0 && snapshot().buttons == expected && !snapshot().independent_buttons,
+                "vertical camera action leaked into a digital command");
+        SDL_JoystickSetVirtualAxis(pad, 3, 0);
+        sample();
+    }
+    set_modifier_binding({Device::Button, SDL_CONTROLLER_BUTTON_RIGHTSTICK});
+    set_binding(Action::A, {Device::AxisPositive, SDL_CONTROLLER_AXIS_RIGHTY}, BindingLayer::Modified);
+    SDL_Event arrow{};
+    arrow.type = SDL_KEYDOWN;
+    arrow.key.keysym.scancode = SDL_SCANCODE_DOWN;
+    handle_event(arrow);
+    flick.caxis.value = 25000;
+    handle_event(flick);
+    face.cbutton.button = SDL_CONTROLLER_BUTTON_RIGHTSTICK;
+    handle_event(face);
+    // R3 still sends L because this modifier passes through.
+    require(consume_transient_buttons(&independent) == 0x8024 && independent == 0x8024,
+            "late modifier erased an independent keyboard tap");
+    face.type = SDL_CONTROLLERBUTTONUP;
+    handle_event(face);
+    flick.caxis.value = 0;
+    handle_event(flick);
+    set_binding(Action::A, {Device::AxisPositive, -1}, BindingLayer::Modified);
+    set_modifier_binding({Device::Button, -1});
+    sample();
+    require(create_controller_profile("Direct C"), "failed to duplicate the default camera profile");
+    direct_c();
+    require(!*ordinary_camera_problem(), "Direct C rejected by the menu while gameplay permits it");
+    require(select_controller_profile("Default") && sample() && !*ordinary_camera_problem(),
+            "editing Direct C changed the original profile");
+    require(select_controller_profile("Direct C") && !*ordinary_camera_problem(),
+            "reselecting Direct C did not restore camera eligibility");
+    require(!sample(false), "camera activated without opt-in");
+    require(sample() && x == 0 && y == 0, "neutral Direct C sample rejected");
+    require(SDL_JoystickSetVirtualAxis(pad, 2, 16384) == 0 &&
+            SDL_JoystickSetVirtualAxis(pad, 3, -16384) == 0 &&
+            SDL_JoystickSetVirtualAxis(pad, 5, 32767) == 0, "camera fixture axis update failed");
+    require(sample(), "camera rejected an active Direct C stick");
+    if (std::abs(x - .4737f) >= .0001f || std::abs(y - .4737f) >= .0001f)
+        throw std::runtime_error("filtered camera axes x=" + std::to_string(x) + " y=" + std::to_string(y));
+    require(snapshot().buttons & 2, "independent right trigger did not send C-left");
+    float aim_x, aim_y;
+    get_right_analog(0, &aim_x, &aim_y);
+    require(ordinary_camera_stick(true, x, y, nullptr, 25) && std::abs(x - 1.f/3) < .0001f,
+            "camera deadzone not applied to raw stick");
+    require(std::abs(aim_x-.375f)<.0001f && std::abs(aim_y-.375f)<.0001f && !snapshot().right_x && !snapshot().right_y,
+            "camera changed first-person aim or N64 snapshot");
+    set_binding(Action::A, {Device::AxisNegative, SDL_CONTROLLER_AXIS_RIGHTY}, BindingLayer::Modified, 1);
+    require(!sample(), "inactive second chord slot shared the right stick");
+    set_binding(Action::A, {Device::AxisNegative, -1}, BindingLayer::Modified, 1);
+    require(!sample(), "remap leaked a held stick before neutral");
+    SDL_JoystickSetVirtualAxis(pad, SDL_CONTROLLER_AXIS_RIGHTX, 0);
+    SDL_JoystickSetVirtualAxis(pad, SDL_CONTROLLER_AXIS_RIGHTY, 0);
+    SDL_JoystickSetVirtualAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, -32768);
+    require(sample(), "camera failed to rearm at neutral");
+    set_modifier_binding({Device::AxisPositive, SDL_CONTROLLER_AXIS_RIGHTX});
+    require(!sample() && std::string(ordinary_camera_problem()).find("modifier") != std::string::npos,
+            "right-stick modifier admitted or not explained");
+    set_modifier_binding({Device::Button, -1});
+    set_binding(Action::FastForward, {Device::AxisNegative, SDL_CONTROLLER_AXIS_RIGHTX}, 1);
+    require(!sample(), "secondary utility axis admitted");
+    set_binding(Action::FastForward, {Device::AxisNegative, -1}, 1);
+    set_binding(Action::CUp, {Device::Button, -1});
+    require(sample(), "custom layout requires a fixed C button");
+    direct_c();
+    require(sample(), "direct bindings did not recover");
+    set_binding(Action::Menu, {Device::Button, SDL_CONTROLLER_BUTTON_Y}, 1);
+    require(sample(), "unrelated custom action disabled the camera");
+    set_binding(Action::Menu, {Device::Button, -1}, 1);
+    set_modifier_binding({Device::Button, SDL_CONTROLLER_BUTTON_LEFTSHOULDER});
+    require(sample(), "unrelated custom action disabled the camera");
+    set_modifier_binding({Device::Button, SDL_CONTROLLER_BUTTON_RIGHTSTICK});
+    set_binding(Action::Menu, {Device::Button, SDL_CONTROLLER_BUTTON_B}, BindingLayer::Modified, 1);
+    require(sample(), "unrelated custom action disabled the camera");
+    set_binding(Action::Menu, {Device::Button, -1}, BindingLayer::Modified, 1);
+    set_binding(Action::A, {Device::AxisPositive, SDL_CONTROLLER_AXIS_TRIGGERRIGHT}, BindingLayer::Modified, 1);
+    require(sample(), "unrelated custom action disabled the camera");
+    set_binding(Action::A, {Device::AxisPositive, -1}, BindingLayer::Modified, 1);
+    require(sample(), "independent modifier incorrectly blocked Direct C");
+    set_modifier_binding({Device::Button, -1});
+    SDL_Event tap{};
+    tap.type = SDL_CONTROLLERBUTTONDOWN;
+    tap.cbutton.which = instance;
+    tap.cbutton.button = SDL_CONTROLLER_BUTTON_Y;
+    handle_event(tap);
+    require(sample() && (consume_transient_buttons() & 8), "short independent C press lost");
+    require(select_controller(SDL_JoystickGetDeviceInstanceID(n64)), "N64 selection failed");
+    sample();
+    require(selected_controller_layout() == ControllerType::N64 &&
+        get_binding(Action::Menu, Device::Button).code < 0 && get_modifier_binding().code < 0 &&
+        get_binding(Action::Menu, Device::Keyboard).code == SDL_SCANCODE_ESCAPE,
+        "Fresh N64 layout assigned a menu button or removed keyboard Escape");
+    for (auto [button, mask] : {std::pair{1, 0x4000}, {6, 0x20}, {7, 0x10}, {8, 8}, {3, 4}, {4, 2}, {9, 1}}) {
+        SDL_JoystickSetVirtualButton(classic, button, 1);
+        require(!sample() && snapshot().buttons == mask, "fresh N64 B/L/R or C mapping lost");
+        SDL_JoystickSetVirtualButton(classic, button, 0);
+        sample();
+    }
+    reset_active_controller_profile();
+    require(get_binding(Action::B, Device::Button).code == SDL_CONTROLLER_BUTTON_B &&
+            get_binding(Action::L, Device::Button).code == SDL_CONTROLLER_BUTTON_LEFTSHOULDER,
+            "N64 profile reset used a dual-stick layout");
+    set_selected_controller_type(ControllerType::Xbox);
+    direct_c();
+    require(!sample() && std::string(ordinary_camera_problem()).find("axes") != std::string::npos,
+            "editable label made an N64 pad eligible or hid the unsupported hardware warning");
+    require(select_controller(instance) && sample(), "Xbox did not recover after pad switch");
+    for (const char* axes : {"rightx:a2,righty:a2", "+rightx:b7,-rightx:b8,righty:a3",
+                            "rightx:a2,righty:a3,+rightx:b8", "rightx:a2,righty:a3,a:+a3",
+                            "rightx:a2,righty:a3,back:b3", "rightx:a0,righty:a3",
+                            "rightx:a2,righty:a5", "rightx:+a2,righty:a3"}) {
+        const auto mapping = std::string(guid) +
+            ",Test pad,leftx:a0,lefty:a1,y:b3,b:b1,leftshoulder:b4,righttrigger:a5," + axes + ",";
+        require(SDL_GameControllerAddMapping(mapping.c_str()) >= 0, "camera mapping update failed");
+        SDL_Event changed{};
+        changed.type = SDL_CONTROLLERDEVICEREMAPPED;
+        changed.cdevice.which = instance;
+        handle_event(changed);
+        // Sharing the physical Menu button with a digital face action
+        // does not make either independent right axis a button.
+        if (std::string_view(axes).ends_with("back:b3"))
+            require(sample(), "independent stick rejected for unrelated digital alias");
+        else if (sample()) throw std::runtime_error(std::string("bad camera mapping admitted: ") + axes);
+    }
+    // These are virtual SDL mappings, not physical USB or Bluetooth tests.
+    // Exercise arbitrary indices and inversion through SDL's actual axis converter.
+    auto dual_stick = [&](Uint16 vendor, Uint16 product, const char* name, int rx, int ry) {
+        desc.vendor_id = vendor;
+        desc.product_id = product;
+        desc.name = name;
+        desc.naxes = 12;
+        const int index = SDL_JoystickAttachVirtualEx(&desc);
+        require(index >= 0, "dual-stick attachment failed");
+        auto* joystick = SDL_JoystickOpen(index);
+        require(joystick != nullptr, "dual-stick open failed");
+        char id[33]{};
+        SDL_JoystickGetGUIDString(SDL_JoystickGetGUID(joystick), id, sizeof(id));
+        std::string map = std::string(id) + "," + name +
+            ",a:b0,b:b1,x:b2,y:b3,leftshoulder:b4,rightshoulder:b5,rightstick:b6,start:b7,back:b8,"
+            "dpup:b9,dpdown:b10,dpleft:b11,dpright:b12,leftx:a0,lefty:a1,lefttrigger:a4,righttrigger:a5,"
+            "rightx:a" + std::to_string(rx) + ",righty:a" + std::to_string(ry) + "~,";
+        require(SDL_GameControllerAddMapping(map.c_str()) >= 0, "dual-stick mapping failed");
+        SDL_JoystickSetVirtualAxis(joystick, 4, -32768);
+        SDL_JoystickSetVirtualAxis(joystick, 5, -32768);
+        SDL_Event added{};
+        added.type = SDL_CONTROLLERDEVICEADDED;
+        added.cdevice.which = index;
+        handle_event(added);
+        require(select_controller(SDL_JoystickInstanceID(joystick)), "dual-stick selection failed");
+        require(sample() && !*ordinary_camera_problem(), "default dual-stick camera unavailable");
+        for (auto [button, mask] : {std::pair{0, 0x8000}, {2, 0x4000}, {6, 0x20}, {7, 0x1000},
+                                   {5, 8}, {4, 4}, {3, 2}, {1, 1}, {9, 0x800}, {10, 0x400},
+                                   {11, 0x200}, {12, 0x100}}) {
+            SDL_JoystickSetVirtualButton(joystick, button, 1);
+            sample();
+            require(snapshot().buttons == mask, "fresh gameplay face, D-pad or shoulder mapping mismatch");
+            SDL_JoystickSetVirtualButton(joystick, button, 0);
+            sample();
+        }
+        for (auto [axis, mask] : {std::pair{4, 0x2000}, {5, 0x10}, {rx, 1}, {ry, 8}}) {
+            SDL_JoystickSetVirtualAxis(joystick, axis, 32767);
+            sample();
+            require(snapshot().buttons == mask && snapshot().independent_buttons == (axis == rx || axis == ry ? 0 : mask),
+                    "trigger or alternate C mapping mismatch");
+            if (axis == rx) {
+                SDL_JoystickSetVirtualButton(joystick, 1, 1);
+                require(sample() && snapshot().independent_buttons == 1, "simultaneous digital C lost");
+                SDL_JoystickSetVirtualButton(joystick, 1, 0);
+            }
+            SDL_JoystickSetVirtualAxis(joystick, axis, axis == rx || axis == ry ? 0 : -32768);
+            sample();
+        }
+        require(create_controller_profile("Camera"), "could not copy dual-stick profile");
+        for (auto action : {Action::CUp, Action::CDown, Action::CLeft, Action::CRight}) {
+            set_binding(action, {Device::AxisNegative, -1});
+            set_binding(action, {Device::AxisPositive, -1});
+        }
+        require(sample() && x == 0 && y == 0, "modern direct C controls not eligible at neutral");
+        SDL_JoystickSetVirtualAxis(joystick, rx, 32767);
+        SDL_JoystickSetVirtualAxis(joystick, ry, 32767);
+        require(sample() && x > .99f && x <= 1 && y > .99f && y <= 1 && !snapshot().buttons,
+                "independent right stick or inversion failed");
+        float ax{}, ay{};
+        get_right_analog(0, &ax, &ay);
+        require(x == ax && y == ay, "dual-stick camera changed first-person analog input");
+        SDL_JoystickSetVirtualButton(joystick, 5, 1);
+        require(sample() && snapshot().buttons == 8, "C Up unavailable during camera use");
+        SDL_JoystickSetVirtualButton(joystick, 5, 0);
+        require(select_controller_profile("Default") && !sample(), "default profile was overwritten");
+        require(select_controller_profile("Camera") && !sample(), "held stick skipped neutral handoff");
+        SDL_JoystickSetVirtualAxis(joystick, rx, 0);
+        SDL_JoystickSetVirtualAxis(joystick, ry, 0);
+        require(sample(), "dual stick did not recover");
+        SDL_JoystickClose(joystick);
+    };
+    require(binding_label_for_type({Device::Button, SDL_CONTROLLER_BUTTON_START}, ControllerType::DualShock)
+            == "Options", "DualShock Options label");
+    dual_stick(0x045e, 0x02ea, "Xbox One", 2, 3);
+    dual_stick(0x054c, 0x09cc, "DualShock 4", 2, 3);
+    dual_stick(0x054c, 0x0ce6, "DualSense", 6, 7);
+    dual_stick(0x7777, 0x1234, "Generic dual stick", 10, 11);
+    shutdown();
+    for (int index = SDL_NumJoysticks() - 1; index > n64; --index) SDL_JoystickDetachVirtual(index);
+    reset_store();
+    saved_ints["input.b.1.0"] = SDL_CONTROLLER_BUTTON_X;
+    saved_ints["input.l.1.0"] = -1;
+    initialize_settings(no_legacy_root(), true);
+    require(select_controller(SDL_JoystickInstanceID(classic)) &&
+            get_binding(Action::B, Device::Button).code == SDL_CONTROLLER_BUTTON_X &&
+            get_binding(Action::L, Device::Button).code == -1 &&
+            get_binding(Action::R, Device::Button).code == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER,
+            "fresh N64 profile lost explicit flat settings or device defaults");
+    shutdown();
+    SDL_JoystickClose(classic);
+    SDL_JoystickDetachVirtual(n64);
+    SDL_JoystickClose(pad);
+    SDL_JoystickDetachVirtual(xbox);
+    baseline_camera_case = false;
 }
 }
 
 int main() {
     try {
         SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
+        // Use only the virtual driver in this fixture, just as in the host test.
+        // A physical controller connecting during a capture can reorder SDL's device indices.
+        require(SDL_SetHintWithPriority(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT,
+                "0x1209/0x4200", SDL_HINT_OVERRIDE) == SDL_TRUE &&
+            SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_RAWINPUT, "0", SDL_HINT_OVERRIDE) == SDL_TRUE &&
+            SDL_SetHintWithPriority("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD", "0",
+                SDL_HINT_OVERRIDE) == SDL_TRUE, "fixture controller isolation failed");
         require(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER) == 0,
             "SDL dummy initialization failed");
+        for (int index = 0; index < SDL_NumJoysticks(); ++index)
+            require(!SDL_IsGameController(index), "physical controller admitted before the virtual pads");
         auto* window = SDL_CreateWindow("input test", 0, 0, 64, 64, SDL_WINDOW_SHOWN);
         fixture_focus = window;  // fixture-owned focus admission (baseline_input_focus.h)
         require(window != nullptr && SDL_GetKeyboardFocus() == window, "dummy window lacks keyboard focus");
@@ -581,8 +907,15 @@ int main() {
         tooie::input::tick(window, false, true);
         SDL_Delay(270);
         tooie::input::tick(window, false, true);
+        const auto device_index = [](SDL_JoystickID id) {
+            for (int i = 0; i < SDL_NumJoysticks(); ++i)
+                if (SDL_JoystickGetDeviceInstanceID(i) == id) return i;
+            return -1;
+        };
         SDL_JoystickClose(duplicate_pad);
-        SDL_JoystickDetachVirtual(duplicate);
+        const int remove_index = device_index(foreign_button.cbutton.which);
+        require(remove_index >= 0 && SDL_JoystickDetachVirtual(remove_index) == 0,
+            "could not detach the duplicate virtual controller");
         SDL_Event duplicate_removed{};
         duplicate_removed.type = SDL_CONTROLLERDEVICEREMOVED;
         duplicate_removed.cdevice.which = foreign_button.cbutton.which;
@@ -595,9 +928,7 @@ int main() {
         tooie::input::handle_event(selected_removed);
         require(tooie::input::selected_controller_instance() == -1,
             "removed selected device remained routed");
-        int reconnect_index = -1;
-        for (int i = 0; i < SDL_NumJoysticks(); ++i)
-            if (SDL_JoystickGetDeviceInstanceID(i) == SDL_JoystickInstanceID(virtual_pad)) reconnect_index = i;
+        const int reconnect_index = device_index(selected_removed.cdevice.which);
         require(reconnect_index >= 0, "selected virtual device was not available to reconnect");
         SDL_Event selected_added{};
         selected_added.type = SDL_CONTROLLERDEVICEADDED;
@@ -611,6 +942,9 @@ int main() {
         require(tooie::input::capture_active(),
             "capture accepted the input that opened it before neutral arming");
         tooie::input::tick(window, false, true);
+        require(tooie::input::capture_active() && !tooie::input::capture_status().arming &&
+            tooie::input::get_binding(Action::A, Device::Keyboard).code != SDL_SCANCODE_P,
+            "Unarmed key was committed after neutral input");
         tooie::input::handle_event(key_event(SDL_KEYDOWN, SDL_SCANCODE_P));
         require(!tooie::input::capture_active() &&
                 tooie::input::get_binding(Action::A, Device::Keyboard).code == SDL_SCANCODE_P,
@@ -786,6 +1120,7 @@ int main() {
             tooie::input::selected_controller_instance() == -1,
             "manual-required selection is falsely reported or routed as Auto");
         tooie::input::shutdown();
+        ordinary_camera_checks(window);
         SDL_DestroyWindow(window);
         SDL_Quit();
         std::cout << "frontend input bridge checks passed\n";

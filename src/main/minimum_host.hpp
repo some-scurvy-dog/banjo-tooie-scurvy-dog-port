@@ -1,6 +1,7 @@
 #pragma once
 #include "frontend_input_preference.hpp"
 #include "input.hpp"
+#include "details_sample.hpp"
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -28,11 +29,15 @@ struct Preferences {
     int first_person_aim = 0;
     int first_person_aim_sensitivity = 100;
     int first_person_aim_invert = 0; // Bit0 X, bit1 Y.
+    int ordinary_camera = 0;
+    int camera_sensitivity = 3;
+    int camera_deadzone = 5;
+    int ordinary_camera_invert = 0; // Bit0 X, bit1 Y.
     int master_volume = 100;
     int music_volume = 100;
     int rumble_strength = 100;
 };
-enum class Preference { Resolution, OutputRate, ManualHz, Wide, NativeAspect, CutsceneAspect, VSync, Fullscreen, QuietTalonTrot, TalonTrotToggle, FirstPersonAim, FirstPersonAimSensitivity, FirstPersonAimInvert, TextureFilter, OutputFilter, MusicVolume, RumbleStrength, MasterVolume };
+enum class Preference { Resolution, OutputRate, ManualHz, Wide, NativeAspect, CutsceneAspect, VSync, Fullscreen, QuietTalonTrot, TalonTrotToggle, FirstPersonAim, FirstPersonAimSensitivity, FirstPersonAimInvert, TextureFilter, OutputFilter, MusicVolume, RumbleStrength, MasterVolume, OrdinaryCamera, CameraSensitivity, CameraDeadzone, OrdinaryCameraInvert };
 struct OutputRate { int option = 0, manual_hz = 60; };
 inline uint32_t pack_output_rate(OutputRate rate) noexcept {
     return (uint32_t(rate.option) << 16) | uint32_t(rate.manual_hz);
@@ -50,7 +55,13 @@ inline std::string controller_binding_label(tooie::input::Binding binding, tooie
     return offered_controller_labels(type) && type != tooie::input::ControllerType::Other
         ? tooie::input::binding_label_for_type(binding, type) : tooie::input::binding_label(binding);
 }
-enum class RequestKind { Controller, Profile, ResetBindings, Capture, CancelCapture, Preference, ClearBinding, Modifier, DuplicateProfile, ControllerLabels, CreateDirectCProfile };
+enum class RequestKind { Controller, Profile, ResetBindings, Capture, CancelCapture, Preference,
+    ClearBinding, Modifier, DuplicateProfile, CreateProfile, ControllerLabels,
+    MenuChord, ReportDetail, OpenReportFolder };
+// The render owner opens and closes the modal. SDL can direct a mapped Menu
+// press to it even before a recording request has been made.
+enum class BindingEditor { Closed, Open, Back };
+inline std::atomic<BindingEditor> binding_editor{BindingEditor::Closed};
 struct Request {
     RequestKind kind{};
     int value = 0;
@@ -61,6 +72,8 @@ struct Request {
     Preference preference{};
     std::string name;
     std::optional<SDL_JoystickID> controller; // Selected pad shown when this controller-scoped request was queued.
+    std::string expected_profile;
+    std::uint64_t capture_id = 0;
 };
 struct BindingRow {
     std::string action;
@@ -70,17 +83,24 @@ struct BindingRow {
 struct Snapshot {
     int width = 0, height = 0, pixel_width = 0, pixel_height = 0;
     bool focused = false, minimized = false, menu = false, suppressed = false;
+    baseline::host::details::Snapshot player_details;
+    bool details = false, launcher = false, detailed_reports = false;
+    bool has_launcher = false;
     tooie::input::MenuGamepadState gamepad;
     tooie::input::CaptureStatus capture;
     std::vector<tooie::input::ControllerInfo> controllers;
     bool controller_auto = false;
+    tooie::input::ControllerType controller_layout = tooie::input::ControllerType::Other;
     tooie::input::ControllerType controller_type = tooie::input::ControllerType::Other;
     std::vector<std::string> profiles;
-    std::string active_profile, notice, toast;
+    size_t controller_profile_count = 0;
+    std::string active_profile, notice, toast, report_status;
+    std::string ordinary_camera_problem;
     std::array<BindingRow, unsigned(tooie::input::Action::Menu) + 1> bindings;
     BindingRow fast_forward; // Explicit utility row; hidden actions are not exposed.
     BindingRow held_menu; // Modified-layer Menu; controller cells only.
     tooie::input::Binding modifier{tooie::input::Device::Button, -1};
+    bool menu_shortcut = false;
     tooie::input::ModifierSoloBehavior modifier_solo = tooie::input::ModifierSoloBehavior::PassThrough;
     Preferences preferences;
 };
@@ -88,15 +108,18 @@ struct RenderInput {
     std::shared_ptr<const Snapshot> snapshot;
     std::deque<SDL_Event> events;
     bool reset_input = false;
+    std::uint32_t pad_presses = 0; // Selected-pad taps since the last presented UI frame.
 };
 struct InputPublication {
     input::State physical;
     bool activity = false, focused = false, quit = false;
     bool physical_admitted = false; // Mapper admission, distinct from actual window focus.
     uint32_t aim_sample = 0, aim_policy = 0; // One admitted publication; zero when unavailable.
+    bool camera_admitted = false; // Independent of first-person aim. A centered stick is still eligible.
 };
 // SDL owner only, except the explicitly identified render-thread methods.
-void initialize(SDL_Window*, const std::filesystem::path& profile, bool allow_background_controller = false);
+void initialize(SDL_Window*, const std::filesystem::path& profile, bool allow_background_controller = false,
+    int qa_rate = -1, bool qa_trot_toggle = false, bool qa_hidden = false, bool qa_silent = false);
 void shutdown() noexcept;
 void handle_event(const SDL_Event&);
 InputPublication tick(bool gameplay);
@@ -106,7 +129,11 @@ bool menu_open() noexcept;
 // Render thread: queue mutations; sticky actions survive a full queue.
 bool enqueue(Request);
 void request_close() noexcept;
+void request_open() noexcept;
+void set_launcher_active(bool) noexcept; // Main thread; pregame input belongs to the launcher.
 void request_quit() noexcept;
+void request_return_to_launcher() noexcept;
+bool return_to_launcher_requested() noexcept;
 // Main thread only (QA --report-at-script-end): the existing issue report, without the F4 key/binding/focus path.
 void issue_report_now(const char* source) noexcept;
 void publish_ready(bool) noexcept;

@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "product": "Banjo-Tooie: Scurvy Dog Port",
-  "version": "0.1.0-alpha.5",
-  "tag": "v0.1.0-alpha.5",
-  "archive": "BanjoTooieScurvyDogPort-Alpha5-Windows-x64.zip",
+  "version": "0.1.0-alpha.6",
+  "tag": "v0.1.0-alpha.6",
+  "archive": "BanjoTooieScurvyDogPort-Alpha6-Windows-x64.zip",
   "executable": "BanjoTooieScurvyDogPort.exe",
   "reviewRule": "Package exactly these paths plus package-manifest.json. Build rows come from the gated build directory; source rows must be tracked files of the clean release commit. Keep every existing third-party notice; never prune attribution.",
   "build": {
@@ -24,6 +24,8 @@
       "TOOIE_BASELINE_MODEL_LABEL_EMIT",
       "TOOIE_BASELINE_MODEL_LABEL_EXPERIMENT",
       "TOOIE_BASELINE_PRESENT_TRACE",
+      "TOOIE_TEST_OPENING_AUDIO",
+      "TOOIE_BASELINE_SUCCESS_TRACE",
       "TOOIE_BASELINE_RT64_VULKAN_ACQUIRE_PACING"
     ],
     "exact": {
@@ -35,6 +37,15 @@
       "path": "BanjoTooieScurvyDogPort.exe",
       "from": "build",
       "source": "baseline/player-bin/BanjoTooieScurvyDogPort.exe"
+    },
+    {
+      "path": "recompcontrollerdb.txt",
+      "from": "source"
+    },
+    {
+      "path": "recomplauncher.json",
+      "from": "source",
+      "source": "release/recomplauncher.json"
     },
     {
       "path": "SDL2.dll",

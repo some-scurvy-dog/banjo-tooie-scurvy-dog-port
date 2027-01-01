@@ -1,0 +1,1473 @@
+diff --git a/librecomp/include/librecomp/config.hpp b/librecomp/include/librecomp/config.hpp
+--- a/librecomp/include/librecomp/config.hpp
++++ b/librecomp/include/librecomp/config.hpp
+@@ -19,6 +19,12 @@
+ namespace recomp {
+     namespace config {
+ 
++        enum class SettingsRead { Missing, Primary, Backup, Failed };
++
++        SettingsRead read_settings(const std::filesystem::path& path, nlohmann::json& data,
++            const std::function<bool(nlohmann::json&)>& validate);
++        bool write_settings(const std::filesystem::path& path, const nlohmann::json& data, bool preserve_backup);
++
+         bool check_config_option_bool_string(const std::string& str);
+ 
+         enum class ConfigOptionType {
+@@ -308,6 +314,7 @@
+             bool save_config();
+             bool save_config_json(nlohmann::json config_json) const;
+             nlohmann::json get_json_config() const;
++            bool loaded_from_backup() const { return recovered; }
+ 
+             void revert_temp_config();
+ 
+@@ -332,6 +339,7 @@
+ 
+         private:
+             bool loaded_config = false;
++            bool recovered = false;
+             bool is_mod_config = false;
+ 
+             std::string config_file_name;
+diff --git a/librecomp/include/librecomp/mods.hpp b/librecomp/include/librecomp/mods.hpp
+--- a/librecomp/include/librecomp/mods.hpp
++++ b/librecomp/include/librecomp/mods.hpp
+@@ -14,6 +14,8 @@
+ #include <cstddef>
+ #include <variant>
+ #include <mutex>
++#include <thread>
++#include <condition_variable>
+ #include <optional>
+ 
+ #include "blockingconcurrentqueue.h"
+@@ -86,6 +88,10 @@
+             InvalidDisableOptionDependency,
+             InvalidHiddenOptionDependency,
+             DuplicateEnumStrings,
++            MissingContent,
++            SettingsReadFailed,
++            SettingsWriteFailed,
++            SettingsRecovered,
+         };
+ 
+         std::string error_to_string(ModOpenError);
+@@ -173,6 +179,8 @@
+         };
+ 
+         struct ModFileHandle {
++            // A failed entry read must not synthesize a default manifest.
++            mutable ModOpenError read_error = ModOpenError::Good;
+             virtual ~ModFileHandle() = default;
+             virtual std::vector<char> read_file(const std::string& filepath, bool& exists) const = 0;
+             virtual bool file_exists(const std::string& filepath) const = 0;
+@@ -211,6 +219,13 @@
+             std::string mod_id;
+             Version version;
+             bool optional;
++        };
++
++        // Holds IDs for mod content types, which get assigned as they're registered.
++        // This is just a wrapper around a number for type safety purposes.
++        struct ModContentTypeId {
++            size_t value;
++            bool operator==(const ModContentTypeId& rhs) const = default;
+         };
+ 
+         struct ModDetails {
+@@ -224,6 +239,10 @@
+             bool runtime_toggleable;
+             bool enabled_by_default;
+             bool custom_gamemode;
++            Version minimum_recomp_version;
++            std::vector<ModContentTypeId> content_types;
++            bool has_code = false;
++            bool has_rom_patch = false;
+         };
+ 
+         struct ModManifest {
+@@ -298,13 +317,6 @@
+             content_reordered_callback* on_reordered;
+         };
+ 
+-        // Holds IDs for mod content types, which get assigned as they're registered.
+-        // This is just a wrapper around a number for type safety purposes.
+-        struct ModContentTypeId {
+-            size_t value;
+-            bool operator==(const ModContentTypeId& rhs) const = default;
+-        };
+-
+         struct ModContainerType {
+             // The types of content that this container is allowed to have.
+             // Leaving this empty will allow the container to have any type of content.
+@@ -314,26 +326,25 @@
+             bool requires_manifest;
+         };
+ 
+-        struct ModConfigQueueSaveMod {
+-            std::string mod_id;
+-        };
+-
+-        struct ModConfigQueueSave {
+-            uint32_t pad;
+-        };
+-
+-        struct ModConfigQueueEnd {
+-            uint32_t pad;
+-        };
+-
+-        struct ModConfigSetLatestGamemode {
+-            uint32_t pad;
+-        };
+-
+-        typedef std::variant<ModConfigQueueSaveMod, ModConfigQueueSave, ModConfigQueueEnd, ModConfigSetLatestGamemode> ModConfigQueueVariant;
++        // Replace all scan-owned containers together under the runtime context lock.
++        struct OpenMods {
++            std::vector<ModHandle> opened_mods;
++            std::unordered_map<std::string, size_t> opened_mods_by_id;
++            std::unordered_map<std::filesystem::path::string_type, size_t> opened_mods_by_filename;
++            std::vector<size_t> opened_mods_order; // order index -> mod index
++            std::vector<size_t> mod_order_lookup; // mod index -> order index
++            std::unordered_set<std::string> mod_ids;
++            std::unordered_set<std::string> enabled_mods;
++            std::unordered_set<std::string> auto_enabled_mods;
++            std::string latest_game_mode;
++            bool recovered_order = false;
++            // IDs that could belong to individually rejected files on this scan.
++            std::vector<std::pair<size_t, std::string>> skipped_slots;
++            std::unordered_set<std::string> skipped_enabled;
++        };
+ 
+         class LiveRecompilerCodeHandle;
+-        class ModContext {
++        class ModContext : private OpenMods {
+         public:
+             ModContext();
+             ~ModContext();
+@@ -342,8 +353,10 @@
+             void register_embedded_mod(const std::string& mod_id, std::span<const uint8_t> mod_bytes);
+             void register_deprecated_mod(const std::string& mod_id, DeprecationStatus deprecation_status, const Version& maximum_version);
+             std::vector<ModOpenErrorDetails> scan_mod_folder(const std::filesystem::path& mod_folder);
+-            void close_mods();
+-            void load_mods_config();
++            bool close_mods();
++            bool drain_writes(std::string& error, bool finish);
++            const std::vector<ModOpenErrorDetails>& get_mod_scan_errors() const { return scan_errors; }
++            std::vector<ModLoadErrorDetails> check_mod_selection(const std::string& game_id, const std::string& mode) const;
+             void enable_mod(const std::string& mod_id, bool enabled, bool trigger_save);
+             bool is_mod_enabled(const std::string& mod_id) const;
+             bool is_mod_auto_enabled(const std::string& mod_id) const;
+@@ -398,6 +411,11 @@
+                 const std::unordered_map<recomp_func_t*, overlays::BasePatchedFunction>& base_patched_funcs,
+                 std::span<const uint8_t> decompressed_rom);
+             void dirty_mod_configuration_thread_process();
++            void queue_settings(const std::filesystem::path& path, nlohmann::json data, bool keep_backup);
++            void queue_order();
++            bool load_mods_config();
++            bool read_mod_folder(const std::filesystem::path& path);
++            bool conflicts_with_open_mod(const std::string& id) const;
+             void rebuild_mod_order_lookup();
+ 
+             static void on_code_mod_enabled(ModContext& context, const ModHandle& mod);
+@@ -407,20 +425,26 @@
+             // Maps game mod ID to the mod's internal integer ID. 
+             std::unordered_map<std::string, size_t> mod_game_ids;
+             std::unordered_map<std::string, std::span<const uint8_t>> embedded_mod_bytes;
+-            std::vector<ModHandle> opened_mods;
+-            std::unordered_map<std::string, size_t> opened_mods_by_id;
+-            std::unordered_map<std::filesystem::path::string_type, size_t> opened_mods_by_filename;
+-            std::vector<size_t> opened_mods_order; // order index -> mod index
+-            std::vector<size_t> mod_order_lookup; // mod index -> order index
+             std::mutex opened_mods_mutex;
+-            std::unordered_set<std::string> mod_ids;
+-            std::unordered_set<std::string> enabled_mods;
+-            std::unordered_set<std::string> auto_enabled_mods;
++            bool scan_complete = false;
++            std::vector<ModOpenErrorDetails> scan_errors;
+             std::unordered_map<std::string, DeprecatedMod> deprecated_mods;
+             std::unordered_map<recomp_func_t*, PatchData> patched_funcs;
+             std::unordered_map<std::string, size_t> loaded_mods_by_id;
+             std::unique_ptr<std::thread> mod_configuration_thread;
+-            moodycamel::BlockingConcurrentQueue<ModConfigQueueVariant> mod_configuration_thread_queue;
++            struct SettingsWrite {
++                nlohmann::json data;
++                bool keep_backup;
++            };
++            // Producers are serialized by mod_context_mutex. The writer only needs
++            // this private lock and owns all destination paths and values.
++            std::mutex writer_mutex;
++            std::condition_variable writer_changed;
++            std::unordered_map<std::filesystem::path, SettingsWrite> pending;
++            bool dirty = false;
++            bool draining = false;
++            bool ending = false;
++            std::string write_error;
+             std::filesystem::path mods_config_path;
+             std::filesystem::path mod_config_directory;
+             mutable std::mutex mod_config_storage_mutex;
+@@ -442,7 +466,6 @@
+             ModContentTypeId code_content_type_id;
+             ModContentTypeId rom_patch_content_type_id;
+             size_t active_game = (size_t)-1;
+-            std::string latest_game_mode;
+         };
+ 
+         class ModCodeHandle {
+@@ -499,7 +522,7 @@
+                 runtime_toggleable = false;
+             }
+             
+-            ModDetails get_details() const {
++            ModDetails get_details(ModContentTypeId code, ModContentTypeId rom_patch) const {
+                 return ModDetails {
+                     .mod_id = manifest.mod_id,
+                     .display_name = manifest.display_name,
+@@ -510,7 +533,11 @@
+                     .dependencies = manifest.dependencies,
+                     .runtime_toggleable = is_runtime_toggleable(),
+                     .enabled_by_default = manifest.enabled_by_default,
+-                    .custom_gamemode = manifest.custom_gamemode
++                    .custom_gamemode = manifest.custom_gamemode,
++                    .minimum_recomp_version = manifest.minimum_recomp_version,
++                    .content_types = content_types,
++                    .has_code = std::find(content_types.begin(), content_types.end(), code) != content_types.end(),
++                    .has_rom_patch = std::find(content_types.begin(), content_types.end(), rom_patch) != content_types.end()
+                 };
+             }
+         private:
+@@ -623,8 +650,12 @@
+         void initialize_mods();
+         void register_embedded_mod(const std::string& mod_id, std::span<const uint8_t> mod_bytes);
+         void register_deprecated_mod(const std::string& mod_id, DeprecationStatus deprecation_status, const Version &maximum_version);
+-        void scan_mods();
+-        void close_mods();
++        std::vector<ModOpenErrorDetails> scan_mods();
++        std::vector<ModOpenErrorDetails> get_mod_scan_errors();
++        bool close_mods();
++        [[nodiscard]] bool flush_mod_writes(std::string& error);
++        [[nodiscard]] bool finish_mod_writes(std::string& error);
++        std::vector<ModLoadErrorDetails> check_mod_selection(const std::string& mod_game_id, const std::string& game_mode_id = {});
+         std::filesystem::path get_mods_directory();
+         std::optional<ModDetails> get_details_for_mod(const std::string& mod_id);
+         std::vector<ModDetails> get_all_mod_details(const std::string& mod_game_id);
+diff --git a/librecomp/src/config.cpp b/librecomp/src/config.cpp
+--- a/librecomp/src/config.cpp
++++ b/librecomp/src/config.cpp
+@@ -4,45 +4,98 @@
+ #include "librecomp/game.hpp"
+ #include "librecomp/mods.hpp"
+ 
+-static bool read_json(std::ifstream input_file, nlohmann::json& json_out) {
+-    if (!input_file.good()) {
+-        return false;
+-    }
++namespace {
++using recomp::config::SettingsRead;
+ 
+-    try {
+-        input_file >> json_out;
+-    }
+-    catch (nlohmann::json::parse_error&) {
+-        return false;
++// Both staging paths may be left by an interrupted save. Only an ordinary,
++// unshared file in the owned directory can be reused.
++bool reusable_stage(const std::filesystem::path& path) {
++    std::error_code ec;
++    auto status = std::filesystem::symlink_status(path, ec);
++    if (status.type() == std::filesystem::file_type::not_found) {
++        return !ec || ec == std::errc::no_such_file_or_directory;
+     }
+-    return true;
++    if (ec || !std::filesystem::is_regular_file(status)) return false;
++    const auto links = std::filesystem::hard_link_count(path, ec);
++    return !ec && links == 1;
+ }
+ 
+-static bool read_json_with_backups(const std::filesystem::path& path, nlohmann::json& json_out) {
+-    // Try reading and parsing the base file.
+-    if (read_json(std::ifstream{path}, json_out)) {
+-        return true;
++SettingsRead read_one(const std::filesystem::path& path, nlohmann::json& data,
++        const std::function<bool(nlohmann::json&)>& validate) {
++    std::error_code ec;
++    auto status = std::filesystem::symlink_status(path, ec);
++    if (status.type() == std::filesystem::file_type::not_found && (!ec || ec == std::errc::no_such_file_or_directory)) {
++        return SettingsRead::Missing;
+     }
++    if (ec || !std::filesystem::is_regular_file(status)) return SettingsRead::Failed;
+ 
+-    // Try reading and parsing the backup file.
+-    if (read_json(recomp::open_input_backup_file(path), json_out)) {
+-        return true;
++    std::ifstream file(path, std::ios::binary | std::ios::ate);
++    const std::streamoff size = file.tellg();
++    if (size <= 0) return SettingsRead::Failed;
++    std::string bytes(static_cast<size_t>(size), '\0');
++    file.seekg(0);
++    if (!file.read(bytes.data(), size) || file.peek() != std::char_traits<char>::eof() || file.bad()) {
++        return SettingsRead::Failed;
+     }
++    if (bytes.find('\0') != std::string::npos) return SettingsRead::Failed;
++    try {
++        auto candidate = nlohmann::json::parse(bytes, nullptr, false);
++        if (!candidate.is_object() || (validate && !validate(candidate))) return SettingsRead::Failed;
++        data = std::move(candidate);
++        return SettingsRead::Primary;
++    }
++    catch (const nlohmann::json::exception&) {
++        return SettingsRead::Failed;
++    }
++}
++}
+ 
+-    // Both reads failed.
+-    return false;
++recomp::config::SettingsRead recomp::config::read_settings(const std::filesystem::path& path,
++        nlohmann::json& data, const std::function<bool(nlohmann::json&)>& validate) {
++    auto primary = read_one(path, data, validate);
++    if (primary == SettingsRead::Primary) return primary;
++    auto backup_path = path;
++    backup_path += ".bak";
++    auto backup = read_one(backup_path, data, validate);
++    if (backup == SettingsRead::Primary) return SettingsRead::Backup;
++    if (primary == SettingsRead::Missing && backup == SettingsRead::Missing) return SettingsRead::Missing;
++    return SettingsRead::Failed;
+ }
+ 
+-static bool save_json_with_backups(const std::filesystem::path& path, const nlohmann::json& json_data) {
+-    {
+-        std::ofstream output_file = recomp::open_output_file_with_backup(path);
+-        if (!output_file.good()) {
+-            return false;
+-        }
++// Replace in the same directory. A failed staging write or rename leaves the old primary
++// intact. If it was unreadable, never rotate it over the backup that actually loaded.
++bool recomp::config::write_settings(const std::filesystem::path& path, const nlohmann::json& data, bool preserve_backup) {
++    std::error_code ec;
++    auto temporary = path;
++    temporary += ".temp";
++    if (!reusable_stage(temporary)) return false;
++    auto output = recomp::open_output_file_with_backup(path, std::ios::binary | std::ios::trunc);
++    if (!output) return false;
++    output << std::setw(4) << data;
++    output.close();
++    if (!output) return false;
+ 
+-        output_file << std::setw(4) << json_data;
++    auto status = std::filesystem::symlink_status(path, ec);
++    if (status.type() != std::filesystem::file_type::not_found) {
++        if (ec || !std::filesystem::is_regular_file(status)) return false;
++        if (!preserve_backup) {
++            auto backup = path;
++            backup += ".bak";
++            auto staged_backup = backup;
++            staged_backup += ".temp";
++            if (!reusable_stage(staged_backup) ||
++                !std::filesystem::copy_file(path, staged_backup, std::filesystem::copy_options::overwrite_existing, ec)) {
++                return false;
++            }
++            std::filesystem::rename(staged_backup, backup, ec);
++            if (ec) {
++                std::filesystem::remove(staged_backup, ec);
++                return false;
++            }
++        }
+     }
+-    return recomp::finalize_output_file_with_backup(path);
++    std::filesystem::rename(temporary, path, ec);
++    return !ec;
+ }
+ 
+ static std::filesystem::path get_path_to_config(bool is_mod_config) {
+@@ -360,7 +413,7 @@
+ }
+ 
+ nlohmann::json Config::get_storage_json() const {
+-    nlohmann::json json;
++    nlohmann::json json = nlohmann::json::object();
+     for (const auto& option : schema.options) {
+         const ConfigValueVariant value = get_option_value(option.id);
+ 
+@@ -403,10 +456,10 @@
+ }
+ 
+ bool Config::save_config_json(nlohmann::json config_json) const {
+-    std::filesystem::path file_path = get_path_to_config(is_mod_config) / config_file_name;
++    auto file_path = get_path_to_config(is_mod_config) / std::filesystem::u8path(config_file_name);
+ 
+-    bool result = save_json_with_backups(file_path, config_json);
+-    if (save_callback) {
++    bool result = write_settings(file_path, config_json, recovered);
++    if (result && save_callback) {
+         save_callback();
+     }
+ 
+@@ -509,10 +562,35 @@
+ }
+ 
+ bool Config::load_config(std::function<bool(nlohmann::json &)> validate_callback) {
+-    std::filesystem::path file_path = get_path_to_config(is_mod_config) / config_file_name;
++    auto file_path = get_path_to_config(is_mod_config) / std::filesystem::u8path(config_file_name);
+     nlohmann::json config_json{};
+-
+-    if (!read_json_with_backups(file_path, config_json)) {
++    auto result = read_settings(file_path, config_json, [&](nlohmann::json& candidate) {
++        if (validate_callback && !validate_callback(candidate)) return false;
++        if (!is_mod_config) return true;
++        const auto values = candidate.find("storage");
++        if (values == candidate.end() || !values->is_object()) return false;
++        // Missing options can be new in this version. Invalid stored values cannot
++        // safely be treated as a fresh installation.
++        for (const auto& option : schema.options) {
++            auto value = values->find(option.id);
++            if (value == values->end() || json_parse_option_map.contains(option.id)) continue;
++            switch (option.type) {
++                case ConfigOptionType::Enum: {
++                    const auto& choices = std::get<ConfigOptionEnum>(option.variant);
++                    if (!value->is_string() || choices.find_option_from_string(value->get<std::string>()) == choices.options.end()) return false;
++                    break;
++                }
++                case ConfigOptionType::Bool: if (!value->is_boolean()) return false; break;
++                case ConfigOptionType::Number: if (!value->is_number()) return false; break;
++                case ConfigOptionType::String: if (!value->is_string()) return false; break;
++                default: return false;
++            }
++        }
++        return true;
++    });
++    if (result == SettingsRead::Failed) return false;
++    recovered = result == SettingsRead::Backup;
++    if (result == SettingsRead::Missing) {
+         if (requires_confirmation) {
+             revert_temp_config();
+         }
+@@ -526,10 +604,6 @@
+         return true;
+     }
+ 
+-    if (validate_callback != nullptr && !validate_callback(config_json)) {
+-        return false;
+-    }
+-
+     nlohmann::json *json_config_root = get_config_storage_root(&config_json);
+ 
+     for (const auto& option : schema.options) {
+diff --git a/librecomp/src/mod_manifest.cpp b/librecomp/src/mod_manifest.cpp
+--- a/librecomp/src/mod_manifest.cpp
++++ b/librecomp/src/mod_manifest.cpp
+@@ -33,7 +33,9 @@
+ #endif
+     archive = std::make_unique<mz_zip_archive>();
+     if (!mz_zip_reader_init_cfile(archive.get(), file_handle, 0, 0)) {
+-        error = ModOpenError::InvalidZip;
++        const auto reason = mz_zip_peek_last_error(archive.get());
++        const bool io_failed = std::ferror(file_handle) || reason == MZ_ZIP_FILE_READ_FAILED || reason == MZ_ZIP_FILE_SEEK_FAILED;
++        error = io_failed ? ModOpenError::FileError : ModOpenError::InvalidZip;
+         return;
+     }
+ 
+@@ -55,18 +57,32 @@
+ 
+     mz_uint32 file_index;
+     if (!mz_zip_reader_locate_file_v2(archive.get(), filepath.c_str(), nullptr, MZ_ZIP_FLAG_CASE_SENSITIVE, &file_index)) {
++        if (mz_zip_peek_last_error(archive.get()) != MZ_ZIP_FILE_NOT_FOUND) read_error = ModOpenError::FileError;
+         exists = false;
+         return ret;
+     }
+ 
+     mz_zip_archive_file_stat stat;
+     if (!mz_zip_reader_file_stat(archive.get(), file_index, &stat)) {
++        read_error = ModOpenError::FileError;
+         exists = false;
+         return ret;
+     }
+ 
+     ret.resize(stat.m_uncomp_size);
+     if (!mz_zip_reader_extract_to_mem(archive.get(), file_index, ret.data(), ret.size(), 0)) {
++        // Known bad archive data rejects just this pack. A failed file read
++        // leaves the scan incomplete and must preserve the previous list.
++        switch (mz_zip_peek_last_error(archive.get())) {
++            case MZ_ZIP_CRC_CHECK_FAILED:
++            case MZ_ZIP_INVALID_HEADER_OR_CORRUPTED:
++            case MZ_ZIP_UNEXPECTED_DECOMPRESSED_SIZE:
++                read_error = ModOpenError::InvalidZip;
++                break;
++            default:
++                read_error = ModOpenError::FileError;
++                break;
++        }
+         exists = false;
+         return {};
+     }
+@@ -78,6 +95,7 @@
+ bool recomp::mods::ZipModFileHandle::file_exists(const std::string& filepath) const {
+     mz_uint32 file_index;
+     if (!mz_zip_reader_locate_file_v2(archive.get(), filepath.c_str(), nullptr, MZ_ZIP_FLAG_CASE_SENSITIVE, &file_index)) {
++        if (mz_zip_peek_last_error(archive.get()) != MZ_ZIP_FILE_NOT_FOUND) read_error = ModOpenError::FileError;
+         return false;
+     }
+ 
+@@ -92,53 +110,38 @@
+     root_path = mod_path;
+ 
+     std::error_code ec;
+-    if (!std::filesystem::is_directory(root_path, ec)) {
+-        error = ModOpenError::NotAFileOrFolder;
+-    }
+-
+-    if (ec) {
+-        error = ModOpenError::FileError;
+-    }
+-
+-    error = ModOpenError::Good;
++    const bool directory = std::filesystem::is_directory(root_path, ec);
++    if (ec) error = ModOpenError::FileError;
++    else error = directory ? ModOpenError::Good : ModOpenError::NotAFileOrFolder;
+ }
+ 
+ std::vector<char> recomp::mods::LooseModFileHandle::read_file(const std::string& filepath, bool& exists) const {
+-    std::vector<char> ret{};
+-    std::filesystem::path full_path = root_path / filepath;
+-
+-    std::error_code ec;
+-    if (!std::filesystem::is_regular_file(full_path, ec) || ec) {
+-        exists = false;
+-        return ret;
++    exists = false;
++    if (!file_exists(filepath)) return {};
++    std::ifstream file(root_path / filepath, std::ios::binary | std::ios::ate);
++    const std::streamoff length = file.tellg();
++    if (length < 0) {
++        read_error = ModOpenError::FileError;
++        return {};
+     }
+-
+-    std::ifstream file{ full_path, std::ios::binary };
+-
+-    if (!file.good()) {
+-        exists = false;
+-        return ret;
++    std::vector<char> bytes(static_cast<size_t>(length));
++    file.seekg(0);
++    if (!file || (length && !file.read(bytes.data(), length)) || file.peek() != std::char_traits<char>::eof() || file.bad()) {
++        read_error = ModOpenError::FileError;
++        return {};
+     }
+-
+-    file.seekg(0, std::ios::end);
+-    size_t file_size = file.tellg();
+-    file.seekg(0, std::ios::beg);
+-
+-    ret.resize(file_size);
+-    file.read(ret.data(), ret.size());
+-
+     exists = true;
+-    return ret;
++    return bytes;
+ }
+ 
+ bool recomp::mods::LooseModFileHandle::file_exists(const std::string& filepath) const {
+-    std::filesystem::path full_path = root_path / filepath;
+-
+     std::error_code ec;
+-    if (!std::filesystem::is_regular_file(full_path, ec) || ec) {
++    auto status = std::filesystem::status(root_path / filepath, ec);
++    if (status.type() == std::filesystem::file_type::not_found) return false;
++    if (ec || !std::filesystem::is_regular_file(status)) {
++        read_error = ModOpenError::FileError;
+         return false;
+     }
+-
+     return true;
+ }
+ 
+@@ -498,7 +501,7 @@
+         break;
+     case recomp::config::ConfigOptionType::Bool:
+         {
+-            recomp::config::ConfigOptionBool option_bool;
++            recomp::config::ConfigOptionBool option_bool{};
+ 
+             auto default_value = config_schema_json.find(config_schema_default_key);
+             if (default_value != config_schema_json.end()) {
+@@ -516,6 +519,10 @@
+     }
+ 
+     if (ret != nullptr) {
++        if (ret->has_option(option.id)) {
++            error_param = "Duplicate option ID " + option.id;
++            return recomp::mods::ModOpenError::InvalidManifestSchema;
++        }
+         ret->add_option(option);
+     }
+ 
+@@ -855,6 +862,10 @@
+     {
+         bool exists;
+         std::vector<char> manifest_data = manifest.file_handle->read_file("mod.json", exists);
++        if (manifest.file_handle->read_error != ModOpenError::Good) {
++            error_param = "mod.json";
++            return manifest.file_handle->read_error;
++        }
+         if (!exists) {
+             // If this container type requires a manifest then return an error.
+             if (requires_manifest) {
+@@ -873,7 +884,8 @@
+                     manifest.mod_game_ids.emplace_back(key);
+                 }
+ 
+-                manifest.mod_id = manifest.mod_root_path.stem().string();
++                const auto stem = manifest.mod_root_path.stem().u8string();
++                manifest.mod_id.assign(stem.begin(), stem.end());
+                 manifest.display_name = manifest.mod_id;
+                 manifest.description.clear();
+                 manifest.short_description.clear();
+@@ -896,13 +908,6 @@
+         }
+     }
+ 
+-    // Check for this being a duplicate of another opened mod.
+-    if (mod_ids.contains(manifest.mod_id)) {
+-        error_param = manifest.mod_id;
+-        return ModOpenError::DuplicateMod;
+-    }
+-    mod_ids.emplace(manifest.mod_id);
+-
+     // Check for this mod's game ids being valid.
+     std::vector<size_t> game_indices;
+     for (const auto &mod_game_id : manifest.mod_game_ids) {
+@@ -937,10 +942,31 @@
+         }
+     }
+ 
+-    mod_config.set_id(manifest.mod_id);
++    if (manifest.file_handle->read_error != ModOpenError::Good) return manifest.file_handle->read_error;
++    if (!supported_content_types.empty() && detected_content_types.empty()) {
++        return ModOpenError::MissingContent;
++    }
++
++    // A manifest ID or fallback stem identifies exactly one local settings file.
++    const auto& id = manifest.mod_id;
++    if (id.empty() || id.find_first_of("/\\:") != std::string::npos || id.find('\0') != std::string::npos) {
++        error_param = "id";
++        return ModOpenError::InvalidManifestSchema;
++    }
++    if (conflicts_with_open_mod(id)) {
++        error_param = id;
++        return ModOpenError::DuplicateMod;
++    }
++    mod_config.set_id(id);
+     mod_config.set_mod_version(manifest.version.to_string());
+-    // Read the mod config if it exists.
+-    parse_mod_config_storage(manifest.mod_id, mod_config);
++    if (!parse_mod_config_storage(id, mod_config)) {
++        error_param = id;
++        return ModOpenError::SettingsReadFailed;
++    }
++    if (mod_config.loaded_from_backup()) {
++        scan_errors.emplace_back(mod_config_directory / std::filesystem::u8path(id + ".json"),
++            ModOpenError::SettingsRecovered, id);
++    }
+ 
+     // Read the mod thumbnail if it exists.
+     static const std::string thumbnail_dds_name = "thumb.dds";
+@@ -951,7 +977,8 @@
+         thumbnail_data = manifest.file_handle->read_file(thumbnail_png_name, exists);
+     }
+ 
+-    // Store the loaded mod manifest in a new mod handle.
++    // Reserve the ID only for an accepted pack.
++    mod_ids.emplace(id);
+     add_opened_mod(std::move(manifest), std::move(mod_config), std::move(game_indices), std::move(detected_content_types), std::move(thumbnail_data));
+ 
+     return ModOpenError::Good;
+@@ -1021,6 +1048,14 @@
+             return "Error reading mod file(s)";
+         case ModOpenError::InvalidZip:
+             return "Mod is an invalid zip file";
++        case ModOpenError::MissingContent:
++            return "No supported content in pack";
++        case ModOpenError::SettingsReadFailed:
++            return "Pack settings unavailable or invalid. Rescan after restoring access";
++        case ModOpenError::SettingsWriteFailed:
++            return "Could not save changes before rescan";
++        case ModOpenError::SettingsRecovered:
++            return "Pack settings recovered from backup";
+         case ModOpenError::NoManifest:
+             return "Mod is missing a mod.json";
+         case ModOpenError::FailedToParseManifest:
+diff --git a/librecomp/src/mods.cpp b/librecomp/src/mods.cpp
+--- a/librecomp/src/mods.cpp
++++ b/librecomp/src/mods.cpp
+@@ -2,6 +2,7 @@
+ #include <fstream>
+ #include <sstream>
+ #include <functional>
++#include <utility>
+ 
+ #include "librecomp/files.hpp"
+ #include "librecomp/mods.hpp"
+@@ -10,58 +11,6 @@
+ #include "librecomp/patcher.hpp"
+ #include "recompiler/context.h"
+ #include "recompiler/live_recompiler.h"
+-
+-static bool read_json(std::ifstream input_file, nlohmann::json &json_out) {
+-    if (!input_file.good()) {
+-        return false;
+-    }
+-
+-    try {
+-        input_file >> json_out;
+-    }
+-    catch (nlohmann::json::parse_error &) {
+-        return false;
+-    }
+-    return true;
+-}
+-
+-static bool read_json_with_backups(const std::filesystem::path &path, nlohmann::json &json_out) {
+-    // Try reading and parsing the base file.
+-    if (read_json(std::ifstream{ path }, json_out)) {
+-        return true;
+-    }
+-
+-    // Try reading and parsing the backup file.
+-    if (read_json(recomp::open_input_backup_file(path), json_out)) {
+-        return true;
+-    }
+-
+-    // Both reads failed.
+-    return false;
+-}
+-
+-
+-template <typename T1, typename T2>
+-bool get_to_vec(const nlohmann::json& val, std::vector<T2>& out) {
+-    const nlohmann::json::array_t* ptr = val.get_ptr<const nlohmann::json::array_t*>();
+-    if (ptr == nullptr) {
+-        return false;
+-    }
+-
+-    out.clear();
+-
+-    for (const nlohmann::json& cur_val : *ptr) {
+-        const T1* temp_ptr = cur_val.get_ptr<const T1*>();
+-        if (temp_ptr == nullptr) {
+-            out.clear();
+-            return false;
+-        }
+-
+-        out.emplace_back(*temp_ptr);
+-    }
+-
+-    return true;
+-}
+ 
+ // Architecture detection.
+ 
+@@ -277,7 +226,7 @@
+     thumbnail{ std::move(thumbnail) },
+     game_indices{std::move(game_indices)}
+ {
+-    runtime_toggleable = true;
++    runtime_toggleable = !this->content_types.empty();
+     for (ModContentTypeId type : this->content_types) {
+         if (!context.is_content_runtime_toggleable(type)) {
+             runtime_toggleable = false;
+@@ -641,227 +590,252 @@
+     deprecated_mods[mod_id].maximum_version = maximum_version;
+ }
+ 
+-void recomp::mods::ModContext::close_mods() {
+-    std::unique_lock lock(opened_mods_mutex);
+-    opened_mods_by_id.clear();
+-    opened_mods_by_filename.clear();
+-    opened_mods.clear();
+-    opened_mods_order.clear();
+-    mod_order_lookup.clear();
+-    mod_ids.clear();
+-    enabled_mods.clear();
+-    auto_enabled_mods.clear();
+-}
+-
+-bool save_mod_config_storage(const std::string &mod_id, const recomp::Version &mod_version, const recomp::config::Config *config, nlohmann::json &storage_json) {
+-    using json = nlohmann::json;
+-    json config_json;
+-    config_json["mod_id"] = mod_id;
+-    config_json["mod_version"] = mod_version.to_string();
+-    config_json["recomp_version"] = recomp::get_project_version().to_string();
+-    config_json["storage"] = storage_json;
+-    return config->save_config_json(config_json);
+-}
+-
+-bool parse_mods_config(const std::filesystem::path &path, std::string& latest_game_mode, std::unordered_set<std::string> &enabled_mods, std::vector<std::string> &mod_order) {
+-    using json = nlohmann::json;
+-    json config_json;
+-    if (!read_json_with_backups(path, config_json)) {
+-        return false;
+-    }
+-
+-    auto enabled_mods_json = config_json.find("enabled_mods");
+-    if (enabled_mods_json != config_json.end()) {
+-        std::vector<std::string> enabled_mods_vector;
+-        if (get_to_vec<std::string>(*enabled_mods_json, enabled_mods_vector)) {
+-            for (const std::string &mod_id : enabled_mods_vector) {
+-                enabled_mods.emplace(mod_id);
+-            }
+-        }
+-    }
+-
+-    auto mod_order_json = config_json.find("mod_order");
+-    if (mod_order_json != config_json.end()) {
+-        get_to_vec<std::string>(*mod_order_json, mod_order);
+-    }
+-
+-    auto latest_game_mode_json = config_json.find("latest_game_mode");
+-    if (latest_game_mode_json != config_json.end()) {
+-        const std::string* temp_ptr = latest_game_mode_json->get_ptr<const std::string*>();
+-        if (temp_ptr == nullptr) {
+-            latest_game_mode = {};
+-        }
+-        else {
+-            latest_game_mode = *temp_ptr;
+-        }
+-    }
+-
++bool recomp::mods::ModContext::close_mods() {
++    std::string error;
++    if (active_game != size_t(-1) || !drain_writes(error, false)) return false;
++    static_cast<OpenMods&>(*this) = {};
++    scan_complete = false;
+     return true;
+ }
+ 
+-bool save_mods_config(const std::filesystem::path &path, const std::string& latest_game_mode, const std::unordered_set<std::string> &enabled_mods, const std::vector<std::string> &mod_order) {
+-    nlohmann::json config_json;
+-    config_json["enabled_mods"] = enabled_mods;
+-    config_json["mod_order"] = mod_order;
+-    config_json["latest_game_mode"] = latest_game_mode;
+-
+-    std::ofstream output_file = recomp::open_output_file_with_backup(path);
+-    if (!output_file.good()) {
+-        return false;
+-    }
+-
+-    output_file << std::setw(4) << config_json;
+-    output_file.close();
+-
+-    return recomp::finalize_output_file_with_backup(path);
++void recomp::mods::ModContext::queue_settings(const std::filesystem::path& path, nlohmann::json data, bool keep_backup) {
++    std::lock_guard lock(writer_mutex);
++    pending.insert_or_assign(path, SettingsWrite{ std::move(data), keep_backup });
++    dirty = true;
++    writer_changed.notify_one();
++}
++
++void recomp::mods::ModContext::queue_order() {
++    std::vector<std::string> order;
++    for (size_t index : opened_mods_order) order.push_back(opened_mods[index].manifest.mod_id);
++    // A skipped file could own any unmatched old ID. Leave its choice in place
++    // when saving changes to other packs or just updating the latest game mode.
++    auto enabled = enabled_mods;
++    for (const auto& [position, id] : skipped_slots) {
++        order.insert(order.begin() + position, id);
++    }
++    enabled.insert(skipped_enabled.begin(), skipped_enabled.end());
++    queue_settings(mods_config_path, {
++        {"enabled_mods", enabled},
++        {"mod_order", order},
++        {"latest_game_mode", latest_game_mode}
++    }, recovered_order);
++}
++
++bool recomp::mods::ModContext::drain_writes(std::string& error, bool finish) {
++    // The context owner excludes edits, scans and a second drain until acknowledgment.
++    // No opened-mods or config lock is needed for the writer to make progress.
++    std::unique_lock lock(writer_mutex);
++    if (!ending) {
++        draining = true;
++        ending = finish;
++        writer_changed.notify_one();
++        writer_changed.wait(lock, [this] { return !draining; });
++        if (finish) {
++            lock.unlock();
++            mod_configuration_thread->join();
++            mod_configuration_thread.reset();
++            lock.lock();
++        }
++    }
++    error = write_error;
++    return error.empty();
+ }
+ 
+ void recomp::mods::ModContext::dirty_mod_configuration_thread_process() {
+     using namespace std::chrono_literals;
+-    using json = nlohmann::json;
+-
+-    ModConfigQueueVariant variant;
+-    ModConfigQueueSaveMod save_mod;
+-    std::unordered_set<std::string> pending_mods;
+-    std::unordered_map<std::string, const recomp::config::Config*> pending_mod_configs;
+-    std::unordered_map<std::string, json> pending_mod_storage_json;
+-    std::unordered_set<std::string> config_enabled_mods;
+-    std::vector<std::string> config_mod_order;
+-    bool pending_config_save = false;
+-    std::filesystem::path config_path;
+-    bool active = true;
+-    auto handle_variant = [&](const ModConfigQueueVariant &variant) {
+-        if (std::get_if<ModConfigQueueEnd>(&variant) != nullptr) {
+-            active = false;
+-        }
+-        else if (std::get_if<ModConfigQueueSave>(&variant) != nullptr) {
+-            pending_config_save = true;
+-        }
+-        else if (const ModConfigQueueSaveMod* queue_save_mod = std::get_if<ModConfigQueueSaveMod>(&variant)) {
+-            pending_mods.emplace(queue_save_mod->mod_id);
+-        }
+-        else if (const ModConfigSetLatestGamemode* set_latest_game_mode = std::get_if<ModConfigSetLatestGamemode>(&variant)) {
+-            pending_config_save = true;
+-        }
+-    };
+-
+-    while (active) {
+-        // Wait for at least one mod to require writing.
+-        mod_configuration_thread_queue.wait_dequeue(variant);
+-        handle_variant(variant);
+-
+-
+-        // Clear out the entire queue to coalesce all writes with a timeout.
+-        while (active && mod_configuration_thread_queue.wait_dequeue_timed(variant, 1s)) {
+-            handle_variant(variant);
+-        }
+-
+-        if (active && !pending_mods.empty()) {
+-            {
+-                std::unique_lock opened_mods_lock(opened_mods_mutex);
+-                for (const std::string &id : pending_mods) {
+-                    auto it = opened_mods_by_id.find(id);
+-                    if (it != opened_mods_by_id.end()) {
+-                        const ModHandle &mod = opened_mods[it->second];
+-                        std::unique_lock config_storage_lock(mod_config_storage_mutex);
+-                        pending_mod_configs[id] = &mod.config;
+-                        pending_mod_storage_json[id] = mod.config.get_json_config();
+-                    }
++    std::unique_lock lock(writer_mutex);
++    for (;;) {
++        writer_changed.wait(lock, [this] { return dirty || draining; });
++        // Coalesce fast edits, but never delay an explicit flush or shutdown.
++        if (!draining) writer_changed.wait_for(lock, 1s, [this] { return draining; });
++        const bool acknowledge = draining;
++        dirty = false;
++        decltype(pending) batch;
++        batch.swap(pending);
++        lock.unlock();
++
++        std::string failure;
++        for (auto it = batch.begin(); it != batch.end();) {
++            bool saved = false;
++            try {
++                saved = config::write_settings(it->first, it->second.data, it->second.keep_backup);
++            }
++            catch (const std::exception&) {
++                // A serialization or file operation failed. Keep the snapshot for retry.
++            }
++            if (saved) {
++                it = batch.erase(it);
++            }
++            else {
++                if (failure.empty()) {
++                    auto filename = it->first.filename().u8string();
++                    failure = "Could not save " + std::string(filename.begin(), filename.end());
+                 }
+-            }
+-
+-            for (const std::string &id : pending_mods) {
+-                pending_mod_configs[id]->save_config_json(pending_mod_storage_json[id]);
+-            }
+-
+-            pending_mods.clear();
+-        }
+-
+-        if (active && pending_config_save) {
+-            {
+-                // Store the enabled mods and the order.
+-                std::unique_lock lock(opened_mods_mutex);
+-                config_enabled_mods = enabled_mods;
+-                config_mod_order.clear();
+-                for (size_t mod_index : opened_mods_order) {
+-                    config_mod_order.emplace_back(opened_mods[mod_index].manifest.mod_id);
+-                }
+-            }
+-
+-            save_mods_config(mods_config_path, latest_game_mode, config_enabled_mods, config_mod_order);
+-            pending_config_save = false;
+-        }
+-    }
++                ++it;
++            }
++        }
++
++        lock.lock();
++        // Never replace a newer edit to the same destination with a failed older one.
++        pending.merge(batch);
++        write_error = std::move(failure);
++        if (acknowledge) {
++            draining = false;
++            writer_changed.notify_all();
++            if (ending) return;
++        }
++    }
++}
++
++bool recomp::mods::ModContext::conflicts_with_open_mod(const std::string& id) const {
++    if (mod_ids.contains(id)) return true;
++#ifdef _WIN32
++    const auto name = std::filesystem::u8path(id + ".json");
++    for (const auto& known : mod_ids) {
++        const auto other = std::filesystem::u8path(known + ".json");
++        if (CompareStringOrdinal(name.c_str(), -1, other.c_str(), -1, TRUE) == CSTR_EQUAL) return true;
++    }
++#endif
++    return false;
+ }
+ 
+ std::vector<recomp::mods::ModOpenErrorDetails> recomp::mods::ModContext::scan_mod_folder(const std::filesystem::path& mod_folder) {
+-    std::vector<recomp::mods::ModOpenErrorDetails> ret{};
+-    std::error_code ec;
+-    close_mods();
+-
++    if (ending || active_game != size_t(-1)) {
++        return { { mod_folder, ModOpenError::FileError, "Rescan is only available before Play" } };
++    }
++    std::string error;
++    if (!drain_writes(error, false)) {
++        scan_errors = { { mod_folder, ModOpenError::SettingsWriteFailed, error } };
++        return scan_errors;
++    }
++
++    // The outer runtime context lock prevents readers from seeing a partial scan.
++    // On failure the old handles, order and values remain usable, but no settings
++    // are rewritten from an incomplete view of disk.
++    auto& state = static_cast<OpenMods&>(*this);
++    auto previous = std::exchange(state, OpenMods{});
++    scan_errors.clear();
++    const bool first_scan = !scan_complete && previous.opened_mods.empty();
++    scan_complete = false;
++    try {
++        if (first_scan) {
++            std::filesystem::create_directories(mod_folder);
++            std::filesystem::create_directories(mod_config_directory);
++        }
++        if (!std::filesystem::is_directory(mod_config_directory)) {
++            scan_errors.emplace_back(mod_config_directory, ModOpenError::FileError, "Cannot read pack settings folder");
++        }
++        else if (read_mod_folder(mod_folder) && load_mods_config()) {
++            scan_complete = true;
++        }
++    }
++    catch (const std::filesystem::filesystem_error& e) {
++        scan_errors.emplace_back(e.path1(), ModOpenError::FileError, e.code().message());
++    }
++    catch (const nlohmann::json::exception&) {
++        scan_errors.emplace_back(mod_folder, ModOpenError::FileError, "Invalid pack metadata");
++    }
++    if (!scan_complete) state = std::move(previous);
++    return scan_errors;
++}
++
++bool recomp::mods::ModContext::read_mod_folder(const std::filesystem::path& mod_folder) {
+     static const std::vector<ModContentTypeId> empty_content_types{};
+-    for (const auto& mod_path : std::filesystem::directory_iterator{mod_folder, std::filesystem::directory_options::skip_permission_denied, ec}) {
+-        bool is_mod = false;
++    // Use throwing iteration so open, increment and entry-type failures abort the
++    // replacement rather than silently treating a denied directory as empty.
++    for (const auto& entry : std::filesystem::directory_iterator(mod_folder)) {
+         bool requires_manifest = true;
+-        std::reference_wrapper<const std::vector<ModContentTypeId>> supported_content_types = std::cref(empty_content_types);
+-        if (mod_path.is_regular_file()) {
+-            auto find_container_it = container_types.find(mod_path.path().extension().string());
+-            if (find_container_it != container_types.end()) {
+-                is_mod = true;
+-                supported_content_types = find_container_it->second.supported_content_types;
+-                requires_manifest = find_container_it->second.requires_manifest;
+-            }
+-        }
+-        else if (mod_path.is_directory()) {
+-            is_mod = true;
+-        }
+-        if (is_mod) {
+-            printf("Opening mod " PATHFMT "\n", mod_path.path().stem().c_str());
+-            std::string open_error_param;
+-            ModOpenError open_error = open_mod_from_path(mod_path, open_error_param, supported_content_types, requires_manifest);
+-
+-            if (open_error != ModOpenError::Good) {
+-                ret.emplace_back(mod_path.path(), open_error, open_error_param);
+-            }
+-        }
+-        else {
+-            printf("Skipping non-mod " PATHFMT PATHFMT "\n", mod_path.path().stem().c_str(), mod_path.path().extension().c_str());
+-        }
+-    }
+-
+-    for (const auto &mod_bytes : embedded_mod_bytes) {
+-        if (opened_mods_by_id.contains(mod_bytes.first)) {
++        const auto* supported = &empty_content_types;
++        if (entry.is_regular_file()) {
++            const auto extension = entry.path().extension().u8string();
++            const auto type = container_types.find(std::string(extension.begin(), extension.end()));
++            if (type == container_types.end()) continue;
++            supported = &type->second.supported_content_types;
++            requires_manifest = type->second.requires_manifest;
++        }
++        else if (!entry.is_directory()) {
++            if (!entry.exists()) {
++                scan_errors.emplace_back(entry.path(), ModOpenError::DoesNotExist, "");
++                return false;
++            }
+             continue;
+         }
+-
+-        std::string open_error_param;
+-        ModOpenError open_error = open_mod_from_memory(mod_bytes.second, open_error_param, empty_content_types, true);
+-        if (open_error != ModOpenError::Good) {
+-            ret.emplace_back(mod_bytes.first, open_error, open_error_param);
+-        }
+-    }
+-
+-    return ret;
+-}
+-
+-void recomp::mods::ModContext::load_mods_config() {
++        std::string detail;
++        auto error = open_mod_from_path(entry.path(), detail, *supported, requires_manifest);
++        if (error != ModOpenError::Good) {
++            scan_errors.emplace_back(entry.path(), error, detail);
++            if (error == ModOpenError::FileError || error == ModOpenError::DoesNotExist ||
++                error == ModOpenError::NotAFileOrFolder || error == ModOpenError::DuplicateMod ||
++                error == ModOpenError::SettingsReadFailed) return false;
++        }
++    }
++    for (const auto& [id, bytes] : embedded_mod_bytes) {
++        if (opened_mods_by_id.contains(id)) continue;
++        std::string detail;
++        auto error = open_mod_from_memory(bytes, detail, empty_content_types, true);
++        if (error != ModOpenError::Good) {
++            scan_errors.emplace_back(std::filesystem::u8path(id), error, detail);
++            if (error == ModOpenError::FileError || error == ModOpenError::DuplicateMod ||
++                error == ModOpenError::SettingsReadFailed) return false;
++        }
++    }
++    return true;
++}
++
++bool recomp::mods::ModContext::load_mods_config() {
+     std::unordered_set<std::string> config_enabled_mods;
+     std::vector<std::string> config_mod_order;
+     std::vector<bool> opened_mod_is_known;
+-    parse_mods_config(mods_config_path, latest_game_mode, config_enabled_mods, config_mod_order);
++    nlohmann::json data;
++    auto source = config::read_settings(mods_config_path, data, [](const nlohmann::json& root) {
++        for (const char* key : {"enabled_mods", "mod_order"}) {
++            auto values = root.find(key);
++            if (values == root.end() || !values->is_array()) return false;
++            std::unordered_set<std::string> seen;
++            for (const auto& value : *values) {
++                if (!value.is_string() || value.get_ref<const std::string&>().empty() ||
++                    !seen.emplace(value.get<std::string>()).second) return false;
++            }
++        }
++        auto mode = root.find("latest_game_mode");
++        return mode == root.end() || mode->is_string();
++    });
++    if (source == config::SettingsRead::Failed) {
++        scan_errors.emplace_back(mods_config_path, ModOpenError::SettingsReadFailed, "");
++        return false;
++    }
++    recovered_order = source == config::SettingsRead::Backup;
++    if (recovered_order) scan_errors.emplace_back(mods_config_path, ModOpenError::SettingsRecovered, "");
++    if (source != config::SettingsRead::Missing) {
++        for (const auto& id : data.at("enabled_mods")) config_enabled_mods.insert(id.get<std::string>());
++        data.at("mod_order").get_to(config_mod_order);
++        latest_game_mode = data.value("latest_game_mode", std::string{});
++    }
+ 
+     // Fill a vector with the relative order of the mods. Existing mods will get ordered below new mods.
+     std::vector<size_t> sort_order;
+     sort_order.resize(opened_mods.size());
+     opened_mod_is_known.resize(opened_mods.size(), false);
+     std::iota(sort_order.begin(), sort_order.end(), 0);
++    const bool skipped_files = std::any_of(scan_errors.begin(), scan_errors.end(), [](const auto& issue) {
++        return issue.error != ModOpenError::SettingsRecovered;
++    });
+     for (size_t i = 0; i < config_mod_order.size(); i++) {
+         auto it = opened_mods_by_id.find(config_mod_order[i]);
+         if (it != opened_mods_by_id.end()) {
+             sort_order[it->second] = opened_mods.size() + i;
+             opened_mod_is_known[it->second] = true;
+         }
+-    }
++        else if (skipped_files) {
++            const auto& id = config_mod_order[i];
++            skipped_slots.emplace_back(i, id);
++            if (config_enabled_mods.contains(id)) skipped_enabled.insert(id);
++        }
++    }
++    // New packs take priority over all previously known rows, including hidden ones.
++    const size_t new_count = std::count(opened_mod_is_known.begin(), opened_mod_is_known.end(), false);
++    for (auto& slot : skipped_slots) slot.first += new_count;
+ 
+     // Run the sort using the relative order computed before.
+     std::iota(opened_mods_order.begin(), opened_mods_order.end(), 0);
+@@ -881,6 +855,7 @@
+             enable_mod(mod_id, true, false);
+         }
+     }
++    return true;
+ }
+ 
+ void recomp::mods::ModContext::rebuild_mod_order_lookup() {
+@@ -933,9 +908,11 @@
+ }
+ 
+ recomp::mods::ModContext::~ModContext() {
+-    mod_configuration_thread_queue.enqueue(ModConfigQueueEnd());
+-    mod_configuration_thread->join();
+-    mod_configuration_thread.reset();
++    if (ending) return;
++    std::string error;
++    if (!drain_writes(error, true)) {
++        std::fprintf(stderr, "%s\n", error.c_str());
++    }
+ }
+ 
+ recomp::mods::ModContentTypeId recomp::mods::ModContext::register_content_type(const ModContentType& type) {
+@@ -1022,6 +999,7 @@
+ }
+ 
+ void recomp::mods::ModContext::enable_mod(const std::string& mod_id, bool enabled, bool trigger_save) {
++    if (ending || (trigger_save && !scan_complete)) return;
+     // Check that the mod exists.
+     std::unique_lock lock(opened_mods_mutex);
+     auto find_it = opened_mods_by_id.find(mod_id);
+@@ -1147,9 +1125,7 @@
+         }
+     }
+ 
+-    if (trigger_save) {
+-        mod_configuration_thread_queue.enqueue(ModConfigQueueSave());
+-    }
++    if (trigger_save) queue_order();
+ }
+ 
+ bool recomp::mods::ModContext::is_mod_enabled(const std::string& mod_id) const {
+@@ -1240,7 +1216,7 @@
+ 
+     size_t mod_index = find_it->second;
+     const ModHandle &mod = opened_mods[mod_index];
+-    return mod.get_details();
++    return mod.get_details(code_content_type_id, rom_patch_content_type_id);
+ }
+ 
+ std::vector<recomp::mods::ModDetails> recomp::mods::ModContext::get_all_mod_details(const std::string &mod_game_id) {
+@@ -1258,7 +1234,7 @@
+         if (all_games || mod.is_for_game(game_index)) {
+             std::vector<Dependency> cur_dependencies{};
+ 
+-            ret.emplace_back(mod.get_details());
++            ret.emplace_back(mod.get_details(code_content_type_id, rom_patch_content_type_id));
+         }
+     }
+ 
+@@ -1424,6 +1400,7 @@
+ }
+ 
+ void recomp::mods::ModContext::set_mod_index(const std::string &mod_game_id, const std::string &mod_id, size_t index) {
++    if (ending || !scan_complete) return;
+     std::unique_lock lock(opened_mods_mutex);
+     bool all_games = mod_game_id.empty();
+     size_t game_index = (size_t)-1;
+@@ -1438,31 +1415,18 @@
+     }
+ 
+     size_t mod_index = id_it->second;
+-    size_t search_index = 0;
+-    bool inserted = false;
+-    bool erased = false;
+-    for (size_t i = 0; i < opened_mods_order.size() && (!inserted || !erased); i++) {
+-        size_t current_index = opened_mods_order[i];
+-        const ModHandle &mod = opened_mods[current_index];
+-        if (all_games || mod.is_for_game(game_index)) {
+-            if (index == search_index) {
+-                // This index corresponds to the one from the view. Insert the mod here.
+-                opened_mods_order.insert(opened_mods_order.begin() + i, mod_index);
+-                inserted = true;
+-            }
+-            else if (mod_index == current_index) {
+-                // This index corresponds to the previous position the mod had. Erase it.
+-                opened_mods_order.erase(opened_mods_order.begin() + i);
+-                erased = true;
+-            }
+-
+-            search_index++;
+-        }
+-    }
+-
+-    if (!inserted) {
+-        opened_mods_order.push_back(mod_index);
+-    }
++    if (!all_games && !opened_mods[mod_index].is_for_game(game_index)) return;
++    auto source = std::find(opened_mods_order.begin(), opened_mods_order.end(), mod_index);
++    if (source == opened_mods_order.end()) return;
++    opened_mods_order.erase(source);
++    auto destination = opened_mods_order.begin();
++    for (; destination != opened_mods_order.end(); ++destination) {
++        if (all_games || opened_mods[*destination].is_for_game(game_index)) {
++            if (index == 0) break;
++            --index;
++        }
++    }
++    opened_mods_order.insert(destination, mod_index);
+ 
+     rebuild_mod_order_lookup();
+ 
+@@ -1473,7 +1437,7 @@
+         }
+     }
+ 
+-    mod_configuration_thread_queue.enqueue(ModConfigQueueSave());
++    queue_order();
+ }
+ 
+ const recomp::config::ConfigSchema &recomp::mods::ModContext::get_mod_config_schema(const std::string &mod_id) const {
+@@ -1515,12 +1479,13 @@
+         return;
+     }
+ 
++    if (ending || !scan_complete) return;
+     ModHandle &mod = opened_mods[mod_index];
+     std::unique_lock lock(mod_config_storage_mutex);
++    if (!mod.config.has_option(option_id)) return;
+     mod.config.set_option_value(option_id, value);
+-
+-    // Notify the asynchronous thread it should save the configuration for this mod.
+-    mod_configuration_thread_queue.enqueue(ModConfigQueueSaveMod{ mod.manifest.mod_id });
++    queue_settings(mod_config_directory / std::filesystem::u8path(mod.manifest.mod_id + ".json"),
++        mod.config.get_json_config(), mod.config.loaded_from_backup());
+ }
+ 
+ void recomp::mods::ModContext::set_mod_config_value(const std::string &mod_id, const std::string &option_id, const recomp::config::ConfigValueVariant &value) {
+@@ -1567,8 +1532,42 @@
+ }
+ 
+ void recomp::mods::ModContext::set_latest_game_mode_id(const std::string& game_mode_id) {
++    if (ending || !scan_complete) return;
+     latest_game_mode = game_mode_id;
+-    mod_configuration_thread_queue.enqueue(ModConfigSetLatestGamemode());
++    queue_order();
++}
++
++std::vector<recomp::mods::ModLoadErrorDetails> recomp::mods::ModContext::check_mod_selection(
++        const std::string& game_id, const std::string& mode) const {
++    auto game = mod_game_ids.find(game_id);
++    if (game == mod_game_ids.end()) return { { game_id, ModLoadError::InvalidGame, "" } };
++    std::vector<ModLoadErrorDetails> errors;
++    auto selected = [&](const ModHandle& mod) {
++        const auto& id = mod.manifest.mod_id;
++        return mod.is_for_game(game->second) && (enabled_mods.contains(id) || auto_enabled_mods.contains(id))
++            && (!mod.manifest.custom_gamemode || mode == id);
++    };
++    for (size_t index : opened_mods_order) {
++        const auto& mod = opened_mods[index];
++        if (!selected(mod)) continue;
++        const auto& manifest = mod.manifest;
++        if (get_project_version() < manifest.minimum_recomp_version) {
++            errors.emplace_back(manifest.mod_id, ModLoadError::MinimumRecompVersionNotMet,
++                manifest.minimum_recomp_version.to_string());
++        }
++        for (const auto& dependency : manifest.dependencies) {
++            if (dependency.optional) continue;
++            auto target = opened_mods_by_id.find(dependency.mod_id);
++            if (target == opened_mods_by_id.end() || !selected(opened_mods[target->second])) {
++                errors.emplace_back(manifest.mod_id, ModLoadError::MissingDependency, dependency.mod_id);
++            }
++            else if (opened_mods[target->second].manifest.version < dependency.version) {
++                errors.emplace_back(manifest.mod_id, ModLoadError::WrongDependencyVersion,
++                    dependency.mod_id + " " + dependency.version.to_string());
++            }
++        }
++    }
++    return errors;
+ }
+ 
+ std::vector<recomp::mods::ModLoadErrorDetails> recomp::mods::ModContext::load_mods(const GameEntry& game_entry, const std::string& game_mode_id, uint8_t* rdram, int32_t load_address, uint32_t& ram_used) {
+diff --git a/librecomp/src/recomp.cpp b/librecomp/src/recomp.cpp
+--- a/librecomp/src/recomp.cpp
++++ b/librecomp/src/recomp.cpp
+@@ -93,8 +93,7 @@
+ 
+ void recomp::mods::initialize_mods() {
+     N64Recomp::live_recompiler_init();
+-    std::filesystem::create_directories(config_path / mods_directory);
+-    std::filesystem::create_directories(config_path / mod_config_directory);
++    std::lock_guard lock{ mod_context_mutex };
+     mod_context->set_mods_config_path(config_path / "mods.json");
+     mod_context->set_mod_config_directory(config_path / mod_config_directory);
+ }
+@@ -109,26 +108,41 @@
+     mod_context->register_deprecated_mod(mod_id, deprecation_status, maximum_version);
+ }
+ 
+-void recomp::mods::scan_mods() {
+-    std::vector<recomp::mods::ModOpenErrorDetails> mod_open_errors;
+-    {
+-        std::lock_guard mod_lock{ mod_context_mutex };
+-        mod_open_errors = mod_context->scan_mod_folder(config_path / mods_directory);
+-    }
+-    for (const auto& cur_error : mod_open_errors) {
+-        printf("Error opening mod " PATHFMT ": %s (%s)\n", cur_error.mod_path.c_str(), recomp::mods::error_to_string(cur_error.error).c_str(), cur_error.error_param.c_str());
++std::vector<recomp::mods::ModOpenErrorDetails> recomp::mods::scan_mods() {
++    std::lock_guard lock{ mod_context_mutex };
++    auto errors = mod_context->scan_mod_folder(config_path / mods_directory);
++    for (const auto& item : errors) {
++        printf("Mod " PATHFMT ": %s (%s)\n", item.mod_path.c_str(), error_to_string(item.error).c_str(), item.error_param.c_str());
+     }
++    return errors;
++}
+ 
+-    mod_context->load_mods_config();
++std::vector<recomp::mods::ModOpenErrorDetails> recomp::mods::get_mod_scan_errors() {
++    std::lock_guard lock{ mod_context_mutex };
++    return mod_context->get_mod_scan_errors();
+ }
+ 
+-void recomp::mods::close_mods() {
+-    {
+-        std::lock_guard mod_lock{ mod_context_mutex };
+-        mod_context->close_mods();
+-    }
++bool recomp::mods::close_mods() {
++    std::lock_guard lock{ mod_context_mutex };
++    return mod_context->close_mods();
+ }
+ 
++bool recomp::mods::flush_mod_writes(std::string& error) {
++    std::lock_guard lock{ mod_context_mutex };
++    return mod_context->drain_writes(error, false);
++}
++
++bool recomp::mods::finish_mod_writes(std::string& error) {
++    std::lock_guard lock{ mod_context_mutex };
++    return mod_context->drain_writes(error, true);
++}
++
++std::vector<recomp::mods::ModLoadErrorDetails> recomp::mods::check_mod_selection(
++        const std::string& mod_game_id, const std::string& game_mode_id) {
++    std::lock_guard lock{ mod_context_mutex };
++    return mod_context->check_mod_selection(mod_game_id, game_mode_id);
++}
++
+ std::filesystem::path recomp::mods::get_mods_directory() {
+     return config_path / mods_directory;
+ }

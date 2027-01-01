@@ -1,0 +1,55 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Banjo-Tooie: Scurvy Dog Port",
+  "repo": "some-scurvy-dog/banjo-tooie-scurvy-dog-port",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Banjo-Tooie (USA 1.0)",
+      "help": "Choose your own unmodified 32 MiB USA 1.0 .z64 dump. Keep it in this location for Play.",
+      "formats": [{ "type": "file", "extensions": ["z64"] }],
+      "check": { "ids": ["NB7E"] },
+      "dumps": [{ "name": "Banjo-Tooie (USA 1.0)", "size": 33554432, "crc32": "bab803ef" }]
+    }
+  ],
+  "prepare": {
+    "program": ["BanjoTooieScurvyDogPort.exe"],
+    "args": ["--check-rom={input:game}"],
+    "label": "Check the Banjo-Tooie USA 1.0 ROM"
+  },
+  "start": {
+    "program": ["BanjoTooieScurvyDogPort.exe"],
+    "args": ["--play-rom={input:game}", "--launcher-data={data}"]
+  },
+  "saves": ["{data}/saves", "{data}/tooie_imgui.json"],
+  "config": [
+    { "id": "main", "format": "json", "file": [{ "path": "{data}/tooie_imgui.json" }] }
+  ],
+  "settings": [
+    {
+      "id": "resolution",
+      "label": "Internal resolution",
+      "defaults": { "baseline_resolution": "1" },
+      "choices": [
+        { "label": "1x", "set": { "baseline_resolution": "1" } },
+        { "label": "2x", "set": { "baseline_resolution": "2" } },
+        { "label": "3x", "set": { "baseline_resolution": "3" } },
+        { "label": "4x", "set": { "baseline_resolution": "4" } },
+        { "label": "5x", "set": { "baseline_resolution": "5" } },
+        { "label": "6x", "set": { "baseline_resolution": "6" } },
+        { "label": "7x", "set": { "baseline_resolution": "7" } },
+        { "label": "8x", "set": { "baseline_resolution": "8" } }
+      ]
+    },
+    {
+      "id": "fullscreen",
+      "label": "Display mode",
+      "defaults": { "baseline_fullscreen": "0" },
+      "choices": [
+        { "label": "Windowed", "set": { "baseline_fullscreen": "0" } },
+        { "label": "Fullscreen", "set": { "baseline_fullscreen": "1" } }
+      ]
+    }
+  ]
+}

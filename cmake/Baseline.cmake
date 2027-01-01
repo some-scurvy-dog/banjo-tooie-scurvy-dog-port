@@ -125,10 +125,21 @@ if(WIN32 AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
     target_compile_options(BaselineRecompiledFuncs PRIVATE "/clang:-gno-codeview-command-line" /Brepro)
 endif()
 add_executable(TooieBaseline src/main/main.cpp src/main/devices.cpp)
+if(TOOIE_TEST_OPENING_AUDIO)
+    target_compile_definitions(TooieBaseline PRIVATE TOOIE_TEST_OPENING_AUDIO=1)
+endif()
 set_target_properties(rt64 PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/baseline/renderer-candidate-bin")
 set(_baseline_executable_dir "${CMAKE_BINARY_DIR}/baseline/player-bin")
 set_target_properties(TooieBaseline PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_baseline_executable_dir}"
     PDB_OUTPUT_DIRECTORY "${_baseline_executable_dir}")
+# Stage BK's controller mappings before the first SDL device scan.
+set(_controller_database "${_baseline_executable_dir}/recompcontrollerdb.txt")
+add_custom_command(OUTPUT "${_controller_database}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${_baseline_executable_dir}"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_SOURCE_DIR}/recompcontrollerdb.txt" "${_controller_database}"
+    DEPENDS "${CMAKE_SOURCE_DIR}/recompcontrollerdb.txt" VERBATIM)
+add_custom_target(TooieControllerDatabase DEPENDS "${_controller_database}")
+add_dependencies(TooieBaseline TooieControllerDatabase)
 # Retired fixture selections: their lifecycle, external-wait and wait/save fixtures are ordinary tests now. An
 # inherited ON in an old cache is refused, not honoured.
 foreach(_retired IN ITEMS LIFECYCLE_FIXTURE EXTERNAL_WAIT_FIXTURE SAVE_DRAIN_FIXTURE)
@@ -140,8 +151,8 @@ endforeach()
 if(TOOIE_BASELINE_RENDERER_COMPARISON)
     message(FATAL_ERROR "TOOIE_BASELINE_RENDERER_COMPARISON is retired: the player's minimum host excludes it")
 endif()
-# Observe the actual present return without selecting legacy UI/vsync policy. The patched rt64_present_queue.cpp contains
-# the trace under TOOIE_RT64_PRESENT_TRACE; a default build compiles none of it.
+# Both modes count successful swap-chain presents for F3. Timing and trace
+# logging at this boundary are separately gated by TOOIE_RT64_PRESENT_TRACE.
 if(TOOIE_BASELINE_PRESENT_TRACE)
     target_compile_definitions(rt64 PRIVATE TOOIE_RT64_PRESENT_TRACE=1)
     target_sources(rt64 PRIVATE "${CMAKE_SOURCE_DIR}/src/main/pacing_present_probe.cpp")
@@ -164,7 +175,15 @@ target_include_directories(TooieBaseline PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CM
     "${CMAKE_SOURCE_DIR}/patches/minimum-host" "${RUNTIME_ROOT}/thirdparty")
 target_sources(TooieBaseline PRIVATE src/main/minimum_host.cpp src/main/frontend_render.cpp
     src/game/presentation_config.cpp src/main/settings_menu.cpp
+    src/main/details_sample.cpp src/game/details_imports.cpp src/main/game_test.cpp
+    src/main/launcher_menu.cpp src/main/details_overlay.cpp src/main/texture_pack_menu.cpp
     src/main/frontend_input_preference.cpp src/main/frontend_config.cpp src/game/widescreen.cpp)
+set(_ui_font_source "${CMAKE_CURRENT_BINARY_DIR}/ui_font.cpp")
+add_custom_command(OUTPUT "${_ui_font_source}"
+    COMMAND "${CMAKE_COMMAND}" "-DINPUT=${CMAKE_SOURCE_DIR}/assets/InterVariable.ttf"
+        "-DOUTPUT=${_ui_font_source}" -P "${CMAKE_SOURCE_DIR}/cmake/EmbedUiFont.cmake"
+    DEPENDS assets/InterVariable.ttf cmake/EmbedUiFont.cmake VERBATIM)
+target_sources(TooieBaseline PRIVATE "${_ui_font_source}")
 if(NOT TOOIE_PLAYER_VERSION)
     message(FATAL_ERROR "TOOIE_PLAYER_VERSION must be declared before the baseline include")
 endif()
@@ -183,9 +202,15 @@ if(_baseline_elf)
 else()
     set(_baseline_player_startup src/main/player_startup.cpp)
 endif()
+list(APPEND _baseline_player_startup src/main/player_startup_common.cpp)
 target_sources(TooieBaseline PRIVATE ${_baseline_player_startup} src/main/issue_evidence.cpp)
 target_include_directories(TooieBaseline PRIVATE "${_player_generated}")
 target_compile_definitions(TooieBaseline PRIVATE BASELINE_PLAYER=1)
+target_sources(TooieBaseline PRIVATE src/main/state_mod.cpp)
+if(MSVC)
+    # Preserve distinct translated function addresses, as in BK.
+    target_link_options(TooieBaseline PRIVATE /OPT:NOICF)
+endif()
 if(_baseline_elf)
     set_target_properties(TooieBaseline PROPERTIES OUTPUT_NAME BanjoTooieScurvyDogPort)
 else()

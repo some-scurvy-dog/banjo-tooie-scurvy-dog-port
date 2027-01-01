@@ -87,9 +87,12 @@
           "dependency-patches/runtime/dp-freeze.patch",
           "dependency-patches/runtime/recomp-terminal-fence.patch",
           "dependency-patches/runtime/ultra-translation-yield.patch",
-          "dependency-patches/runtime/pi-save-persistence.patch"
+          "dependency-patches/runtime/pi-save-persistence.patch",
+          "dependency-patches/runtime/player_storage.patch",
+          "dependency-patches/runtime/pack_settings.patch",
+          "dependency-patches/runtime/event_mod.patch"
         ],
-        "commit": "a16680cd867b276f62c6274a3656a75cb5b473ba"
+        "commit": "5b792b35bfe63b851231854e52a5cf7019e3a7f1"
       }
     },
     "recomp_frontend": {
@@ -146,12 +149,18 @@
           "dependency-patches/rt64/minimum_host_imgui_impl_sdl2_custom_h.patch",
           "dependency-patches/rt64/minimum_host_rt64_inspector_cpp.patch",
           "dependency-patches/rt64/minimum_host_rt64_inspector_h.patch",
+          "dependency-patches/rt64/loader_startup.patch",
+          "dependency-patches/rt64/texture_pack_results.patch",
+          {
+            "file": "dependency-patches/rt64/adapter_selection.patch",
+            "directory": "src/contrib/plume"
+          },
           {
             "file": "dependency-patches/rt64/vulkan_present_id.patch",
             "directory": "src/contrib/plume"
           }
         ],
-        "commit": "10bc7a6d6713bf6dd05b3d999e6eaec764dfc8a6"
+        "commit": "72d731af6fd354c1b17ba9ad4848d41962eb8dd0"
       }
     },
     "n64recomp_codegen": {

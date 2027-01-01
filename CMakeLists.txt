@@ -21,7 +21,7 @@ elseif(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
         "$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>:/pathmap:${CMAKE_BINARY_DIR}=/build>")
 endif()
 # Player release of the maintained baseline engine.
-set(TOOIE_PLAYER_VERSION "${PROJECT_VERSION}-alpha.5")
+set(TOOIE_PLAYER_VERSION "${PROJECT_VERSION}-alpha.6")
 # One engineering engine. The old ordinary engine (TooieRecompiled, TooieFoundation, NativeHost) is retired.
 # Explicit requests for it fail here instead of silently selecting a different engine.
 foreach(_tooie_retired IN ITEMS TOOIE_NATIVE_HOST TOOIE_PERSISTENT_RUNTIME_EXPERIMENT)

@@ -2,7 +2,7 @@
 // Load-time parity with RecompFrontend's renderer::enable_texture_pack and is_texture_pack_enable_config_option
 // (recompui renderer.h special_option_texture_pack_enabled). A pack whose config schema declares that option as a
 // two-value enum or a bool is applied only while its value is nonzero; any other schema leaves the pack applied.
-// There is no pack menu or live toggle, so the value is the mod's stored config or the schema default.
+// The launcher edits this stored option before Play. There is no live toggle.
 #include "librecomp/config.hpp"
 #include <cstdint>
 #include <string>

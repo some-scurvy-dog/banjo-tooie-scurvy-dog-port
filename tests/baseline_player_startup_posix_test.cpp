@@ -3,6 +3,7 @@
 // production, game, ROM or save data is read and no dialog or picker opens.
 // The folder is left for inspection; nothing is removed.
 #include "player_startup.hpp"
+#include "save_persistence.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -91,6 +92,58 @@ void two_process_lock(const fs::path& base) {
         CHECK(in_child([&] { return refused([&] { player::Profile::acquire(root); }, "already using"); }) == 0);
     }
     CHECK(in_child([&] { player::Profile::acquire(root); return true; }) == 0);
+}
+
+void portable_and_managed(const fs::path& base) {
+    namespace saves = tooie::save_persistence;
+    using player::Location;
+    const auto package = base / "portable";
+    const auto managed = base / "managed-\xC3\xBC";
+    fs::create_directory(package);
+    const auto executable = package / "player";
+    write(executable, "fixture");
+    write(package / "portable.txt", "");
+    const auto location = player::choose_location({}, executable, std::nullopt);
+    CHECK(location.kind == Location::Portable && location.root == package);
+    CHECK(player::choose_location({}, executable, managed).root == managed);
+    std::optional<player::Profile> held(player::Profile::acquire(package, location.kind));
+    const auto restart = player::parse_arguments({"--return-profile", package.native(), held->identity()});
+    CHECK(refused([&] { player::choose_location(restart, executable, managed); }, "changed"));
+    player::return_to_launcher(held, [&](const auto& path, const auto& identity) {
+        CHECK(!held && !saves::expected_save_set);
+        CHECK(in_child([&] {
+            const auto child = player::Profile::acquire(path, location.kind, identity);
+            return child.identity() == restart.return_identity;
+        }) == 0);
+    });
+    fs::rename(package, base / "moved-package");
+    fs::create_directory(package);
+    write(package / "portable.txt", "");
+    write(package / marker_file, marker);
+    CHECK(refused([&] { player::Profile::acquire(package, location.kind, restart.return_identity); }, "replaced"));
+    const auto setup = player::parse_arguments({"--check-rom=/tmp/fixture.z64"});
+    CHECK(setup.check_rom && !setup.direct_play && !setup.qa && setup.rom == "/tmp/fixture.z64");
+    const auto direct = player::parse_arguments({"--play-rom=/tmp/fixture.z64"});
+    CHECK(direct.direct_play && !direct.qa && direct.seconds == 0);
+    CHECK(refused([&] { player::choose_location(direct, executable, std::nullopt); }, "RECOMPLAUNCHER_DATA"));
+    const auto shortcut = player::parse_arguments({"--play-rom=/tmp/fixture.z64", "--launcher-data=" + managed.native()});
+    CHECK(player::choose_location(shortcut, executable, std::nullopt).root == managed);
+    fs::create_directories(managed / "saves");
+    write(managed / "tooie_imgui.json", R"({"baseline_resolution":6,"baseline_fullscreen":1})");
+    const std::string saved(player::save_bytes, 'B');
+    write(managed / "saves" / (save_file + ".bak"), saved);
+    const auto owner = player::Profile::acquire(managed, Location::Managed);
+    player::prepare_saves(direct, owner.storage(), Location::Managed);
+    const auto main = owner.storage() / "saves" / save_file;
+    std::string output(player::save_bytes, '?');
+    saves::read_initial_save(main, output);
+    CHECK(output == saved && !present(main));
+    write(main, saved);
+    CHECK(refused([&] { saves::read_initial_save(main, output); }, "changed"));
+    fs::rename(managed / "saves", managed / "old-saves");
+    fs::create_directory_symlink(managed / "old-saves", managed / "saves");
+    CHECK(refused([&] { saves::read_initial_save(main, output); }, "ordinary folder"));
+    CHECK(!present(managed / record_file));
 }
 
 void links_and_types(const fs::path& base) {
@@ -301,6 +354,7 @@ int main(int argc, char** argv) {
     std::printf("baseline player startup fixture: %s\n", base.c_str());
     unicode_arguments(base);
     two_process_lock(base);
+    portable_and_managed(fs::absolute(base));
     links_and_types(base);
     marker_mutation(base);
     migration(base);

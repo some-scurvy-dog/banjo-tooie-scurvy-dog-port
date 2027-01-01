@@ -61,13 +61,24 @@ int main() {
     preference_rate(config,0,60);
     app.refreshRate=shared.userConfig.refreshRate=Rate::Original;
     app.refreshRateTarget=shared.userConfig.refreshRateTarget=60;
+    using Aspect=RT64::UserConfiguration::AspectRatio;
     const uint32_t wide=(1u<<BASELINE_PRESENT_GENERATION_SHIFT)|BASELINE_PRESENT_ACTIVE|BASELINE_PRESENT_WIDE;
     assert(reconcile_aspect(shared,wide,0)==Status::Applied);
     assert(shared.userConfig.aspectRatio==RT64::UserConfiguration::AspectRatio::Original);
+    assert(shared.userConfig.extAspectRatio==Aspect::Original);
     const uint32_t applied_wide=(1u<<BASELINE_PUBLISH_GENERATION_SHIFT)|BASELINE_PUBLISH_WIDE;
+    auto wide_config=shared.userConfig;
+    wide_config.aspectRatio=Aspect::Manual;
+    wide_config.extAspectRatio=Aspect::Expand;
+    wide_config.aspectTarget=16.0/9.0;
     assert(reconcile_aspect(shared,wide,applied_wide)==Status::Applied);
-    assert(shared.userConfig.aspectRatio==RT64::UserConfiguration::AspectRatio::Manual);
-    assert(shared.userConfig.aspectTarget==16.0/9.0 && shared.fbConfigChanged);
+    assert(shared.userConfig.extAspectRatio==Aspect::Expand);
+    assert(json(shared.userConfig)==json(wide_config) && shared.fbConfigChanged);
+    shared.userConfigChanged=false;
+    shared.fbConfigChanged=false;
+    shared.newConfigValidated=true;
+    assert(reconcile_aspect(shared,wide,applied_wide)==Status::Applied);
+    assert(!shared.userConfigChanged && !shared.fbConfigChanged && shared.newConfigValidated);
     assert(app.aspectRatio==RT64::UserConfiguration::AspectRatio::Original);
     using Filtering=RT64::UserConfiguration::Filtering;
     for(const auto [texture,output,expected]:{std::tuple{1,1,Filtering::Nearest},
@@ -128,18 +139,22 @@ int main() {
     tooie::widescreen::set_live_widescreen_request(2);
     assert(tooie::widescreen::live_widescreen_request()==1);
     tooie::widescreen::set_live_widescreen_request(-1);
-    assert(reconcile_aspect(shared,settings_word(),1u<<BASELINE_PUBLISH_GENERATION_SHIFT)==Status::Applied);
-    assert(shared.userConfig.aspectRatio==RT64::UserConfiguration::AspectRatio::Original);
-    assert(reconcile_aspect(shared,settings_word(),2u<<BASELINE_PUBLISH_GENERATION_SHIFT|BASELINE_PUBLISH_WIDE)==Status::Applied);
-    assert(shared.userConfig.aspectRatio==RT64::UserConfiguration::AspectRatio::Original);
+    for(const uint32_t publication : {0u, 1u<<BASELINE_PUBLISH_GENERATION_SHIFT,
+            (2u<<BASELINE_PUBLISH_GENERATION_SHIFT)|BASELINE_PUBLISH_WIDE}) {
+        assert(reconcile_aspect(shared,settings_word(),applied_wide)==Status::Applied);
+        assert(shared.userConfig.extAspectRatio==Aspect::Expand);
+        assert(reconcile_aspect(shared,settings_word(),publication)==Status::Applied);
+        assert(shared.userConfig.aspectRatio==Aspect::Original && shared.userConfig.extAspectRatio==Aspect::Original);
+    }
     assert(reconcile_aspect(shared,0,applied_wide)==Status::Applied);
-    assert(shared.userConfig.aspectRatio==RT64::UserConfiguration::AspectRatio::Original);
+    assert(shared.userConfig.aspectRatio==Aspect::Original && shared.userConfig.extAspectRatio==Aspect::Original);
     publish_guest(1,BASELINE_PUBLISH_WIDE|0x80u);
     assert(publication_word()==applied_wide);
     tooie::widescreen::set_live_aspect_bits(1u << TOOIE_WIDESCREEN_SETTINGS_ASPECT_SHIFT);
     assert(tooie::widescreen::latched_settings_word()==7u);
     assert(reconcile_aspect(shared,settings_word(),applied_wide)==Status::Applied);
     assert(shared.userConfig.aspectTarget==21.0/9.0);
+    assert(shared.userConfig.extAspectRatio==Aspect::Expand);
     const auto fit32=tooie::widescreen::fit_aspect_bits(3840,1080);
     assert(fit32==0x40000010u);
     tooie::widescreen::set_live_aspect_bits(fit32);
@@ -152,6 +167,7 @@ int main() {
     tooie::widescreen::set_live_aspect_bits(fit2560);
     assert(reconcile_aspect(shared,settings_word(),applied_wide)==Status::Applied);
     assert(std::abs(shared.userConfig.aspectTarget-64.0/27.0)<1e-5);
+    assert(shared.userConfig.extAspectRatio==Aspect::Expand);
     assert(std::abs(shared.userConfig.aspectTarget-21.0/9.0)>0.03); // True fit, not a preset.
     tooie::widescreen::set_live_aspect_bits(tooie::widescreen::fit_aspect_bits(640,480));
     assert(tooie::widescreen::latched_aspect_ratio()==16.0/9.0);
@@ -161,11 +177,15 @@ int main() {
         BASELINE_PUBLISH_GENERATION_SHIFT | BASELINE_PUBLISH_PILLARBOX;
     publish_guest(1,BASELINE_PUBLISH_PILLARBOX);
     assert(publication_word()==bars);
+    assert(reconcile_aspect(shared,settings_word(),bars|BASELINE_PUBLISH_WIDE)==Status::Applied);
+    assert(shared.userConfig.extAspectRatio==Aspect::Original && shared.userConfig.aspectTarget==4.0/3.0);
     assert(reconcile_aspect(shared,settings_word(),bars)==Status::Applied);
+    assert(shared.userConfig.extAspectRatio==Aspect::Original);
     assert(shared.userConfig.aspectTarget==4.0/3.0);
     tooie::widescreen::set_live_aspect_bits(3u << TOOIE_WIDESCREEN_SETTINGS_ASPECT_SHIFT);
     assert(reconcile_aspect(shared,settings_word(),applied_wide)==Status::Applied);
     assert(shared.userConfig.aspectTarget==43.0/18.0);
+    assert(shared.userConfig.extAspectRatio==Aspect::Expand);
     assert(test_preferences.native_aspect==fit_aspect); // Immutable startup source.
     for(const auto requested:{OutputRate{2,60},OutputRate{3,120},OutputRate{3,75},OutputRate{1,60}}) {
         auto next=config;

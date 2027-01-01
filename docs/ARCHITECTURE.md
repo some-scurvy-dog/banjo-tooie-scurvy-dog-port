@@ -5,9 +5,8 @@ must change together when you edit a feature. The player is CMake target `TooieB
 it, and the build writes `BanjoTooieScurvyDogPort.exe` to `build/windows-dev/baseline/player-bin/`. Build commands are in
 [BUILDING.md](BUILDING.md). Player-facing behavior and file locations are in [PLAYER_GUIDE.md](PLAYER_GUIDE.md).
 
-Source is the authority. When this guide and the code disagree, the code is right; please correct this guide.
-The Alpha 5 release notes describe validation and known player limitations; this owner map is not a claim of
-whole-game visual parity. Frontend and broad readability work remain follow-up tracks.
+Selected source establishes what currently runs. When this guide describes different behavior, correct the description.
+[Release notes](RELEASE_NOTES.md) describe validation and known limitations for each player.
 
 **Repository layout.** `deps/` holds acquired dependencies and tools; `patches/` holds maintained guest sources;
 `src/main/` and `src/game/` hold native application/services; `cmake/` holds the ordinary build rules.
@@ -83,7 +82,7 @@ the player build.
 | Menus, option boxes, text, transitions | `patches/menu_state.c`, `menu_patches.c`, `sprite_patches.c`, `ui_model_patches.c`, `text_patches.c`, `transition_*.c` (guest) | Shared guest structures and declarations; `GuestSources.cmake` when membership/options change | Regenerate | `baseline_menu_*_operation`, `baseline_transition_operation`, `baseline_pop_projection_guard` |
 | Frame construction and submission | `func_800A7840` in `patches/graphics_patches.c` (guest); the `tooie_observe_*` providers (native) | Guest/native import declarations and shared graphics state | Regenerate | `baseline_graphics_rate`, `baseline_demo_timing_guest` |
 | Timing and output-rate hint | `func_800151BC` and `func_8001608C` in `patches/demo_timing.c`, and `patches/graphics_rate.c` (guest); the guest clock in the selected timer child (`timer-guest-clock.patch`, `src/main/guest_clock.hpp`) (native) | The selected timer/VI runtime service, `src/main/guest_clock.hpp` and shared graphics-rate declarations; the guest owns first-sync decisions | Regenerate; reconfigure for timer patches | VI arithmetic assertions compile with the provider; runtime/lifecycle tests cover their declared cases. Historical demo-timing fixtures are not the current test graph |
-| Texture packs | `register_texture_packs`, `enable_texture_pack`, `texture_only_selection` and `apply_texture_packs` in `src/main/devices.cpp` (native) | `src/main/texture_pack_notice.hpp`, `src/main/texture_pack_option.hpp` | Relink | `baseline_texture_pack_notice`, `baseline_texture_pack_option`. Texture replacement is untested in play |
+| Texture packs | `register_texture_packs`, `pack_start_problem`, `enable_texture_pack` and `apply_texture_packs` in `src/main/devices.cpp` (native) | `src/main/texture_pack_menu.cpp`, `dependency-patches/runtime/pack_settings.patch`, `dependency-patches/rt64/texture_pack_results.patch` | Relink | `baseline_pack_settings_*`, `baseline_texture_pack_notice`, `baseline_texture_pack_option`. Verify visible changes separately from pack loading |
 | Input devices and bindings | `src/main/frontend_input_preference.cpp`, `src/main/input.hpp`, `src/main/devices.cpp` (`input_callbacks`, `gamepad_state`) (native) | `recompcontrollerdb.txt` for controller mappings | Relink | `frontend_input`, `baseline_input_host` (SDL dummy video driver; not physical-device proof) |
 | Audio | `src/game/tooie_audio_rsp.cpp` and its generated RSP code (native); `patches/music_gain.c`, `patches/quiet_talon_trot.c` (guest) | `tools/prepare_audio_rsp.py` output (local generation) | Relink; regenerate for guest owners | `baseline_audio_rsp`, `baseline_music_gain_operation`, `baseline_quiet_talon_trot`, `baseline_sp_task_*` |
 | Saves | Runtime saver with `dependency-patches/runtime/pi-save-persistence.patch`; `tooie::promote_save_file` in `src/main/runtime_save_root.cpp`; counters in `src/main/save_persistence.hpp` | The runtime child composition (section 9) | Reconfigure and relink | `baseline_save_publication_*`, `continuous_save_drain_*`, `continuous_wait_save_composition` |
@@ -161,13 +160,15 @@ through `rdram` and its registers through `ctx`. Raw code and patch code use the
    `rom_read_word` uses the native C provider in `src/game/rom_pio_provider.c`, forwarding to
    `baseline_rom_pio_read_word`.
 4. `register_boot_patch` in `src/main/native_registration.cpp` passes the embedded image and generated section
-   table directly to `recomp::overlays::register_patches`.
+   table directly to `recomp::overlays::register_patches`. It also registers the generated
+   base exports, event names and manual patch symbols with the runtime.
 5. `main.cpp` registers the original sections and IDs. `register_overlay_metadata` supplies those tables to
    Tooie's movable-overlay dispatcher. Core publication and overlay load/move/unload operations update the live
    function mapping at their corresponding game boundaries.
 
 The maintained original configuration names native boot PI providers, replaced initialization and overlay templates in
-its `ignored` list. Its hooks perform core publication, the overlay hardware-word read and the SFX sweep service.
+its `ignored` list. Its hooks publish core code, read the overlay hardware word and supply
+scheduler service to the SFX sweep and opening cue waits.
 Private patch addresses come from the current link. Original overlay identity and live mapping remain necessary
 because Tooie loads and moves overlay text in the guest heap.
 
@@ -279,7 +280,7 @@ implementations selected by these sources.
 | Guest presentation acknowledgement | `presentation_config.cpp` (`publish_guest`) | The guest, through `tooie_baseline_presentation_publish` | First guest application | Each new generation | Written by a guest thread; reconciled by `reconcile_aspect` on the render thread | An acknowledgement means the guest applied a request, not that pixels are correct |
 | Save buffer | Runtime save context, with `tooie::save_persistence` counters | Runtime saver and patch | `init_saving` | Each guest write marks a new generation | Guest writers; the saver thread | A failed promotion counts as failed and keeps the previous file and backup |
 | Worker ownership | `tooie::lifecycle` (`src/main/runtime_lifecycle.cpp`) | Native | `enable` before workers start | `request_stop`, then drains | Runtime threads; `owner_mutex` | `fail` records the first error and requests a stop |
-| Profile | `Profile::acquire` marker (`player_startup.cpp`) | Native | Startup | Process exit | Process main thread | A profile already in use refuses startup |
+| Profile | `Profile::acquire` in the platform startup source and policy in `player_startup_common.cpp` | Native | Startup | After writer shutdown, before any relaunch | Process main thread | A profile already in use refuses startup |
 
 ## 6. Traces
 
@@ -288,10 +289,22 @@ correct play.
 
 ### 6.1 Startup
 
-1. `main` (native, process main thread) reads arguments. With no profile argument it uses `default_profile_root`
-   (`%LOCALAPPDATA%\BanjoTooieScurvyDogPort`), migrating the previous default once with `migrate_profile`.
-2. `Profile::acquire` locks the profile. `open_log` redirects `stderr` and `stdout` to `player.log`, keeping one previous log.
-   `issue_evidence::start` begins diagnostics.
+For RecompLauncher Easy Setup, `--check-rom=FILE` runs a separate read-only check
+in `main.cpp` before profile selection. `release/recomplauncher.json` declares
+the cartridge ID and known dump for the launcher. The executable checks the size
+and SHA-256 against the supported USA 1.0 image and returns a `wrong-input game`
+message on failure. Play still validates the selected file at import.
+
+1. `main` resolves a single location with `choose_location` in `player_startup_common.cpp`.
+   Explicit QA profiles take priority, then absolute `RECOMPLAUNCHER_DATA`, then a readable
+   `portable.txt` beside the executable, then the platform default. Only the default Windows
+   location (`%LOCALAPPDATA%\BanjoTooieScurvyDogPort`) migrates the previous profile.
+   `--play-rom=FILE` requires a managed folder. The manifest also passes
+   `--launcher-data={data}` for direct shortcuts, which only carry arguments.
+   If both sources are present they must agree. Neither path falls back to a standalone profile.
+2. `Profile::acquire` locks the profile and checks the selected files, including both EEPROM snapshots.
+   An explicit ROM is checked against profile destinations before rotating logs. `open_log` keeps one
+   previous log. `issue_evidence::start` starts the report writer.
 3. `recomp::register_config_path(profile)`. `recomp::GameEntry` declares:
    - the ROM hash and internal name, `game_id bt.n64.us.1.0`, `mod_game_id "bt"` and an `Eep16k` save type;
    - the entry `0x80000400`;
@@ -301,8 +314,11 @@ correct play.
 5. `register_boot_patch` (`native_registration.cpp`) registers the embedded patch and its generated table.
    `register_overlay_metadata` hands the original tables to the Tooie movable-overlay service.
    `recomp::overlays::register_overlays` registers those original section and overlay ID tables directly.
-6. `select_player_rom` validates the stored ROM through `recomp::select_rom` and `check_all_stored_roms`. When needed, it asks
-   for a ROM file. `prepare_saves` handles `--import-save` or the one-time offer of an older save.
+6. The launcher can import a ROM via the main-thread callback. An explicit direct input must succeed
+   even if a stored ROM is present. `player_storage.patch` verifies staged normalized data, handles
+   storage failures directly and preserves unrecognized stored files during ordinary checks.
+   `prepare_saves` runs before Play or on the direct path. Only the default profile offers the
+   older save import. QA retains its explicit `--import-save`.
 7. `open_devices` (`devices.cpp`) initializes SDL video and audio, creates the window and calls `host::initialize`. A watchdog
    thread starts. It never requests quit; it only ends a run whose standard start or shutdown has not returned, by calling
    `quick_exit(124)`. In normal play (`player_options` sets `manual` when `--seconds` is absent) it arms only once quit is
@@ -315,8 +331,10 @@ correct play.
    - `vi_complete`.
 
    It allocates RDRAM, scans mods and starts the game start thread. The calling thread stays in the `update_gfx` loop.
-9. Once the first VI has arrived (`initial_vi_ready`), `update_gfx` checks `texture_only_selection`. A code or ROM-patch mod
-   refuses start. Otherwise it calls `host::render::latch_startup(true)` and `recomp::start_game`.
+9. The SDL owner processes pre-game pack actions. On ordinary Play, `pack_start_problem` checks the
+   intended selection before save preparation or the irreversible Play flag. A refusal leaves the
+   launcher open for correction. Direct startup checks after the scan and initial VI. The final start
+   guard remains in `update_gfx` before `host::render::latch_startup(true)` and `recomp::start_game`.
 10. On the game start thread, `wait_for_game_started` runs:
     - the runtime `init`: `init_overlays`, the first 1 MiB load and `read_patch_data`;
     - `apply_boot_scatter` (the IPL3 scatter);
@@ -390,7 +408,7 @@ These services live in `src/game/overlay_dispatch.cpp`, with their shared declar
      cursor. These enable extended GBI, select depth clamp and set the texture-coordinate wrapping point. The submitted
      start remains the one camera begin recorded, so these commands are part of the task;
    - calls the per-view construction `func_800A73F4`.
-2. **Actor draw.** `func_80101808` (`patches/silo/draw_boundaries.c`, BK pipeline branch):
+2. **Actor draw.** `func_80101808` (`patches/silo/draw_boundaries.c`, actor pipeline branch):
    1. It stages the callback and resolves the original draw arguments.
    2. It captures actor, descriptor, slot, birth, view and phase when the descriptor is inside `D_80132ED0[200]`.
    3. It opens an owner scope with `tooie_bk_actor_draw_begin`, calls `func_800DE448`, and restores the scope with
@@ -482,6 +500,62 @@ declared boundaries; they do not establish interpolation correctness on screen.
 
 ### 6.5 A setting: menu → persistence → consumer
 
+`launcher_menu.cpp` uses the same `frontend_render.cpp` Inspector frame as settings and Details.
+Normal startup waits for Play; explicit QA/CLI launches retain direct startup. ROM import and
+save preparation run on the main thread before `start_game`, never in a render callback.
+`ui_style.hpp` scopes the shared flat style. `settings_menu.cpp` owns direct row-based
+choice/slider navigation, responsive contextual help, capture dialogs and tab/focus layout.
+
+F3 requests a scalar sample only while Details is visible and usable. `patches/player_details.c`
+and `player_details_update.inc` sample the controlled player after contact and form update, before
+the deferred callback. This is a player update. Values can still change later in the frame. Player
+creation, retirement, world changes and denied control invalidate identity. A dirty world revision
+alone does not prove a completed map load. `src/game/details_imports.cpp` copies the sample
+synchronously without retaining guest pointers. `details_sample.cpp` rejects old visibility
+generations and expires old samples. A valid End with frame and layout fields can invalidate a
+conflicting map or slot. It cannot create movement data.
+
+`details_sample.cpp` keeps the highest observed Y across a contiguous contact → air → contact
+interval, including both endpoints. `details_overlay.cpp` shows its differences from the first
+and last contact heights as **Last air rise / drop**. A new flight withdraws the previous pair.
+Lost updates, a gap over 500 ms, a visibility change or a different player, form, port, slot,
+map or world discard the history. The guest owns all position and contact observations.
+This display arithmetic cannot establish an exact apex, surface type or fall damage.
+
+The explicit QA movement script requests a separate stream from that guest owner even when F3
+is hidden. `include/player_details.h` and `camera_sample.h` carry scalar controller, movement and
+camera facts. A QA bit in the request token also enables selected egg count and the number
+of completed blue-egg slot draws. F3 by itself does no extra inventory work. The guest
+reports the selected port and retained pad, including button edges, after
+the controller update. The identity follows a real player move and changes on retirement or world
+invalidation. The camera vector at +0x80 contains pitch, yaw and roll. The host records samples
+privately for this run and never reads a native guess at a player or camera address.
+
+A requested visible QA run can post the existing Details toggle on its first
+qualified action. The SDL thread still owns visibility. The hidden runner
+uses a never-shown SDL/RT64 window and checks visibility, focus and normal
+close. Without an explicit monitor it needs no secondary display. It still
+needs a real graphics device and a Windows desktop session. Visible automated
+runs keep checked Display 2 placement.
+
+`tools/dev/game_test.py` records the delivered steps, checks normal shutdown
+and compares the ordered signed pad values consumed across cold replays.
+A retained value can span several updates. In the village tunnel check the
+host allows a gap in wall time at each invalidation only. The controlled
+update serial remains consecutive through both changes of map and player
+lifetime. Walking after each arrival distinguishes restored control from
+automatic tunnel movement. These checks supply no emulator timing guarantee.
+
+`details_overlay.cpp` displays successful main swap-chain returns, rendering callbacks and player
+updates as separate rates. The first is a scalar from `details_present.hpp` and does not prove
+physical scanout. The passive overlay takes no input. Advanced collision and practice rows
+remain unavailable. `details_sample` and `details_overlay` exercise these boundaries with
+authored data.
+
+Launcher input joins the mapper's existing release suppression when Play starts the game.
+`ui_menu` and `launcher_menu` exercise real widgets without a game or GPU; displayed behavior
+still needs player testing.
+
 1. **Draw and queue (RT64 present side).** The render hook `draw` in `frontend_render.cpp` takes the latest `Snapshot`
    through `take_render_input`. `settings_menu.cpp` draws from it and calls `host::enqueue(Request)` under `request_mutex`.
    - The queue is bounded. A full queue drops all queued requests and sets `overflow`.
@@ -510,7 +584,9 @@ declared boundaries; they do not establish interpolation correctness on screen.
      4. It publishes the applied state with `tooie_baseline_presentation_publish`, which reaches `publish_guest`.
      5. On the render thread, `reconcile_aspect` accepts the acknowledgement only for this process's generation. It sets
         RT64's aspect to Manual 4:3 for a pillarbox, to Manual at `tooie::widescreen::latched_aspect_ratio()` for widescreen, and otherwise to
-        Original.
+        Original. The extended aspect used for HUD side origins is Expand only for acknowledged
+        widescreen without pillarboxing. Stale acknowledgements and all other states use Original.
+        This shared setting does not establish the position of a particular glyph on screen.
 
      Game camera, FOV, culling and aim calculations use the original translated `func_80015D14`, including the game's
      own widescreen multiplier. Host aspect no longer changes that shared result. Presentation owners read
@@ -534,7 +610,7 @@ declared boundaries; they do not establish interpolation correctness on screen.
      pins each side-aligned counter's model and rectangles to the same screen edge, with a full-width scissor; its
      letter brackets receive the corresponding viewport alignment. Centered items keep their centered placement.
 
-     Transition mask coverage follows BK's `transition_patches.c` policy at its draw owner in `transition_patches.c`,
+     Transition mask coverage is applied at its draw owner in `transition_patches.c`,
      through `tooie_aspect_transition_scale` in `camera_aspect.h`. Here `s` is the transition's own scalar, `A` is the
      game's view aspect times 3/4 (applied by `func_80800098`; 4/3 in the game's wide mode, 1 at its 4:3 view), and
      `E` is the extension target / 16:9 (1 outside the full-width class).
@@ -542,11 +618,11 @@ declared boundaries; they do not establish interpolation correctness on screen.
        - The static falling-piece masks (uid `0x10` in, `0x11` out, and hold draws with those uids) widen on X only by
          `E`, through the game's per-draw axis-scale setter. They get no margin.
        - The other masks keep their shape through uniform scaling.
-     - Every other transition also gets BK's overscan margin, at every aspect and in every class, because BK applies it
-       at its original aspect too. The margin is 0.1 of `s`, composed once with `A`:
-       - animated masks: `s * A * E + 0.1 * s`, which is BK's `target / (4/3) + 0.1` per `s` in the full-width class and
+     - Every other transition gets an overscan margin at every aspect and in every class.
+       The margin is 0.1 of `s`, composed once with `A`:
+       - animated masks: `s * A * E + 0.1 * s`, equivalent to `target / (4/3) + 0.1` per `s` in the full-width class and
          1.1 at the game's 4:3 view;
-       - hold draws (BK's loading draws): `E + 0.1`, uniformly.
+       - hold draws: `E + 0.1`, uniformly.
      - The model reset clears the per-draw scale.
 
      This supersedes the earlier extension-only, no-margin policy.
@@ -570,6 +646,11 @@ declared boundaries; they do not establish interpolation correctness on screen.
 Observable: the menu state and `player.log` `config-applied` lines. A config-applied line is not proof of a presented frame.
 
 ### 6.6 Saves and shutdown
+
+Before allowing the saver to start, `player_storage.patch` asks the profile owner for the initial
+EEPROM image. Both the primary and backup are checked at acquisition, before Play and on this
+final read. A changed, unreadable, unfinished or short save stops the load. Distinct complete
+2,048-byte main and backup files are normal. A backup can supply the bytes if the main file is absent.
 
 1. Guest EEPROM writes go through the runtime PI path. `pi-save-persistence.patch` calls `save_persistence::buffer_changed` to
    advance the generation. The saver thread writes a temporary file, then `tooie::promote_save_file` flushes it, keeps one
@@ -598,9 +679,10 @@ Observable: the menu state and `player.log` `config-applied` lines. A config-app
       then.
 4. `main` reads `terminal_closed` and logs the save counters.
    - If closure is not established, it keeps all memory, logs this, and exits with `_Exit(1)`.
-   - Otherwise it closes devices, stops diagnostics, disarms the watchdog, shows the first retained terminal failure (a
-     lifecycle or audio RSP reason recorded by `retain_terminal_error`), and returns. The exit code is non-zero after a
-     reported error or a lifecycle failure.
+   - Otherwise `SessionWriters::finish` closes devices and flushes settings, drains pack writes,
+     and stops diagnostics. A failed save, settings write, pack write or terminal error prevents
+     relaunch. Ordinary Return closes the log and unlocks the same profile before starting a child.
+     Quit overrides Return. Direct and QA sessions never start a child.
    - On Windows x64 the closure path was checked with Vulkan and with D3D12, using a temporary live-worker probe (zero
      live workers before the free). The POSIX `munmap` branch is unverified. The non-closure path still keeps every
      allocation and uses `_Exit(1)`.
@@ -614,12 +696,53 @@ latest generation was persisted.
   - SDL events reach `host::handle_event` on the process main thread.
   - `tooie::input` (`frontend_input_preference.cpp`) owns controller profiles, bindings and selection. The pinned SDL in the
     Windows build is RT64's bundled SDL2 2.26.3, as selected in `cmake/Baseline.cmake`.
+    The package supplies `recompcontrollerdb.txt` beside the player. The SDL owner waits for neutral
+    input and checks the recording target, active profile and deadline before saving the first
+    eligible event. It suppresses navigation until release. The capture ID guards delayed cancellation.
+    The selected pad can open, navigate and record bindings in Settings in the background.
+    Keyboard input requires real window focus. The render thread shows the same editor after capture.
+    Both taps and held inputs use the profile for A/B, movement and D-pad. Modern layouts use
+    the two bumpers to switch tabs. N64 uses the profile's L/R and leaves Menu unbound by default.
+    The optional L + Start switch belongs to the active profile. Event and poll paths resolve
+    two distinct current pad bindings before menu dispatch and leave the modifier layer intact.
+    The host owns Menu so one press cannot also activate a widget.
+    Layout creation adds a profile with fresh defaults and keeps the previous profile intact.
+    Optional layout and label fields in profile extras survive selection, duplication and reload.
+    Existing profiles without a layout use the detected device family and existing device labels.
+    Keyboard and controller resets are independent. Creation stops at 16 per controller without pruning older profiles.
   - `devices.cpp` combines the selected gamepad with keyboard state and publishes port 0 through `input_callbacks`.
   - First-person aim reaches the guest through `tooie_baseline_first_person_aim`.
-  - The selected `ProductActions` in `minimum_host.cpp` offers only the 2x fast-forward hold. The baseline defaults
-    bind it to F6. F3 diagnostics, F5 save-progress and F7 cutscene actions have no selected utility provider; F8-F12
+  - Optional ordinary camera control uses an independent right stick. The SDL owner checks actual
+    SDL axis sources and rejects button-backed C axes, shared stick axes and recognized N64
+    mappings. Each read pairs the stick axes with a second button sample built without
+    base right-axis C bindings. Digital, keyboard and modified actions stay independent.
+    Changing camera mode never rewrites a profile. The guest chooses the button sample
+    before forming edges, retaining stock controls for replay, Z and ineligible modes.
+    Withdrawing camera motion keeps the matching button sample for
+    the retained pad. The SDL side applies the camera deadzone separately
+    from movement and aim. The guest applies a 20% per-axis threshold and
+    integrates turn and zoom at the selected sensitivity using game time.
+    `patches/camera/ordinary_stick.inc` uses the active angular command for
+    pivot, swim and climb. Flight uses its own heading query. Each mode
+    keeps its collision solver and target. Only the ground pivot uses the
+    fractional zoom rows. Three rows give a quadratic curve and restricted
+    tables use the two available rows. Digital controls retain priority.
+  - Windows QA uses `tools/dev/game_test.py` and `tools/dev/routes`. The title sequence is timed.
+    The scored action starts after a qualified village arrival and uses successful controller
+    reads. `game_test.cpp` associates observations with the latest read and `game_moves.hpp` checks
+    the actual ordered changes. A read count alone cannot prove an input edge or a game update.
+    See [BUILDING](BUILDING.md) for copied-save setup and limits.
+  - The selected `ProductActions` in `minimum_host.cpp` offers the 2x fast-forward hold and the Details toggle.
+    The controller hold follows gameplay admission across focus changes. Keyboard input requires focus.
+    Defaults bind them to F6 and F3. F5 save-progress and F7 cutscene actions have no selected utility provider; F8-F12
     have no built-in utility defaults. The legacy mapper names are not evidence of a live player feature.
-    Plain F4 is handled directly by the host for issue reports. Keep the player guide aligned with this selection.
+    Plain F4 requests a retrospective summary of up to ten seconds, unless an active binding
+    (including fast-forward) or capture owns the key. `issue_evidence.cpp` bounds ordinary
+    `issue-summary-*.jsonl` files to 64 KiB. Missing task coverage is distinct from a measured zero.
+    Default sessions keep the detail sink off and skip the large snapshots. The pre-Play choice
+    latches detail for this run, before gameplay. Detailed and scripted reports retain schema 6
+    and the 64 MiB limit. No F4 action automatically starts a developer matrix trace.
+    The log marker and asynchronous file completion have independent status.
   - Script-end reporting is off by default. For a QA run, use `--profile-dir FOLDER --seconds N --input-script FILE --report-at-script-end yes`.
     `N` is 1 through 900 seconds. The report option accepts `yes` once. Only successful script completion queues a single request.
     After releasing the input lock, the main thread drops the request if quit or stop is in effect on that tick. Otherwise it invokes
@@ -632,7 +755,16 @@ latest generation was persisted.
     same address is detected. Unsupported exits report failure rather than forging completion. `baseline_audio_rsp` exercises
     the real adapter and stock loader with instruction-executor doubles, so it does not establish PCM or playback quality.
   - Samples reach `queue_samples` in `devices.cpp`.
-  - Original audio dispatch follows the translated guest path; native code supplies the RSP and audio-device services.
+  - Original audio dispatch follows the translated guest path. Native code supplies RSP and audio-device services.
+  - The original `glintrosyncDll_entrypoint_1` music wait keeps its own elapsed-time check,
+    accumulator and targets. An unmet target retries at `0x808002BC`. Before the next elapsed
+    reading the guest can service one external event and allow a higher-priority thread to run.
+    `tooie_wait_for_game_event` in `src/game/adapters.cpp` uses the same lifecycle-aware
+    operation as the SFX sweep. One millisecond bounds the requested wait for an event. A
+    dispatched worker may run longer. Count reads elsewhere and graphics scheduling are unchanged.
+    Guest code owns the timing decisions and the runtime supplies scheduler services.
+    Optional observations in the Windows test preset compare audio
+    offered, retained and queued at the original load and wait boundaries.
 - **Timing.**
   - Guest wait and divisor policy are in `patches/demo_timing.c` (`func_800151BC`, `func_8001608C`) and the refresh hint in
     `patches/graphics_rate.c`.
@@ -653,12 +785,27 @@ latest generation was persisted.
   - `src/main/virtual_clock.cpp` holds the F6 rate request (the player's 2x hold); the selected timer child owns guest time
     and re-anchors when it is notified of a rate change.
 - **Texture packs.**
-  - The runtime scans the profile `mods` folder.
+  - The runtime scans the profile `mods` folder. `pack_settings.patch` preserves settings across
+    incomplete scans, distinguishes a rejected archive from a transactional read failure, and
+    checks enabled dependencies and versions. A bad pack can be skipped without erasing its settings.
+    Pending snapshots own their bytes and must finish before destructive rescan and profile release.
+  - `texture_pack_menu.cpp` supplies copied rows to the launcher. The SDL owner imports an RTZ,
+    checks existing identities, enables packs, orders the complete list and handles declared HD
+    options before Play. Unsupported entries can be disabled. The player runs the ordinary game
+    mode only. A custom-mode archive cannot be imported as an ordinary texture pack.
   - `register_texture_packs` registers `rt64.json` content and the `.rtz` container type with the runtime mod service.
   - `enable_texture_pack` stages each pack during mod load. `apply_texture_packs` then applies the staged set once at
     `send_dl`, through stock RT64 `TextureCache::loadReplacementDirectories`. That function accepts a directory or a zip
-    path, so `.rtz` packs load through stock RT64.
-  - Code mods and ROM patches refuse start. There is no in-game pack menu.
+    path. `texture_pack_results.patch` reports database load, hash version and resolved paths.
+    A database result alone does not prove a particular texture was drawn.
+  - The ordinary launcher refuses code mods and ROM patches. There is no in-game pack menu.
+    A separate trusted QA example (`--state-mod`) loads a local event listener. The guest
+    in `talon_trot_toggle.c` publishes `bt_state_committed` after state bookkeeping and before
+    the new state initializes. The event concerns all players. The listener queries
+    `bt_mod_api_version`. Native `state_mod.cpp` owns the bytes and test observations, and
+    RecompModTool records the imports and callback. The runtime checks placement before copying
+    the sections and resolves the imports and callback during linking.
+    This path supplies no original routine hooks, arbitrary plugin loader or BPS support.
   - The registered game has compressed code and supplies no decompression callback for the runtime's code-mod hooks
     (`src/main/main.cpp`). This is separate from the game's own overlay decompression.
 
@@ -668,7 +815,9 @@ Compiler/linker checks, strict patch mode, actual import and shared-layout contr
 
 - **Where policy goes.** Write game behavior in guest C. Keep the original operation order and its reads. Mark every
   departure `@recomp` or `@tooie` and say why in the patch.
-- **New state.** Keep it in patch state (side tables such as `births[200]`). Do not enlarge original objects.
+- **New state.** Keep it patch-owned; use separate storage by default (such as `births[200]`). A tag may occupy verified
+  unused bytes only when the actual layout, copying, reuse and lifetime support it. Preserve original object size,
+  offsets and live fields. Unknown bytes are not established spare storage.
 - **Before you emit.** Check each premise before you emit an identity or group, and decline rather than guess. A declined
   draw keeps its original commands (an identity refusal). A broken ABI, layout or identity invariant is a required stop, not
   a refusal; do not turn one into the other.
@@ -688,12 +837,12 @@ Compiler/linker checks, strict patch mode, actual import and shared-layout contr
 
 ## 9. Pinned dependencies and carried adaptations
 
-Exact revisions are in `dependencies.lock.json`. Like BK, the player compiles its pinned dependency checkouts directly.
+Exact revisions are in `dependencies.lock.json`. The player compiles its pinned dependency checkouts directly.
 `tools/bootstrap_dependencies.py` checks out each pinned commit, applies that dependency's `patches` series in order
 with `git apply --index`, and records the result as one local commit on the pin. A `directory` entry names a submodule;
 it is committed first, so the dependency's commit records that submodule's commit. The commit's author, date and
-message are fixed, so its id is the same on every machine. `dependencies.lock.json` names it as `patches.commit`, the
-way a BK submodule pins its fork commit. It is not published; setup recreates it from the public pin and the patches.
+message are fixed, so its id is the same on every machine. `dependencies.lock.json` names it as `patches.commit`.
+It is not published; setup recreates it from the public pin and the patches.
 Developer edits in a checkout are ordinary `git status` changes, and setup never moves a checkout that has them.
 Configure does not read, rewrite, substitute or check dependency sources; the build compiles the checkouts.
 
@@ -711,8 +860,13 @@ Configure does not read, rewrite, substitute or check dependency sources; the bu
   - The prepared checkout carries `dependency-patches/rt64/*.patch`: the five generic repairs, `matrix_trace` (its recorder
     is `src/main/rt64_matrix_trace.cpp`), the minimum-host SDL backend and Inspector, `vulkan_present_id` (in the Plume
     submodule) and `present_trace`. `dependency-patches/rt64/PROVENANCE.md` lists each patch.
-  - `present_trace` is compiled only with `-DTOOIE_BASELINE_PRESENT_TRACE=ON`, which defines `TOOIE_RT64_PRESENT_TRACE`
-    and adds `src/main/pacing_present_probe.cpp`; a default build compiles the original present queue.
+  - `present_trace` always counts successful main swap-chain presents. Only the optional timing
+    trace uses `-DTOOIE_BASELINE_PRESENT_TRACE=ON` and `src/main/pacing_present_probe.cpp`.
+    `adapter_selection` rejects failed Plume adapter queries before releasing the candidate and
+    clears a previous adapter's driver version when replacing it. `loader_startup` handles long
+    Windows paths and returns the existing missing-library result on failure. The startup fixtures
+    check control flow and lifetime with doubles. Only a successful real renderer can identify
+    the selected API. The requested API and a generic setup failure cannot establish GPU support.
   - `TOOIE_BASELINE_RT64_VULKAN_ACQUIRE_PACING` (the Vulkan acquire-paced present candidate) is OFF in the preset and by
     default, so presents use stock RT64 pacing.
   - Backend and buffering defaults (`src/main/main.cpp`, `src/main/devices.cpp`): without an explicit request the player
@@ -769,9 +923,9 @@ Current limitations, stated as fact:
   (section 4). The ordinary-bundle sources are compiled only by full, non-`--player` generation. `src/game/widescreen.cpp` still exports `tooie_get_hud_aspect_bits` and
   `tooie_get_hud_widescreen_enabled`. A selected trial image's generated `boot.c` contains no reference to either, so the
   player does not call them.
-- **Retained engineering profiles and source** (BK-OFF carrier compiles, `linux-dev`) remain, and some
+- **Retained engineering profiles and source** (retired carrier compiles, `linux-dev`) remain, and some
   source comments still name retired engines. They are not alternate player routes.
-- **Texture-pack support is implemented in source but untested in play.**
+- **Texture-pack evidence is scene-specific.** A prior Windows comparison with BT Reloaded 0.1.1 at 4× showed different file-select text and artwork. Check other packs and scenes separately.
 - **Runtime evidence is per product.** Claiming gameplay or normal-closure qualification for a changed player requires
   evidence that carries by product identity and the affected paths; a final player with a new default or clean source
   needs its own supported run. Intermediate body edits do not each need a full player route. This documentation and the

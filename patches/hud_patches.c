@@ -29,6 +29,7 @@
 #include "rt64_extended_gbi.h"
 #include "camera_aspect.h"
 #include "hud_identity.h"
+#include "details_hooks.h"
 
 #ifndef RECOMP_FORCE_PATCH
 #define RECOMP_FORCE_PATCH __attribute__((section(".recomp_force_patch"), noinline))
@@ -156,10 +157,11 @@ static void hud_draw_slot(void *buffers, s32 index, TooieHudSlot *slot, u32 pres
     s32 offset = side > 0 ? -width * 4 : 0;
     u32 origin = side < 0 ? G_EX_ORIGIN_LEFT : G_EX_ORIGIN_RIGHT;
     u32 id = tooie_hud_item_id(HUD_ID_START, (u32)index);
-    u32 fresh = hud_last_infobar[index] != slot->infobar || hud_last_counter[index] != D_8012B2C0[index];
+    s16 counter = D_8012B2C0[index];
+    u32 fresh = hud_last_infobar[index] != slot->infobar || hud_last_counter[index] != counter;
 
     hud_last_infobar[index] = slot->infobar;
-    hud_last_counter[index] = D_8012B2C0[index];
+    hud_last_counter[index] = counter;
     if (side != 0) {
         gEXPushScissor((*gfx)++);
         gEXSetScissor((*gfx)++, G_SC_NON_INTERLACE, G_EX_ORIGIN_LEFT, G_EX_ORIGIN_RIGHT, 0, 0, 0, height);
@@ -193,6 +195,9 @@ static void hud_draw_slot(void *buffers, s32 index, TooieHudSlot *slot, u32 pres
         gEXSetRectAlign((*gfx)++, G_EX_ORIGIN_NONE, G_EX_ORIGIN_NONE, 0, 0, 0, 0);
         gEXPopScissor((*gfx)++);
     }
+    /* Only count a returned infobar draw. Use the assigned ID from before
+     * the call, including when the slot is reassigned during the draw. */
+    tooie_details_hud_draw(counter);
 }
 
 /* Kern glyph (original 800B8DEC): while the enable byte is set, clear +0x8 and draw the glyph through

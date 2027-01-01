@@ -55,24 +55,35 @@ def refused(module, argv):
     raise SystemExit('FAIL: main() did not refuse ' + ' '.join(argv))
 
 
-def native_rom_cases(module, tmp):
-    decomp = tmp / 'decomp with spaces'
+def native_rom_cases(module, tmp, host, suffix):
+    decomp = tmp / f'decomp with spaces {host}'
     decomp.mkdir()
     rom = tmp / 'original input.z64'
     rom.write_bytes(b'test input')
     output = decomp / 'decompressed.us.z64'
     expected = b'verified output'
     result = b'wrong output'
+    build = module.ROOT / 'build/native-rom'
+    configure = ['cmake', '-S', module.ROOT / 'tools/rom_decompressor', '-B', build, '-G', 'Ninja',
+                 '-DCMAKE_BUILD_TYPE=Release']
+    if host == 'nt':
+        compiler = tmp / 'LLVM-19.1.3-Windows-X64/bin/clang-cl.exe'
+        configure.extend([f'-DCMAKE_CXX_COMPILER={compiler}', '-DCMAKE_MT:STRING=mt.exe'])
+    configure.append(f'-DTOOIE_DEPS_ROOT={tmp}')
+    calls = []
 
     def tool(command, *, cwd=None):
-        if Path(command[0]).name != 'rom_decompressor.exe':
+        calls.append(command)
+        if command[0] == 'cmake':
             return
+        need(command[0] == build / ('rom_decompressor' + suffix), 'native decompressor name')
         need(Path(command[1]).name == command[1] and Path(command[2]).name == command[2],
              'pinned narrow-argv tool receives relative names')
         need((cwd / command[1]).read_bytes() == rom.read_bytes(), 'tool receives the original input')
         (cwd / command[2]).write_bytes(result)
 
-    with patched(module, run=tool, DECOMP_SHA256=hashlib.sha256(expected).hexdigest()):
+    with patched(module, run=tool, DECOMP_SHA256=hashlib.sha256(expected).hexdigest(),
+                 os=types.SimpleNamespace(name=host, link=os.link)):
         try:
             module.prepare_player_rom(rom, decomp, tmp)
         except RuntimeError:
@@ -80,6 +91,8 @@ def native_rom_cases(module, tmp):
         else:
             need(False, 'wrong native decompression was accepted')
         need(not output.exists(), 'wrong decompressed output was left in place')
+        need(calls[:2] == [configure, ['cmake', '--build', build, '--target', 'rom_decompressor']],
+             f'{host} native decompressor uses only its host compiler options')
         result = expected
         need(module.prepare_player_rom(rom, decomp, tmp) == output and output.read_bytes() == expected,
              'verified decompression was published')
@@ -109,7 +122,7 @@ class Pipeline:
         self.rom = tmp / 'rom.z64'
         self.rom.write_bytes(b'stub')
 
-    def __call__(self, *extra, stage=None):
+    def __call__(self, *extra, stage=None, host='posix'):
         m, commands = self.module, []
         self.commands = commands
         is_file = Path.is_file
@@ -125,7 +138,7 @@ class Pipeline:
                      sha256=lambda path: m.DECOMP_SHA256,
                      materialize_codegen_tools=lambda deps, decomp: None,
                      executable=lambda build, name: build / name,
-                     os=types.SimpleNamespace(name='posix', cpu_count=lambda: 1)), \
+                     os=types.SimpleNamespace(name=host, cpu_count=lambda: 1)), \
                 patch.object(Path, 'is_file', lambda path: True if path == venv_python else is_file(path)), \
                 contextlib.redirect_stdout(io.StringIO()):
             code = m.main(['--rom', str(self.rom), '--deps-dir', str(self.deps), '--jobs', '1', *extra])
@@ -167,7 +180,9 @@ def main():
 
     with tempfile.TemporaryDirectory() as name:
         tmp = Path(name).resolve()
-        native_rom_cases(m, tmp)
+        hosts = [('nt', '.exe'), ('posix', '')]
+        for host, suffix in hosts:
+            native_rom_cases(m, tmp, host, suffix)
         ref = tmp / 'reference-generated'
         absent_rom = str(tmp / 'absent.z64')
 
@@ -226,6 +241,7 @@ def main():
 
         # The native player route uses supplied references and a separate log directory on every run.
         python = sys.executable
+        m.ROOT = tmp / 'native checkout'
         native = m.ROOT / 'build/native-codegen'
         refs = tmp / 'original-symbols'
         refs.mkdir()
@@ -236,16 +252,18 @@ def main():
         (pipe.decomp / 'build/us/banjotooie_decompressed.z64').unlink()
         real_is_file = Path.is_file
         args = ('--evidence', str(evidence), '--player', '--stage', 'inputs', '--reference-dir', str(refs))
-        previous = None
-        rsp = native / 'RSPRecomp.exe'
-        with patch.object(Path, 'is_file', lambda path: path == rsp or real_is_file(path)):
+        for host, suffix in hosts:
+            previous = None
+            rsp = native / ('RSPRecomp' + suffix)
+            n64recomp = native / ('N64Recomp' + suffix)
             for _ in range(2):
-                cpu, audio, other = pipe(*args)
+                with patch.object(Path, 'is_file', lambda path: path == rsp or real_is_file(path)):
+                    cpu, audio, other = pipe(*args, host=host)
                 run_dir = Path(cpu[cpu.index('--evidence') + 1])
                 need(run_dir.parent == evidence and run_dir.name.startswith('player-'), 'per-run log directory')
                 need(cpu == [str(v) for v in (python, m.ROOT / 'tools/select_player_symbols.py',
                      '--overlays', pipe.decomp / 'overlays.us.toml', '--reference-dir', refs,
-                     '--reference-elf', ref_elf, '--n64recomp', native / 'N64Recomp.exe', '--evidence', run_dir)],
+                     '--reference-elf', ref_elf, '--n64recomp', n64recomp, '--evidence', run_dir)],
                      'one standalone selector handles functions, overlay IDs and data names')
                 need(audio == [str(v) for v in (python, m.ROOT / 'tools/prepare_audio_rsp.py',
                      '--rom', pipe.rom, '--decompressed-rom', pipe.decomp / 'decompressed.us.z64',
@@ -265,6 +283,28 @@ def main():
                     first, first_receipt = previous
                     need(first != run_dir and (first / 'generate-local.json').read_bytes() == first_receipt and
                          (first / 'audio' / 'test-log').read_bytes() == b'first run', 'first run retained')
+            # An executable from the other host must not be used as an implicit fallback.
+            foreign_rsp = native / ('RSPRecomp' if suffix else 'RSPRecomp.exe')
+            with patch.object(Path, 'is_file', lambda path: path == foreign_rsp or real_is_file(path)):
+                try:
+                    pipe(*args, host=host)
+                except FileNotFoundError as error:
+                    need(str(rsp) in str(error), 'missing native RSP tool identified')
+                    need(len(pipe.commands) == 1 and pipe.commands[0][1].endswith('bootstrap_dependencies.py'),
+                         'missing tool refused before symbol and audio generation')
+                else:
+                    need(False, 'a foreign executable satisfied native tool selection')
+
+            # Without supplied references the same host also needs the native CPU generator.
+            elf_args = ('--evidence', str(evidence), '--player', '--stage', 'inputs',
+                        '--reference-elf', str(ref_elf))
+            with patch.object(Path, 'is_file', lambda path: path in (ref_elf, rsp, n64recomp) or real_is_file(path)):
+                cpu, audio, _ = pipe(*elf_args, host=host)
+            need(cpu[cpu.index('--n64recomp') + 1] == str(n64recomp) and
+                 audio[audio.index('--rsp-recomp') + 1] == str(rsp), 'native pair used for ELF inputs')
+            run_dir = Path(cpu[cpu.index('--evidence') + 1])
+            need(json.loads((run_dir / 'generate-local.json').read_bytes())['n64recomp_sha256'] == m.DECOMP_SHA256,
+                 'ELF input records the CPU generator digest')
         need((evidence / 'generate-local.json').read_bytes() == legacy_receipt, 'prior full receipt retained')
 
     print('generate_local_player_mode: ok (recorded commands and refusals; no generation executed)'

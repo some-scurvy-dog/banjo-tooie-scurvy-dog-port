@@ -16,24 +16,37 @@
 #include <cstdio>
 #include <ctime>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 
 namespace baseline::host {
 namespace {
 SDL_Window* window = nullptr; // SDL owner, never dereferenced by Draw.
 Uint32 window_id = 0;
+bool hidden_game_test = false;
+bool silent_test = false;
 bool focused = false, previously_ready = false, quarantine = false;
 bool reported_unready = false, initialized = false;
 // SDL-computed request bits; UINT32_MAX means no publication yet. The callee masks flags.
 uint32_t published_live_aspect = UINT32_MAX;
 std::atomic<bool> menu{false}, ready{false}, started{false};
-std::atomic<bool> sticky_close{false}, sticky_quit{false}, overflow{false};
+std::atomic<bool> launcher_active{false}, sticky_open{false};
+bool has_launcher = false; // SDL owner. Direct starts never enter the launcher.
+// Only the SDL owner accepts a restart. A window close or explicit Quit
+// always wins, including when a renderer request arrives during shutdown.
+enum class ExitIntent { None, ReturnPending, ReturnAccepted, Quit };
+std::atomic<ExitIntent> exit_intent{ExitIntent::None};
+bool details_visible = false; // SDL owner; copied to the immutable render snapshot.
+std::atomic<bool> sticky_close{false}, overflow{false};
 std::atomic<int> vsync{-1}, resolution{1}, cutscene_aspect{0}, texture_filter{0}, output_filter{0};
 std::atomic<bool> quiet_talon_trot{false}, talon_trot_toggle{false};
 std::atomic<int> master_volume{100}, music_volume{100};
 std::atomic<uint32_t> output_rate{pack_output_rate({})};
 Preferences latched, selected;
 std::string notice;
+bool settings_save_pending = false;
+std::chrono::steady_clock::time_point recovered_until{};
+SDL_JoystickID rendered_pad_instance = -1;
 std::mutex request_mutex, render_mutex;
 std::deque<Request> requests;
 RenderInput render_input;
@@ -42,6 +55,10 @@ constexpr size_t request_limit = 64, event_limit = 1024;
 unsigned marker_seq = 0;
 bool marker_conflict_reported = false;
 std::string marker_toast;
+std::string report_status;
+bool report_log_failed = false;
+constexpr const char* marker_log_error = " Marker write to player.log failed.";
+bool request_detail = false;
 std::chrono::steady_clock::time_point marker_until{};
 std::string loaded_profiles; // RAM copy of the string passed to the mapper, before migration.
 constexpr uint64_t fingerprint_basis = 1469598103934665603ULL;
@@ -119,6 +136,9 @@ const char* f4_owner() {
         for (unsigned slot = 0; slot < 2; ++slot)
             if (get_binding(Action(action), Device::Keyboard, BindingLayer::Base, slot).code == SDL_SCANCODE_F4)
                 return action_name(Action(action));
+    for (unsigned slot = 0; slot < 2; ++slot)
+        if (get_binding(Action::FastForward, Device::Keyboard, slot).code == SDL_SCANCODE_F4)
+            return action_name(Action::FastForward);
     return nullptr;
 }
 void write_issue_report();
@@ -126,6 +146,8 @@ void write_issue_report();
 void mark_issue() {
     if (const auto* owner = f4_owner()) {
         notice = std::string("F4 is bound to ") + owner + "; issue marker disabled.";
+        marker_toast = notice;
+        marker_until = std::chrono::steady_clock::now() + std::chrono::seconds(4);
         if (!marker_conflict_reported) {
             std::fprintf(stderr, "baseline issue-marker disabled: F4 is bound to %s\n", owner);
             std::fflush(stderr);
@@ -172,14 +194,16 @@ void write_issue_report() {
         selected.texture_filter, selected.output_filter, selected.master_volume, selected.music_volume,
         render::publication_word()) > 0 && std::fflush(stderr) == 0;
     const bool capturing = issue_evidence::capture(marker_seq);
-    // L05 F4 run: only an accepted evidence report arms the single renderer run.
-    if (capturing) {
-        RT64::tooieL05BridgeArm.fetch_add(1, std::memory_order_release);
-    }
     const bool admission_saved = log_controller_admission("marker", marker_seq);
-    saved = saved && admission_saved;
+    // A buffered stdio implementation can report character counts even if
+    // the stream has latched an error while flushing its internal buffer.
+    saved = saved && admission_saved && std::ferror(stderr) == 0;
     if (capturing) {
-        marker_toast = "Issue marker #" + std::to_string(marker_seq) + std::string(": saving diagnostic report...");
+        report_log_failed = !saved;
+        report_status = "Saving " + std::string(issue_evidence::detailed() ? "detailed report" : "summary") +
+            " #" + std::to_string(marker_seq) + "...";
+        if (report_log_failed) report_status += marker_log_error;
+        marker_toast = report_status;
     } else if (saved) {
         marker_toast = "Issue marker #" + std::to_string(marker_seq) + (std::string(" saved at ") + clock_stamp + ". Report busy/unavailable; send player.log.");
     } else {
@@ -197,10 +221,17 @@ void set_menu(bool value) noexcept {
         }
         return;
     }
+    if (!value && menu.load(std::memory_order_acquire)) {
+        auto state = BindingEditor::Open;
+        if (binding_editor.compare_exchange_strong(state, BindingEditor::Back) ||
+            state == BindingEditor::Back)
+            return;
+    }
     menu.store(value, std::memory_order_release);
 }
 void close_menu() {
     menu.store(false, std::memory_order_release);
+    binding_editor.store(BindingEditor::Closed);
     tooie::input::abandon_baseline_capture();
 }
 int bounded(int value, int lo, int hi, int fallback) {
@@ -208,6 +239,7 @@ int bounded(int value, int lo, int hi, int fallback) {
 }
 #if BASELINE_PLAYER
 void set_fullscreen(bool enabled) {
+    if (hidden_game_test) return;
     const int result = SDL_SetWindowFullscreen(window, enabled ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
     const std::string error = result != 0 ? SDL_GetError() : "Window flags did not match the request";
     selected.fullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN_DESKTOP;
@@ -290,7 +322,7 @@ void update_preference(Preference key, int value) {
         settings::set_number("rumble_strength", double(value));
         break;
     case Preference::MasterVolume:
-        if (value < 0 || value > 100) return;
+        if (silent_test || value < 0 || value > 100) return;
         selected.master_volume = value;
         settings::set_int("tooie_master_volume_percent", value);
 #if BASELINE_PLAYER
@@ -317,6 +349,26 @@ void update_preference(Preference key, int value) {
         if (value < 0 || value > 1) return;
         selected.first_person_aim = value;
         settings::set_int("tooie_first_person_aim", value);
+        break;
+    case Preference::OrdinaryCamera:
+        if (value < 0 || value > 1) return;
+        selected.ordinary_camera = value;
+        settings::set_int("tooie_ordinary_camera", value);
+        break;
+    case Preference::CameraSensitivity:
+        if (value < 1 || value > 10) return;
+        selected.camera_sensitivity = value;
+        settings::set_int("tooie_camera_sensitivity", value);
+        break;
+    case Preference::CameraDeadzone:
+        if (value < 0 || value > 99) return;
+        selected.camera_deadzone = value;
+        settings::set_int("tooie_camera_deadzone", value);
+        break;
+    case Preference::OrdinaryCameraInvert:
+        if (value < 0 || value > 3) return;
+        selected.ordinary_camera_invert = value;
+        settings::set_int("tooie_ordinary_camera_invert", value);
         break;
     case Preference::FirstPersonAimSensitivity:
         if (value < TOOIE_FP_AIM_SENSITIVITY_MIN || value > TOOIE_FP_AIM_SENSITIVITY_MAX) return;
@@ -367,7 +419,7 @@ constexpr const char* profiles_unreadable =
 // Existing mapper API: copies the active base bindings/extras, activates and saves the copy.
 bool duplicate_active_profile() {
     const auto active = tooie::input::active_controller_profile();
-    if (active.empty()) return false;
+    if (active.empty() || tooie::input::controller_profile_count() >= 16) return false;
     for (int n = 1; n <= 99; ++n) {
         const std::string suffix = n == 1 ? " copy" : " copy " + std::to_string(n);
         std::string base = active.substr(0, 48 - suffix.size());
@@ -379,86 +431,24 @@ bool duplicate_active_profile() {
     }
     return false;
 }
-constexpr const char* direct_c_capability_failed = "Direct-C profile needs a controller with the required buttons, left stick and triggers.";
-constexpr const char* direct_c_create_failed = "Could not create a direct-C controller profile.";
-void create_direct_c_profile() {
+// This shortcut copies the selected profile's L and Start into an explicit
+// Menu chord. Keep the original bindings and other modifier slots intact.
+bool offers_menu_shortcut() {
     using namespace tooie::input;
-    auto* controller = SDL_GameControllerFromInstanceID(selected_controller_instance());
-    if (!controller || !SDL_GameControllerGetAttached(controller)) {
-        notice = direct_c_capability_failed;
-        return;
-    }
-    for (auto button : {SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_B, SDL_CONTROLLER_BUTTON_X,
-            SDL_CONTROLLER_BUTTON_Y, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER,
-            SDL_CONTROLLER_BUTTON_LEFTSTICK, SDL_CONTROLLER_BUTTON_START, SDL_CONTROLLER_BUTTON_BACK,
-            SDL_CONTROLLER_BUTTON_DPAD_UP, SDL_CONTROLLER_BUTTON_DPAD_DOWN,
-            SDL_CONTROLLER_BUTTON_DPAD_LEFT, SDL_CONTROLLER_BUTTON_DPAD_RIGHT}) {
-        if (!SDL_GameControllerHasButton(controller, button)) {
-            notice = direct_c_capability_failed;
-            return;
-        }
-    }
-    for (auto axis : {SDL_CONTROLLER_AXIS_LEFTX, SDL_CONTROLLER_AXIS_LEFTY,
-            SDL_CONTROLLER_AXIS_TRIGGERLEFT, SDL_CONTROLLER_AXIS_TRIGGERRIGHT}) {
-        if (!SDL_GameControllerHasAxis(controller, axis)) {
-            notice = direct_c_capability_failed;
-            return;
-        }
-    }
-    bool created = false;
-    for (int n = 1; n <= 99; ++n) {
-        const auto name = n == 1 ? std::string("Direct C") : "Direct C " + std::to_string(n);
-        if (create_controller_profile(name)) {
-            created = true;
-            break;
-        }
-    }
-    if (!created) {
-        notice = direct_c_create_failed;
-        return;
-    }
-    // Only the new profile changes; keyboard columns stay intact.
-    for (unsigned action = 0; action < unsigned(Action::Count); ++action)
-        for (auto layer : {BindingLayer::Base, BindingLayer::Modified})
-            for (auto device : {Device::Button, Device::AxisPositive, Device::AxisNegative})
-                for (unsigned slot = 0; slot < 2; ++slot)
-                    if (get_binding(Action(action), device, layer, slot).code >= 0)
-                        set_binding(Action(action), {device, -1}, layer, slot);
-    constexpr std::array<std::pair<Action, Binding>, 19> layout{{
-        {Action::A, {Device::Button, SDL_CONTROLLER_BUTTON_A}},
-        {Action::B, {Device::Button, SDL_CONTROLLER_BUTTON_X}},
-        {Action::CUp, {Device::Button, SDL_CONTROLLER_BUTTON_Y}},
-        {Action::CDown, {Device::Button, SDL_CONTROLLER_BUTTON_B}},
-        {Action::CLeft, {Device::AxisPositive, SDL_CONTROLLER_AXIS_TRIGGERRIGHT}},
-        {Action::CRight, {Device::Button, SDL_CONTROLLER_BUTTON_LEFTSHOULDER}},
-        {Action::Z, {Device::AxisPositive, SDL_CONTROLLER_AXIS_TRIGGERLEFT}},
-        {Action::R, {Device::Button, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER}},
-        {Action::L, {Device::Button, SDL_CONTROLLER_BUTTON_LEFTSTICK}},
-        {Action::Start, {Device::Button, SDL_CONTROLLER_BUTTON_START}},
-        {Action::Menu, {Device::Button, SDL_CONTROLLER_BUTTON_BACK}},
-        {Action::DUp, {Device::Button, SDL_CONTROLLER_BUTTON_DPAD_UP}},
-        {Action::DDown, {Device::Button, SDL_CONTROLLER_BUTTON_DPAD_DOWN}},
-        {Action::DLeft, {Device::Button, SDL_CONTROLLER_BUTTON_DPAD_LEFT}},
-        {Action::DRight, {Device::Button, SDL_CONTROLLER_BUTTON_DPAD_RIGHT}},
-        {Action::MoveUp, {Device::AxisNegative, SDL_CONTROLLER_AXIS_LEFTY}},
-        {Action::MoveDown, {Device::AxisPositive, SDL_CONTROLLER_AXIS_LEFTY}},
-        {Action::MoveLeft, {Device::AxisNegative, SDL_CONTROLLER_AXIS_LEFTX}},
-        {Action::MoveRight, {Device::AxisPositive, SDL_CONTROLLER_AXIS_LEFTX}},
-    }};
-    for (const auto& [action, binding] : layout)
-        set_binding(action, binding, BindingLayer::Base, 0);
-    set_modifier_binding({Device::Button, -1});
-    if (notice == direct_c_capability_failed || notice == direct_c_create_failed)
-        notice.clear();
+    auto* pad = SDL_GameControllerFromInstanceID(selected_controller_instance());
+    return pad && SDL_GameControllerGetAttached(pad) &&
+        (selected_controller_layout() == ControllerType::N64 || !SDL_GameControllerHasButton(pad, SDL_CONTROLLER_BUTTON_BACK));
 }
 void apply(Request& request) {
     using namespace tooie::input;
     // A request made for one pad never applies after selection moved to another.
     if (request.controller && *request.controller != selected_controller_instance())
         return;
+    if (!request.expected_profile.empty() && request.expected_profile != active_controller_profile())
+        return;
     switch (request.kind) {
     case RequestKind::Controller:
-        select_controller(request.value);
+        if (!capture_active()) select_controller(request.value);
         break;
     case RequestKind::Profile:
         if (capture_active()) // A pending capture writes into the active profile.
@@ -472,6 +462,14 @@ void apply(Request& request) {
             break;
         set_selected_controller_type(ControllerType(request.value));
         break;
+    case RequestKind::CreateProfile: {
+        if (!menu_open() || capture_active() || selected_controller_instance() < 0 ||
+            request.value < 0 || request.value > int(ControllerType::SteamDeck)) break;
+        constexpr auto failed = "Could not create a controller profile.";
+        if (!create_profile_from_layout(ControllerType(request.value))) notice = failed;
+        else if (notice == failed) notice.clear();
+        break;
+    }
     case RequestKind::DuplicateProfile:
         if (!menu_open() || capture_active() || selected_controller_instance() < 0)
             break;
@@ -481,17 +479,19 @@ void apply(Request& request) {
         } else
             notice = duplicate_failed;
         break;
-    case RequestKind::CreateDirectCProfile:
-        if (!menu_open() || capture_active() || selected_controller_instance() < 0)
-            break;
-        create_direct_c_profile();
-        break;
     case RequestKind::ResetBindings:
-        reset_bindings();
+        if (capture_active()) break;
+        if (request.device == Device::Keyboard)
+            reset_keyboard_bindings();
+        else if (menu_open() && request.device == Device::Button && selected_controller_instance() >= 0)
+            reset_active_controller_profile();
         break;
     case RequestKind::Capture:
-        if (bindable(request))
+        if (bindable(request) && (focused || request.device != Device::Keyboard) && !capture_active())
             begin_capture(request.action, request.device, request.slot, request.layer);
+        break;
+    case RequestKind::MenuChord:
+        if (menu_open() && !capture_active() && offers_menu_shortcut()) set_menu_shortcut(request.value != 0);
         break;
     case RequestKind::ClearBinding:
         if (!bindable(request) || capture_active() ||
@@ -514,10 +514,27 @@ void apply(Request& request) {
             set_modifier_binding({request.device, request.value});
         break;
     case RequestKind::CancelCapture:
-        cancel_capture();
+        if (capture_active() && (!request.capture_id || request.capture_id == capture_status().id))
+            cancel_capture();
         break;
     case RequestKind::Preference:
         update_preference(request.preference, request.value);
+        break;
+    case RequestKind::ReportDetail:
+#if BASELINE_PLAYER
+        if (launcher_active.load() && !started.load() && !capture_active())
+            request_detail = request.value != 0;
+#endif
+        break;
+    case RequestKind::OpenReportFolder:
+#if BASELINE_PLAYER
+        if (menu_open() && !capture_active()) {
+            const auto folder = issue_evidence::report_folder_url();
+            if (!folder || SDL_OpenURL(folder->c_str()) != 0)
+                notice = "Could not open the report folder. Reports are saved beside player.log.";
+            else if (notice.starts_with("Could not open the report folder.")) notice.clear();
+        }
+#endif
         break;
     }
 }
@@ -555,8 +572,11 @@ void queue_event(const SDL_Event& event) {
     render_input.events.push_back(event);
 }
 }
-void initialize(SDL_Window* target, const std::filesystem::path& profile, bool allow_background_controller) {
+void initialize(SDL_Window* target, const std::filesystem::path& profile, bool allow_background_controller,
+                int qa_rate, bool qa_trot_toggle, bool qa_hidden, bool qa_silent) {
     if (initialized || !target) throw std::runtime_error("Invalid baseline host initialization");
+    hidden_game_test = qa_hidden;
+    silent_test = qa_silent || qa_hidden;
     window = target; window_id = SDL_GetWindowID(target);
     focused = (SDL_GetWindowFlags(target) & SDL_WINDOW_INPUT_FOCUS) != 0;
     tooie::frontend::settings::initialize(profile);
@@ -567,19 +587,28 @@ void initialize(SDL_Window* target, const std::filesystem::path& profile, bool a
     selected.texture_filter = bounded(settings::get_int("baseline_texture_filter", 0), 0, 1, 0);
     selected.output_filter = bounded(settings::get_int("baseline_output_filter", 0), 0, 2, 0);
     selected.output_rate = bounded(settings::get_int("baseline_output_rate", 0), 0, 3, 0);
+    if (qa_rate >= 0) selected.output_rate = qa_rate; // Session only. Do not change saved options.
     selected.manual_hz = bounded(settings::get_int("baseline_manual_hz", 60), 20, 360, 60);
     selected.wide = bounded(settings::get_int("tooie_game_widescreen", -1), -1, 1, -1);
     tooie::widescreen::set_live_widescreen_request(selected.wide);
     selected.native_aspect = bounded(settings::get_int("tooie_native_aspect", 0), 0, fit_aspect, 0);
     selected.cutscene_aspect = bounded(settings::get_int("tooie_cutscene_aspect", 0), 0, 1, 0);
     selected.vsync = bounded(settings::get_int("baseline_vsync", -1), -1, 1, -1);
-    selected.fullscreen = bounded(settings::get_int("baseline_fullscreen", 0), 0, 1, 0);
+    selected.fullscreen = hidden_game_test ? 0 : bounded(settings::get_int("baseline_fullscreen", 0), 0, 1, 0);
 #if BASELINE_PLAYER
-    selected.master_volume = std::clamp(settings::get_int("tooie_master_volume_percent", 100), 0, 100);
+    // Mute scripted tests at the final host gain. Keep the audio clock,
+    // queue and saved player preference unchanged.
+    selected.master_volume = silent_test ? 0 : std::clamp(settings::get_int("tooie_master_volume_percent", 100), 0, 100);
     selected.music_volume = std::clamp(settings::get_int("tooie_music_volume_percent", 100), 0, 100);
     selected.quiet_talon_trot = bounded(settings::get_int("tooie_quiet_talon_trot", 0), 0, 1, 0);
     selected.talon_trot_toggle = bounded(settings::get_int("tooie_talon_trot_toggle", 0), 0, 1, 0);
+    if (qa_trot_toggle) selected.talon_trot_toggle = 1;
     selected.first_person_aim = bounded(settings::get_int("tooie_first_person_aim", 0), 0, 1, 0);
+    selected.ordinary_camera = bounded(settings::get_int("tooie_ordinary_camera", 0), 0, 1, 0);
+    selected.camera_sensitivity = bounded(settings::get_int("tooie_camera_sensitivity", 3), 1, 10, 3);
+    selected.camera_deadzone = bounded(settings::get_int("tooie_camera_deadzone",
+        settings::get_int("joystick_deadzone", 5)), 0, 99, 5);
+    selected.ordinary_camera_invert = bounded(settings::get_int("tooie_ordinary_camera_invert", 0), 0, 3, 0);
     selected.first_person_aim_sensitivity = bounded(
         settings::get_int("tooie_first_person_aim_sensitivity", TOOIE_FP_AIM_SENSITIVITY_DEFAULT),
         TOOIE_FP_AIM_SENSITIVITY_MIN, TOOIE_FP_AIM_SENSITIVITY_MAX, TOOIE_FP_AIM_SENSITIVITY_DEFAULT);
@@ -590,6 +619,7 @@ void initialize(SDL_Window* target, const std::filesystem::path& profile, bool a
     selected.quiet_talon_trot = 0;
     selected.talon_trot_toggle = 0;
     selected.first_person_aim = 0;
+    selected.ordinary_camera = 0;
 #endif
     latched = selected; vsync.store(selected.vsync, std::memory_order_release);
     resolution.store(selected.resolution, std::memory_order_release);
@@ -604,8 +634,22 @@ void initialize(SDL_Window* target, const std::filesystem::path& profile, bool a
 #if BASELINE_PLAYER
     if (selected.fullscreen) set_fullscreen(true);
 #endif
-    if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) != 0)
+    if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) != 0) {
         std::fprintf(stderr, "baseline mapper keyboard-only: %s\n", SDL_GetError());
+    } else {
+        // SDL returns the executable directory in UTF-8 with a trailing separator.
+        char* folder = SDL_GetBasePath();
+        int mappings = -1;
+        if (folder) {
+            const std::string database = std::string(folder) + "recompcontrollerdb.txt";
+            SDL_free(folder);
+            mappings = SDL_GameControllerAddMappingsFromFile(database.c_str());
+        }
+        if (mappings < 0) {
+            notice = "Controller mappings unavailable. Using SDL defaults.";
+            std::fprintf(stderr, "baseline controller database unavailable: %s\n", SDL_GetError());
+        }
+    }
 #if BASELINE_PLAYER
     loaded_profiles = settings::get_string("tooie_input_profiles_v1", "");
 #endif
@@ -624,11 +668,21 @@ void shutdown() noexcept {
         tooie::input::shutdown();
     }
     initialized = false;
+    notice.clear();
+    settings_save_pending = false;
+    recovered_until = {};
+    rendered_pad_instance = -1;
+    binding_editor.store(BindingEditor::Closed);
     window = nullptr;
     window_id = 0;
     overflow = false;
-    sticky_quit = false;
+    exit_intent = ExitIntent::None;
     sticky_close = false;
+    sticky_open = false;
+    launcher_active = false;
+    has_launcher = false;
+    details_visible = false;
+    details::set_visible(false);
     started = false;
     menu = false;
     ready = false;
@@ -650,6 +704,9 @@ void shutdown() noexcept {
 #if BASELINE_PLAYER
     loaded_profiles.clear();
     marker_seq = 0;
+    request_detail = false;
+    report_status.clear();
+    report_log_failed = false;
     marker_conflict_reported = false;
     marker_toast.clear();
     marker_until = {};
@@ -681,22 +738,32 @@ void handle_event(const SDL_Event& event) {
 #if BASELINE_PLAYER
     if (event.type == SDL_KEYDOWN && !event.key.repeat && event.key.keysym.scancode == SDL_SCANCODE_F4 &&
         !(event.key.keysym.mod & (KMOD_SHIFT | KMOD_ALT | KMOD_CTRL | KMOD_GUI)) && focused &&
-        !tooie::input::input_suppressed()) mark_issue();
+        !tooie::input::input_suppressed() && !tooie::input::capture_active()) mark_issue();
 #endif
-    tooie::input::handle_event(event);
+    const bool in_menu = menu_open();
+    const bool in_launcher = launcher_active.load(std::memory_order_acquire);
+    const bool recording = tooie::input::input_suppressed();
+    tooie::input::handle_event(event, in_menu || in_launcher);
 #if BASELINE_PLAYER
     if (event.type == SDL_CONTROLLERDEVICEADDED || event.type == SDL_CONTROLLERDEVICEREMOVED)
         log_controller_admission(event.type == SDL_CONTROLLERDEVICEADDED ? "added" : "removed", 0);
 #endif
+    // Do not replay the opening key or the recorded key into another UI layer.
+    if ((event.type == SDL_KEYDOWN || event.type == SDL_TEXTINPUT) &&
+        (recording || tooie::input::input_suppressed() || in_menu != menu_open() ||
+            binding_editor.load() == BindingEditor::Back)) return;
     queue_event(event);
 }
 InputPublication tick(bool gameplay) {
     if (!initialized) throw std::runtime_error("Baseline host tick before initialization");
 #if BASELINE_PLAYER
     if (auto completed = issue_evidence::poll()) {
-        marker_toast = "Report #" + std::to_string(completed->marker) + (completed->success
+        report_status = "Report #" + std::to_string(completed->marker) + (completed->success
             ? " saved: " + completed->filename + " (beside player.log)"
             : " failed: " + completed->error + ". Keep player.log.");
+        if (report_log_failed) report_status += marker_log_error;
+        report_log_failed = false;
+        marker_toast = report_status;
         marker_until = std::chrono::steady_clock::now() + std::chrono::seconds(8);
         std::fprintf(stderr, "baseline issue-report marker=%u success=%u file=%s bytes=%llu error=%s\n",
             completed->marker, unsigned(completed->success), completed->filename.c_str(),
@@ -725,6 +792,7 @@ InputPublication tick(bool gameplay) {
         render_input.events.clear();
         render_input.reset_input = true;
     }
+    if (sticky_open.exchange(false, std::memory_order_acq_rel) && !overloaded) set_menu(true);
     if (sticky_close.exchange(false, std::memory_order_acq_rel)) {
         close_menu();
     }
@@ -733,20 +801,37 @@ InputPublication tick(bool gameplay) {
             apply(request);
         }
     }
-    tooie::input::tick(window, gameplay, menu_open());
+    const bool in_launcher = launcher_active.load(std::memory_order_acquire);
+    tooie::input::tick(window, gameplay, menu_open(), in_launcher);
+    if (tooie::input::consume_diagnostics_toggle() && gameplay && usable)
+        details_visible = !details_visible;
     const auto mapped = tooie::input::snapshot();
     bool activity = tooie::input::consume_mapped_activity();
     input::State physical{mapped.buttons, mapped.x, mapped.y};
-    physical.buttons |= tooie::input::consume_transient_buttons();
+    uint16_t independent_taps = 0;
+    physical.buttons |= tooie::input::consume_transient_buttons(&independent_taps);
+    physical.independent_buttons = mapped.independent_buttons | independent_taps;
     float aim_x = 0, aim_y = 0;
     tooie::input::get_right_analog(0, &aim_x, &aim_y);
     // Enhanced axes participate in the existing release/script owner even
     // when a custom binding profile maps neither axis to N64 C buttons.
     activity |= selected.first_person_aim && mapped.game_enabled &&
         tooie::input::physical_controller() && (aim_x != 0 || aim_y != 0);
+    // The guest selects the matching button sample before forming edges.
+    // The mapper verifies the actual selected device and binding conflicts.
+    const bool camera_available = tooie::input::ordinary_camera_stick(
+        selected.ordinary_camera && gameplay && mapped.game_enabled, physical.rx, physical.ry, &physical.reserve_stick,
+        selected.camera_deadzone);
+    physical.camera_sensitivity = selected.camera_sensitivity;
+    if (selected.ordinary_camera_invert & 1) physical.rx = -physical.rx;
+    if (selected.ordinary_camera_invert & 2) physical.ry = -physical.ry;
+    activity |= physical.rx != 0 || physical.ry != 0;
     if (quarantine && !activity && !physical.nonneutral()) quarantine = false;
-    const bool quit = sticky_quit.load(std::memory_order_acquire);
-    const bool withheld = quarantine || menu_open() || quit;
+    auto intent = exit_intent.load();
+    if (intent == ExitIntent::ReturnPending)
+        exit_intent.compare_exchange_strong(intent, ExitIntent::ReturnAccepted);
+    const bool quit = intent != ExitIntent::None;
+    const bool withheld = quarantine || menu_open() || in_launcher || quit;
     if (withheld) physical = {};
 #if BASELINE_PLAYER
     const bool aim_admitted = selected.first_person_aim && mapped.game_enabled &&
@@ -773,14 +858,26 @@ InputPublication tick(bool gameplay) {
     snapshot->focused = focused;
     snapshot->minimized = (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) != 0;
     snapshot->menu = menu_open();
+    snapshot->details = details_visible;
+    const bool show_details = details_visible && gameplay && usable && !in_launcher &&
+        !snapshot->menu && !snapshot->minimized && !quit;
+    details::set_visible(show_details);
+    if (show_details) snapshot->player_details = details::snapshot();
+    snapshot->launcher = in_launcher;
+    snapshot->has_launcher = has_launcher;
     snapshot->suppressed = tooie::input::input_suppressed();
     snapshot->gamepad = tooie::input::menu_gamepad_state();
     snapshot->capture = tooie::input::capture_status();
     snapshot->controllers = tooie::input::controllers();
+    for (auto& pad : snapshot->controllers)
+        if (pad.selected && snapshot->menu) pad.needs_menu_chord = offers_menu_shortcut();
     snapshot->controller_auto = tooie::input::controller_auto_selection();
     snapshot->profiles = tooie::input::controller_profiles();
+    snapshot->controller_profile_count = tooie::input::controller_profile_count();
     snapshot->active_profile = tooie::input::active_controller_profile();
     snapshot->preferences = selected;
+    if (selected.ordinary_camera && (in_launcher || menu_open()))
+        snapshot->ordinary_camera_problem = tooie::input::ordinary_camera_problem();
     snapshot->notice = notice;
 #if BASELINE_PLAYER
     issue_evidence::HostRecord evidence{};
@@ -806,11 +903,29 @@ InputPublication tick(bool gameplay) {
         uint32_t(snapshot->suppressed) << 2 | uint32_t(mapped.game_enabled) << 3 |
         uint32_t(withheld) << 4 | uint32_t((SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0) << 5;
     issue_evidence::record(evidence); // Existing mapped state; no extra device poll.
+    snapshot->detailed_reports = request_detail || issue_evidence::detailed();
+    snapshot->report_status = report_status;
     if (std::chrono::steady_clock::now() < marker_until) snapshot->toast = marker_toast;
 #endif
-    if (const auto recovery = tooie::frontend::settings::recovery_notice(); !recovery.empty()) snapshot->notice = recovery;
+    const bool saved = tooie::frontend::settings::flush(true);
+    const auto recovery = tooie::frontend::settings::recovery_notice();
+    const auto append_notice = [&](std::string_view text) {
+        if (!snapshot->notice.empty()) snapshot->notice += '\n';
+        snapshot->notice += text;
+    };
+    if (!recovery.empty()) {
+        append_notice(recovery);
+        recovered_until = {};
+    } else if (!saved) {
+        append_notice("Settings changed for this session. Saving is pending.");
+    } else {
+        if (settings_save_pending) recovered_until = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+        if (std::chrono::steady_clock::now() < recovered_until) append_notice("Settings saved after retry.");
+    }
+    settings_save_pending = !saved;
     if (tooie::input::saved_profiles_unreadable())
-        snapshot->notice += (snapshot->notice.empty() ? "" : "\n") + std::string(profiles_unreadable);
+        append_notice(profiles_unreadable);
+    snapshot->controller_layout = tooie::input::selected_controller_layout();
     snapshot->controller_type = tooie::input::selected_controller_type();
     const auto fill_binding = [type = snapshot->controller_type](BindingRow& row, tooie::input::Action action,
             tooie::input::BindingLayer layer = tooie::input::BindingLayer::Base) {
@@ -830,18 +945,35 @@ InputPublication tick(bool gameplay) {
 #endif
     fill_binding(snapshot->held_menu, tooie::input::Action::Menu, tooie::input::BindingLayer::Modified);
     snapshot->modifier = tooie::input::get_modifier_binding();
+    snapshot->menu_shortcut = tooie::input::menu_shortcut_enabled();
     snapshot->modifier_solo = tooie::input::get_modifier_solo_behavior();
     {
         std::lock_guard lock(render_mutex);
+        const auto pad = tooie::input::selected_controller_instance();
+        if (rendered_pad_instance != pad || !snapshot->gamepad.connected || !render_input.snapshot ||
+            render_input.snapshot->gamepad.mapping_revision != snapshot->gamepad.mapping_revision ||
+            render_input.snapshot->menu != snapshot->menu || render_input.snapshot->launcher != snapshot->launcher)
+            render_input.pad_presses = 0;
+        rendered_pad_instance = pad;
+        if (snapshot->gamepad.connected && (snapshot->menu || snapshot->launcher) &&
+            binding_editor.load() != BindingEditor::Back)
+            render_input.pad_presses |= snapshot->gamepad.presses;
         render_input.snapshot = std::move(snapshot);
     }
-    tooie::frontend::settings::flush(true);
     return {physical, activity, focused, quit, mapped.game_enabled,
         aim_admitted ? pack_aim_sample(aim_x, aim_y) : 0u,
-        aim_admitted ? pack_first_person_aim(selected) : 0u};
+        aim_admitted ? pack_first_person_aim(selected) : 0u, camera_available && !withheld};
 }
 const Preferences& latched_preferences() noexcept { return latched; }
-void note_game_started() noexcept { started.store(true, std::memory_order_release); }
+void note_game_started() noexcept {
+#if BASELINE_PLAYER
+    // The launcher may change its mind until Play. Direct QA sessions arm
+    // independently at startup, before the renderer exists.
+    if (request_detail) issue_evidence::enable_detail();
+    request_detail = false;
+#endif
+    started.store(true, std::memory_order_release);
+}
 bool menu_open() noexcept { return menu.load(std::memory_order_acquire); }
 bool enqueue(Request request) {
     if (request.name.size() > 128) return false;
@@ -855,7 +987,18 @@ bool enqueue(Request request) {
     return true;
 }
 void request_close() noexcept { sticky_close.store(true, std::memory_order_release); }
-void request_quit() noexcept { sticky_quit.store(true, std::memory_order_release); }
+void request_open() noexcept { sticky_open.store(true, std::memory_order_release); }
+void set_launcher_active(bool value) noexcept {
+    if (value) has_launcher = true;
+    launcher_active.store(value, std::memory_order_release);
+}
+void request_return_to_launcher() noexcept {
+    if (launcher_active.load(std::memory_order_acquire)) { request_close(); return; }
+    auto expected = ExitIntent::None;
+    exit_intent.compare_exchange_strong(expected, ExitIntent::ReturnPending);
+}
+bool return_to_launcher_requested() noexcept { return exit_intent.load() == ExitIntent::ReturnAccepted; }
+void request_quit() noexcept { exit_intent.store(ExitIntent::Quit); }
 void issue_report_now(const char* source) noexcept {
 #if BASELINE_PLAYER
     if (!initialized) return;
@@ -874,7 +1017,8 @@ void issue_report_now(const char* source) noexcept {
 void publish_ready(bool value) noexcept { ready.store(value, std::memory_order_release); }
 RenderInput take_render_input() {
     std::lock_guard lock(render_mutex);
-    RenderInput out{render_input.snapshot, {}, render_input.reset_input};
+    RenderInput out{render_input.snapshot, {}, render_input.reset_input, render_input.pad_presses};
+    render_input.pad_presses = 0;
     out.events.swap(render_input.events);
     render_input.reset_input = false;
     return out;
@@ -893,9 +1037,13 @@ OutputRate requested_output_rate() noexcept { return unpack_output_rate(output_r
 namespace tooie::input {
 const Host& host() noexcept {
 #if BASELINE_PLAYER
-    // The player offers only the supported 2x hold; every other utility stays
-    // absent, so the mapper's null-safe wrappers cannot unlock it.
-    static const ProductActions player_actions{nullptr, nullptr,
+    // Only Details and the supported 2x hold are exposed through this adapter.
+    static const ProductActions player_actions{[](Action action) {
+            if (action == Action::Diagnostics) {
+                post_diagnostics_toggle();
+                note_discrete_action(DiscreteInputAction::ToggleDiagnostics);
+            }
+        }, nullptr,
         [](bool held) noexcept {
             tooie::timing::set_fast_forward_rate(2U); // tooie_fast_forward_rate is never read here
             tooie::timing::set_fast_forward_held(held);

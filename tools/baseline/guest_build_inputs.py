@@ -991,7 +991,7 @@ _PLAYER_SECONDARY_HEADER = _SILO + '/player_secondary.h'
 # The authored .inc fragments bk_pipeline.c includes directly; they are compile inputs like its headers.
 _BK_FRAGMENTS = tuple(_SILO + '/' + name for name in ('bk_float.inc', 'bk_cut.inc', 'bk_select.inc', 'bk_graph.inc',
                                                        'bk_sort.inc', 'bk_attach.inc', 'bk_shadow_attach.inc',
-                                                       'bk_text.inc'))
+                                                       'bk_text.inc', 'bk_draw_owner.inc'))
 
 # Camera loop (prepare_camera_bridge.prepare_image), in its compile order; camera_state is a UNITS unit.
 CAMERA_LIFECYCLE_ROLE = 'camera_lifecycle'

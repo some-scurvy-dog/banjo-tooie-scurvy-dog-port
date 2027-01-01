@@ -1,6 +1,7 @@
 #include "minimum_host.hpp"
 #include "frontend_input_host.hpp"
 #include "frontend_config.hpp"
+#include "issue_evidence.hpp"
 #include "widescreen.hpp"
 #include "virtual_clock.hpp"
 #include <json/json.hpp>
@@ -67,6 +68,7 @@ struct Fixture {
     }
 
     ~Fixture() {
+        baseline::issue_evidence::stop();
         host::shutdown();
         fixture_focus = nullptr;
         fixture_keys.fill(0);
@@ -149,6 +151,10 @@ struct Fixture {
             desc.type = SDL_JOYSTICK_TYPE_GAMECONTROLLER;
             desc.naxes = SDL_CONTROLLER_AXIS_MAX;
             desc.nbuttons = SDL_CONTROLLER_BUTTON_MAX;
+            if (i == 1) {
+                // Like the selected N64 database rows, this pad has no Back.
+                desc.button_mask = ((1u << SDL_CONTROLLER_BUTTON_MAX) - 1) & ~(1u << SDL_CONTROLLER_BUTTON_BACK);
+            }
             desc.vendor_id = 0x1209;
             desc.product_id = Uint16(0x4200 + i); // Distinct persistent identities.
             desc.name = i == 0 ? "Baseline input selected fixture" : "Baseline input foreign fixture";
@@ -205,7 +211,9 @@ struct Fixture {
     }
 
     void button(unsigned pad, SDL_GameControllerButton button, bool pressed) {
-        require(SDL_JoystickSetVirtualButton(pads[pad], button, pressed ? 1 : 0) == 0,
+        const auto mapped = SDL_GameControllerGetBindForButton(controllers[pad], button);
+        const int raw_button = button == SDL_CONTROLLER_BUTTON_TOUCHPAD ? mapped.value.button : int(button);
+        require(SDL_JoystickSetVirtualButton(pads[pad], raw_button, pressed ? 1 : 0) == 0,
             "fixture virtual button assignment failed");
         SDL_GameControllerUpdate();
         require(bool(SDL_GameControllerGetButton(controllers[pad], button)) == pressed,
@@ -275,6 +283,12 @@ struct Fixture {
         SDL_Delay(270);
         host::tick(false);
         require(!tooie::input::input_suppressed(), "neutral capture cooldown did not release input");
+    }
+
+    void finish_capture() {
+        require(!snapshot()->capture.active && tooie::input::input_suppressed(),
+            "Recording should apply immediately while navigation waits for release");
+        cooldown();
     }
 };
 
@@ -389,6 +403,17 @@ void check_master_volume(Fixture& fixture) {
     reload();
     require(host::requested_master_volume() == 40 && host::latched_preferences().master_volume == 40 &&
         host::requested_music_volume() == 70, "master and music did not survive reload independently");
+    host::shutdown();
+    host::initialize(fixture.window, fixture.profile, false, -1, false, false, true);
+    host::publish_ready(true);
+    fixture.focus();
+    tooie::input::host().set_menu_open(true);
+    host::tick(false);
+    request(host::Preference::MasterVolume, 100);
+    require(host::requested_master_volume() == 0 && host::latched_preferences().master_volume == 0 &&
+        settings::get_int(key, -1) == 40, "script mute changed stored volume or allowed unmuting");
+    reload();
+    require(host::requested_master_volume() == 40, "script mute leaked into ordinary play");
     settings::set_int(key, -20);
     reload();
     require(host::requested_master_volume() == 0 && settings::get_int(key, 0) == -20,
@@ -698,9 +723,12 @@ void check_modern_aim(Fixture& fixture) {
     key.key.keysym.scancode = SDL_SCANCODE_F10; key.key.keysym.sym = SDLK_F10;
     host::handle_event(key);
     require(host::tick(true).aim_policy == 0 &&
-        tooie::input::get_binding(Action::A, Device::Keyboard, 1).code == SDL_SCANCODE_F10,
-        "modern aim stole actual keyboard rebind or bypassed suppression");
+        tooie::input::get_binding(Action::A, Device::Keyboard, 1).code == SDL_SCANCODE_F10 &&
+        tooie::input::input_suppressed(), "Recording a key released aim or waited for confirmation");
     key.type = SDL_KEYUP; key.key.state = SDL_RELEASED; host::handle_event(key);
+    fixture.finish_capture();
+    require(tooie::input::get_binding(Action::A, Device::Keyboard, 1).code == SDL_SCANCODE_F10,
+        "Keyboard rebind did not reach aim profile");
     tooie::input::set_binding(Action::A, keyboard, 1);
     fixture.axis(SDL_CONTROLLER_AXIS_RIGHTX, 28000);
     host::request_close();
@@ -750,6 +778,26 @@ void check_settings_string_roundtrip(Fixture& fixture) {
         "reloaded nested profile JSON no longer parses equivalently");
     for (unsigned i = 0; i < keys.size(); ++i) settings::set_string(keys[i], original[i]);
     require(settings::flush(), "profile-string fixture restoration failed");
+}
+
+std::vector<int> controller_codes() {
+    using namespace tooie::input;
+    std::vector<int> codes;
+    for (unsigned a = 0; a < unsigned(Action::Count); ++a)
+        for (const auto layer : {BindingLayer::Base, BindingLayer::Modified})
+            for (const auto device : {Device::Button, Device::AxisPositive, Device::AxisNegative})
+                for (unsigned slot = 0; slot < 2; ++slot)
+                    codes.push_back(get_binding(Action(a), device, layer, slot).code);
+    return codes;
+}
+
+std::vector<int> keyboard_codes() {
+    using namespace tooie::input;
+    std::vector<int> codes;
+    for (unsigned action = 0; action < unsigned(Action::Count); ++action)
+        for (unsigned slot = 0; slot < 2; ++slot)
+            codes.push_back(get_binding(Action(action), Device::Keyboard, slot).code);
+    return codes;
 }
 
 void check_clear_and_profile_roundtrip(Fixture& fixture) {
@@ -828,28 +876,17 @@ void check_clear_and_profile_roundtrip(Fixture& fixture) {
         "Clear was accepted with the menu closed");
     escape(true); escape(false);
     require(host::menu_open(), "unbound keyboard Menu stranded Escape open");
+    host::binding_editor.store(host::BindingEditor::Open);
+    escape(true); escape(true, true); escape(false);
+    require(host::menu_open() && host::binding_editor.load() == host::BindingEditor::Back,
+        "Escape closed Settings below an idle binding editor");
+    host::binding_editor.store(host::BindingEditor::Closed);
     fixture.capture(Action::A);
     const auto prior_a = get_binding(Action::A, Device::Button, 0);
     escape(true); escape(false);
     require(!capture_active() && host::menu_open() && get_binding(Action::A, Device::Button, 0).code == prior_a.code,
         "Escape during capture toggled menu or changed the binding instead of cancelling");
     fixture.cooldown();
-    const auto controller_codes = [] {
-        std::vector<int> codes;
-        for (unsigned a = 0; a < unsigned(Action::Count); ++a)
-            for (const auto layer : {BindingLayer::Base, BindingLayer::Modified})
-                for (const auto device : {Device::Button, Device::AxisPositive, Device::AxisNegative})
-                    for (unsigned slot = 0; slot < 2; ++slot)
-                        codes.push_back(get_binding(Action(a), device, layer, slot).code);
-        return codes;
-    };
-    const auto keyboard_codes = [] {
-        std::vector<int> codes;
-        for (unsigned action = 0; action < unsigned(Action::Count); ++action)
-            for (unsigned slot = 0; slot < 2; ++slot)
-                codes.push_back(get_binding(Action(action), Device::Keyboard, slot).code);
-        return codes;
-    };
     const auto original_keyboard = keyboard_codes();
     const auto expected = controller_codes();
     // The same real queue must refuse a stale pad target before any setter runs.
@@ -1079,9 +1116,6 @@ void check_clear_and_profile_roundtrip(Fixture& fixture) {
     host::request_close(); host::tick(false);
     require(!host::menu_open(), "duplicate closed-menu guard setup failed");
     duplicate();
-    host::Request direct_c_guard{};
-    direct_c_guard.kind = host::RequestKind::CreateDirectCProfile;
-    require(host::enqueue(direct_c_guard), "direct-C guarded request queue failed");
     host::tick(false);
     labels(int(ControllerType::Other));
     require(unchanged(), "duplicate changed profiles with the menu closed");
@@ -1089,7 +1123,6 @@ void check_clear_and_profile_roundtrip(Fixture& fixture) {
     fixture.capture(Action::A);
     require(capture_active(), "duplicate capture guard setup failed");
     duplicate();
-    require(host::enqueue(direct_c_guard), "direct-C capture guard queue failed");
     host::tick(false);
     labels(int(ControllerType::Other));
     require(capture_active() && unchanged(), "duplicate changed profiles during binding capture");
@@ -1117,151 +1150,23 @@ void check_clear_and_profile_roundtrip(Fixture& fixture) {
         set_binding(Action::Menu, keyboard_menu[slot], slot);
 }
 
-void check_direct_c_profile(Fixture& fixture) {
+void check_profile_limit(Fixture& fixture) {
     using namespace tooie::input;
-    namespace settings = tooie::frontend::settings;
-    const auto original_profile = active_controller_profile();
-    const auto original_type = selected_controller_type();
-    const auto original_key = get_binding(Action::A, Device::Keyboard, 1);
-    const auto original_aim = fixture.snapshot()->preferences.first_person_aim;
-    const auto identity = selected_device_id();
-    const auto preferred = preferred_device_id();
-    const auto friendly_name = selected_friendly_name();
-    const auto profiles_before = controller_profiles();
-    const std::string seed = "Direct C source fixture";
-    require(create_controller_profile(seed), "direct-C source profile creation failed");
-    set_binding(Action::A, {Device::Button, SDL_CONTROLLER_BUTTON_Y}, 1);
-    set_binding(Action::Menu, {Device::Button, SDL_CONTROLLER_BUTTON_X}, BindingLayer::Modified, 0);
-    set_binding(Action::SaveProgress, {Device::AxisNegative, SDL_CONTROLLER_AXIS_RIGHTX}, BindingLayer::Modified, 1);
-    set_binding(Action::A, {Device::Keyboard, SDL_SCANCODE_U}, 1);
-    set_modifier_binding({Device::AxisPositive, SDL_CONTROLLER_AXIS_TRIGGERLEFT});
-    set_modifier_solo_behavior(ModifierSoloBehavior::ModifierOnly);
-    require(set_trigger_thresholds(65, 35), "direct-C source thresholds failed");
-    // A saved display-label type is not a device-capability gate.
-    set_selected_controller_type(ControllerType::N64);
-    const auto aim = [](int value) {
-        host::Request request{};
-        request.kind = host::RequestKind::Preference;
-        request.preference = host::Preference::FirstPersonAim;
-        request.value = value;
-        require(host::enqueue(request), "direct-C aim setup queue failed");
-        host::tick(false);
-    };
-    aim(1);
-    const auto codes = [](bool keyboard) {
-        std::vector<int> result;
-        for (unsigned action = 0; action < unsigned(Action::Count); ++action)
-            for (auto layer : {BindingLayer::Base, BindingLayer::Modified})
-                for (auto device : {Device::Keyboard, Device::Button, Device::AxisPositive, Device::AxisNegative})
-                    if ((device == Device::Keyboard) == keyboard)
-                        for (unsigned slot = 0; slot < 2; ++slot)
-                            result.push_back(get_binding(Action(action), device, layer, slot).code);
-        return result;
-    };
-    const auto source_codes = codes(false);
-    const auto keyboard_codes = codes(true);
-    const auto config_without_profiles = [&] {
-        require(settings::flush(), "direct-C fixture config flush failed");
-        std::ifstream file(fixture.profile / "tooie_imgui.json");
-        require(bool(file), "direct-C fixture config open failed");
-        auto config = nlohmann::json::parse(file);
-        config.erase("tooie_input_profiles_v1");
-        config.erase("tooie_input_profile_extras_v1");
-        return config;
-    };
-    const auto config_before = config_without_profiles();
-    const auto saved_base = nlohmann::json::parse(settings::get_string("tooie_input_profiles_v1", ""));
-    const auto saved_extras = nlohmann::json::parse(settings::get_string("tooie_input_profile_extras_v1", ""));
-    const auto originals_unchanged = [&] {
-        auto base = nlohmann::json::parse(settings::get_string("tooie_input_profiles_v1", ""));
-        auto extras = nlohmann::json::parse(settings::get_string("tooie_input_profile_extras_v1", ""));
-        auto& device = base.at("devices").at(identity);
-        for (const auto& name : {"Direct C", "Direct C 2"}) {
-            device.at("profiles").erase(name);
-            extras.at("devices").at(identity).erase(name);
-        }
-        device.at("active") = seed;
-        return base == saved_base && extras == saved_extras;
-    };
-    const auto create = [] {
-        host::Request request{};
-        request.kind = host::RequestKind::CreateDirectCProfile;
-        require(host::enqueue(request), "direct-C request queue failed");
-        host::tick(false);
-    };
-    const auto direct_c_contents = [&] {
-        // Independent expected logical layout; all other controller cells must be empty.
-        const std::array<std::pair<Action, Binding>, 19> expected{{
-            {Action::A, {Device::Button, SDL_CONTROLLER_BUTTON_A}},
-            {Action::B, {Device::Button, SDL_CONTROLLER_BUTTON_X}},
-            {Action::Z, {Device::AxisPositive, SDL_CONTROLLER_AXIS_TRIGGERLEFT}},
-            {Action::Start, {Device::Button, SDL_CONTROLLER_BUTTON_START}},
-            {Action::L, {Device::Button, SDL_CONTROLLER_BUTTON_LEFTSTICK}},
-            {Action::R, {Device::Button, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER}},
-            {Action::CUp, {Device::Button, SDL_CONTROLLER_BUTTON_Y}},
-            {Action::CDown, {Device::Button, SDL_CONTROLLER_BUTTON_B}},
-            {Action::CLeft, {Device::AxisPositive, SDL_CONTROLLER_AXIS_TRIGGERRIGHT}},
-            {Action::CRight, {Device::Button, SDL_CONTROLLER_BUTTON_LEFTSHOULDER}},
-            {Action::DUp, {Device::Button, SDL_CONTROLLER_BUTTON_DPAD_UP}},
-            {Action::DDown, {Device::Button, SDL_CONTROLLER_BUTTON_DPAD_DOWN}},
-            {Action::DLeft, {Device::Button, SDL_CONTROLLER_BUTTON_DPAD_LEFT}},
-            {Action::DRight, {Device::Button, SDL_CONTROLLER_BUTTON_DPAD_RIGHT}},
-            {Action::MoveUp, {Device::AxisNegative, SDL_CONTROLLER_AXIS_LEFTY}},
-            {Action::MoveDown, {Device::AxisPositive, SDL_CONTROLLER_AXIS_LEFTY}},
-            {Action::MoveLeft, {Device::AxisNegative, SDL_CONTROLLER_AXIS_LEFTX}},
-            {Action::MoveRight, {Device::AxisPositive, SDL_CONTROLLER_AXIS_LEFTX}},
-            {Action::Menu, {Device::Button, SDL_CONTROLLER_BUTTON_BACK}},
-        }};
-        unsigned populated = 0;
-        for (unsigned action = 0; action < unsigned(Action::Count); ++action)
-            for (auto layer : {BindingLayer::Base, BindingLayer::Modified})
-                for (auto device : {Device::Button, Device::AxisPositive, Device::AxisNegative})
-                    for (unsigned slot = 0; slot < 2; ++slot) {
-                        int expected_code = -1;
-                        if (layer == BindingLayer::Base && slot == 0)
-                            for (const auto& [expected_action, binding] : expected)
-                                if (expected_action == Action(action) && binding.device == device)
-                                    expected_code = binding.code;
-                        const int actual = get_binding(Action(action), device, layer, slot).code;
-                        if (actual != expected_code) return false;
-                        if (actual >= 0) ++populated;
-                    }
-        const auto modifier = get_modifier_binding();
-        return populated == 19 && modifier.device == Device::Button && modifier.code == -1 &&
-            get_modifier_solo_behavior() == ModifierSoloBehavior::ModifierOnly &&
-            get_trigger_thresholds() == std::pair<int, int>{65, 35} && codes(true) == keyboard_codes &&
-            selected_device_id() == identity && preferred_device_id() == preferred &&
-            selected_friendly_name() == friendly_name && selected_controller_type() == ControllerType::N64 &&
-            fixture.snapshot()->preferences.first_person_aim == 1;
-    };
-    create();
-    require(active_controller_profile() == "Direct C" && direct_c_contents() && originals_unchanged() &&
-        config_without_profiles() == config_before, "direct-C creation changed its layout, source, keyboard or preferences");
-    require(select_controller_profile(seed) && codes(false) == source_codes && codes(true) == keyboard_codes &&
-        get_modifier_binding().device == Device::AxisPositive &&
-        get_modifier_binding().code == SDL_CONTROLLER_AXIS_TRIGGERLEFT &&
-        get_modifier_solo_behavior() == ModifierSoloBehavior::ModifierOnly &&
-        get_trigger_thresholds() == std::pair<int, int>{65, 35}, "direct-C creation changed the original profile");
-    create();
-    require(active_controller_profile() == "Direct C 2" && direct_c_contents() && originals_unchanged() &&
-        config_without_profiles() == config_before, "direct-C name collision overwrote a profile or preference");
-    require(select_controller_profile("Direct C") && settings::flush(), "direct-C reload setup failed");
-    host::shutdown();
-    host::initialize(fixture.window, fixture.profile, true);
-    host::publish_ready(true);
-    fixture.focus();
-    tooie::input::host().set_menu_open(true);
-    host::tick(false);
-    require(active_controller_profile() == "Direct C" && direct_c_contents() && originals_unchanged() &&
-        config_without_profiles() == config_before, "direct-C full settings/mapper reload lost contents or preferences");
-    require(select_controller_profile(original_profile), "direct-C cleanup original selection failed");
-    for (const auto& name : {std::string("Direct C"), std::string("Direct C 2"), seed})
-        require(delete_controller_profile(name), "direct-C fixture profile cleanup failed");
-    set_selected_controller_type(original_type);
-    set_binding(Action::A, original_key, 1);
-    aim(original_aim);
-    require(controller_profiles() == profiles_before && active_controller_profile() == original_profile,
-        "direct-C fixture cleanup retained profiles or changed selection");
+    auto profiles = controller_profiles();
+    const auto original = active_controller_profile();
+    std::vector<std::string> added;
+    while (controller_profile_count() < 16) {
+        auto name = "Limit " + std::to_string(controller_profile_count());
+        require(create_controller_profile(name), "profile limit reached early");
+        added.push_back(name);
+    }
+    require(!added.empty() && !create_controller_profile("Overflow"), "profile 17 created");
+    require(rename_controller_profile("Renamed") && active_controller_profile() == "Renamed",
+            "rename at capacity failed");
+    added.back() = "Renamed";
+    require(select_controller_profile(original), "limit test failed to restore active profile");
+    for (const auto& name : added) require(delete_controller_profile(name), "limit test cleanup failed");
+    require(controller_profiles() == profiles, "limit test lost the original profiles");
 }
 
 void check_legacy_input_bounds(Fixture& fixture) {
@@ -1418,15 +1323,6 @@ void check_profile_integer_bounds(Fixture& fixture) {
     const auto original_modifier = get_modifier_binding();
     const auto original_solo = get_modifier_solo_behavior();
     const auto original_thresholds = get_trigger_thresholds();
-    const auto controller_codes = [] {
-        std::vector<int> codes;
-        for (unsigned a = 0; a < unsigned(Action::Count); ++a)
-            for (const auto layer : {BindingLayer::Base, BindingLayer::Modified})
-                for (const auto device : {Device::Button, Device::AxisPositive, Device::AxisNegative})
-                    for (unsigned slot = 0; slot < 2; ++slot)
-                        codes.push_back(get_binding(Action(a), device, layer, slot).code);
-        return codes;
-    };
     const auto expected = controller_codes();
     auto base = nlohmann::json::parse(original_base);
     auto extras = nlohmann::json::parse(original_extras);
@@ -1751,6 +1647,285 @@ void check_profile_preservation(Fixture& fixture) {
         "preservation fixture did not restore its profile settings");
 }
 
+// Supply complete SDL key events between ticks under the fixture's synthetic
+// focus. This starts after OS delivery and stops before ImGui consumes the batch.
+void check_launcher_taps(Fixture& fixture) {
+    const auto key = [&](SDL_Scancode scan, SDL_Keycode symbol, bool down, Uint16 mods = KMOD_NONE) {
+        fixture_keys[scan] = down;
+        SDL_Event event{};
+        event.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+        event.key.windowID = SDL_GetWindowID(fixture.window);
+        event.key.state = down ? SDL_PRESSED : SDL_RELEASED;
+        event.key.keysym.scancode = scan;
+        event.key.keysym.sym = symbol;
+        event.key.keysym.mod = mods;
+        host::handle_event(event);
+    };
+    const auto enter = [&] {
+        key(SDL_SCANCODE_RETURN, SDLK_RETURN, true);
+        key(SDL_SCANCODE_RETURN, SDLK_RETURN, false);
+    };
+    const auto batch = [&](bool menu) {
+        host::tick(false);
+        host::tick(false); // No renderer between ticks.
+        auto input = host::take_render_input();
+        require(input.snapshot && input.snapshot->focused && input.snapshot->launcher &&
+            input.snapshot->menu == menu && !input.reset_input, "Wrong launcher input owner");
+        require(host::take_render_input().events.empty(), "Keyboard events replayed twice");
+        return input;
+    };
+    const auto return_pair = [](const host::RenderInput& input) {
+        const auto& events = input.events;
+        return !input.snapshot->suppressed && events.size() == 2 &&
+            events[0].type == SDL_KEYDOWN && events[0].key.keysym.sym == SDLK_RETURN &&
+            events[1].type == SDL_KEYUP && events[1].key.keysym.sym == SDLK_RETURN;
+    };
+    host::set_launcher_active(true);
+    host::request_close();
+    host::tick(false);
+    host::take_render_input(); // Discard fixture setup events.
+    enter();
+    require(return_pair(batch(false)), "Launcher lost a short Enter tap");
+
+    host::request_open();
+    host::tick(false);
+    key(SDL_SCANCODE_LCTRL, SDLK_LCTRL, true, KMOD_LCTRL);
+    key(SDL_SCANCODE_PAGEDOWN, SDLK_PAGEDOWN, true, KMOD_LCTRL);
+    key(SDL_SCANCODE_PAGEDOWN, SDLK_PAGEDOWN, false, KMOD_LCTRL);
+    key(SDL_SCANCODE_LCTRL, SDLK_LCTRL, false);
+    const auto chord = batch(true);
+    const auto& events = chord.events;
+    require(!chord.snapshot->suppressed && events.size() == 4 &&
+        events[0].type == SDL_KEYDOWN && events[0].key.keysym.sym == SDLK_LCTRL &&
+        events[1].type == SDL_KEYDOWN && events[1].key.keysym.sym == SDLK_PAGEDOWN &&
+        events[1].key.keysym.mod == KMOD_LCTRL &&
+        events[2].type == SDL_KEYUP && events[2].key.keysym.sym == SDLK_PAGEDOWN &&
+        events[3].type == SDL_KEYUP && events[3].key.keysym.sym == SDLK_LCTRL &&
+        events[3].key.keysym.mod == KMOD_NONE, "Settings lost Ctrl+Page Down or its modifiers");
+    key(SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, true);
+    key(SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, false);
+    const auto closed = batch(false);
+    require(closed.events.size() == 1 && closed.events.front().type == SDL_KEYUP &&
+        closed.events.front().key.keysym.sym == SDLK_ESCAPE, "Closing Escape leaked into launcher");
+
+    host::request_open();
+    host::tick(false);
+    const auto original = tooie::input::get_binding(Action::A, Device::Keyboard);
+    host::Request record{};
+    record.kind = host::RequestKind::Capture;
+    record.action = Action::A;
+    record.device = Device::Keyboard;
+    record.slot = 0;
+    require(host::enqueue(record), "Could not request keyboard recording");
+    host::tick(false);
+    enter();
+    const auto recorded = batch(true);
+    require(recorded.snapshot->suppressed && !recorded.snapshot->capture.active &&
+        tooie::input::get_binding(Action::A, Device::Keyboard).code == SDL_SCANCODE_RETURN &&
+        recorded.events.size() == 1 && recorded.events.front().type == SDL_KEYUP &&
+        recorded.events.front().key.keysym.sym == SDLK_RETURN, "Recorded Enter activated the UI or failed to bind");
+    fixture.cooldown();
+    enter();
+    require(return_pair(batch(true)), "Enter stayed suppressed after release");
+    tooie::input::set_binding(Action::A, original);
+    host::set_launcher_active(false);
+    host::tick(false);
+}
+
+void check_binding_dialog(Fixture& fixture) {
+    using namespace tooie::input;
+    const auto request = [](host::Request edit) {
+        require(host::enqueue(std::move(edit)), "Binding editor request rejected");
+        host::tick(false);
+    };
+    const auto original_profile = active_controller_profile();
+    require(create_controller_profile("Recording test"), "Could not isolate recording test");
+    const auto original = get_binding(Action::Z, Device::Button);
+    fixture.capture(Action::Z);
+    fixture.button(0, SDL_CONTROLLER_BUTTON_B, true);
+    host::tick(false);
+    const auto recorded = fixture.snapshot()->capture;
+    require(!recorded.active && get_binding(Action::Z, Device::Button).code == SDL_CONTROLLER_BUTTON_B &&
+        host::menu_open() && !fixture.snapshot()->gamepad.actions, "B did not bind immediately or escaped recording");
+    fixture.button(0, SDL_CONTROLLER_BUTTON_B, false);
+    fixture.cooldown();
+
+    fixture.capture(Action::Z);
+    host::Request stale{};
+    stale.kind = host::RequestKind::CancelCapture;
+    stale.capture_id = recorded.id;
+    request(stale);
+    require(capture_active(), "Old cancellation discarded the next recording");
+    fixture.button(0, SDL_CONTROLLER_BUTTON_BACK, true);
+    host::tick(false);
+    require(!capture_active() && host::menu_open() && get_binding(Action::Z, Device::Button).code ==
+        SDL_CONTROLLER_BUTTON_BACK, "Menu button escaped the recording");
+    fixture.button(0, SDL_CONTROLLER_BUTTON_BACK, false);
+    fixture.finish_capture();
+
+    fixture.capture(Action::Z);
+    require(select_controller_profile(original_profile), "Could not change the selected profile");
+    fixture.button(0, SDL_CONTROLLER_BUTTON_B, true);
+    host::tick(false);
+    fixture.button(0, SDL_CONTROLLER_BUTTON_B, false);
+    require(!capture_active() && get_binding(Action::Z, Device::Button).code == original.code,
+        "A stale recording changed the new profile");
+    fixture.cooldown();
+    require(select_controller_profile("Recording test"), "Could not reselect test profile");
+
+    set_modifier_binding({Device::Button, SDL_CONTROLLER_BUTTON_LEFTSHOULDER});
+    require(set_trigger_thresholds(75, 30), "Threshold setup failed");
+    set_binding(Action::B, {Device::Keyboard, SDL_SCANCODE_P});
+    host::Request reset{};
+    reset.kind = host::RequestKind::ResetBindings;
+    request(reset);
+    require(get_binding(Action::B, Device::Keyboard).code == SDL_SCANCODE_K &&
+        get_binding(Action::Z, Device::Button).code == SDL_CONTROLLER_BUTTON_BACK &&
+        get_modifier_binding().code == SDL_CONTROLLER_BUTTON_LEFTSHOULDER &&
+        get_trigger_thresholds() == std::pair{75,30}, "Keyboard reset also changed the controller");
+    set_binding(Action::B, {Device::Keyboard, SDL_SCANCODE_P});
+    reset.device = Device::Button;
+    reset.controller = selected_controller_instance();
+    reset.expected_profile = original_profile;
+    request(reset);
+    require(get_modifier_binding().code == SDL_CONTROLLER_BUTTON_LEFTSHOULDER,
+        "Reset edited a different profile");
+    reset.expected_profile = active_controller_profile();
+    request(reset);
+    require(get_binding(Action::B, Device::Keyboard).code == SDL_SCANCODE_P &&
+        get_binding(Action::Z, Device::Button).code < 0 && get_modifier_binding().code < 0 &&
+        get_trigger_thresholds() == std::pair{50,45}, "Profile reset changed keyboard or left custom settings");
+    set_binding(Action::B, {Device::Keyboard, SDL_SCANCODE_K});
+    require(select_controller_profile(original_profile) && delete_controller_profile("Recording test"),
+        "Could not restore the original profile");
+}
+
+void check_write_notice(Fixture& fixture) {
+    namespace settings = tooie::frontend::settings;
+    require(settings::flush(), "Settings fixture initially unwritable");
+    const auto blocked_temp = fixture.profile / "tooie_imgui.json.tmp";
+    require(std::filesystem::create_directory(blocked_temp), "Could not block temporary output");
+    host::Request resolution{};
+    resolution.kind = host::RequestKind::Preference;
+    resolution.preference = host::Preference::Resolution;
+    const auto prior = host::requested_resolution();
+    resolution.value = prior == 2 ? 3 : 2;
+    require(host::enqueue(resolution), "Resolution request refused");
+    host::tick(false);
+    require(host::requested_resolution() == resolution.value &&
+        fixture.snapshot()->notice.find("Automatic saving will retry") != std::string::npos,
+        "A failed write hid its error or delayed application");
+    require(std::filesystem::remove(blocked_temp), "Could not release temporary output");
+    host::tick(false);
+    require(fixture.snapshot()->notice.find("Automatic saving will retry") != std::string::npos,
+        "Retry backoff was reported as a successful write");
+    require(settings::flush(), "Recovered settings could not be saved");
+    host::tick(false);
+    require(fixture.snapshot()->notice.find("Settings saved after retry") != std::string::npos,
+        "Successful recovery was not published");
+    resolution.value = prior;
+    require(host::enqueue(resolution), "Prior resolution could not be restored");
+    host::tick(false);
+}
+
+void check_report_controls(Fixture& fixture) {
+    namespace evidence = baseline::issue_evidence;
+    const auto arms = RT64::tooieL05BridgeArm.load();
+    const auto restart = [&] {
+        evidence::stop();
+        host::shutdown();
+        host::initialize(fixture.window, fixture.profile, true);
+        host::publish_ready(true);
+        fixture.focus();
+        host::set_launcher_active(true);
+        host::request_open();
+        host::tick(false);
+    };
+    const auto detail = [&](bool on) {
+        host::Request change{};
+        change.kind = host::RequestKind::ReportDetail;
+        change.value = int(on);
+        require(host::enqueue(change), "F4 option queue");
+        host::tick(false);
+    };
+    const auto play = [] {
+        host::request_close();
+        host::tick(false);
+        host::note_game_started();
+        host::set_launcher_active(false);
+        host::tick(true);
+    };
+    restart();
+    host::Request open{};
+    open.kind = host::RequestKind::OpenReportFolder;
+    // Without an active report owner this must fail before any OS request.
+    require(!evidence::report_folder_url() && host::enqueue(open), "Folder failure setup");
+    host::tick(false);
+    require(fixture.snapshot()->notice.starts_with("Could not open the report folder"),
+        "Folder error not shown");
+    evidence::start(fixture.profile, "host-test");
+    detail(true);
+    require(fixture.snapshot()->detailed_reports && !evidence::detailed(),
+        "Launcher toggle did not stage the request or armed the renderer too soon");
+    detail(false);
+    play();
+    require(!fixture.snapshot()->detailed_reports && !evidence::detailed(),
+        "Backed-out detail remained active at Play");
+    detail(true);
+    require(!fixture.snapshot()->detailed_reports && !evidence::detailed(),
+        "Late opt-in claimed earlier renderer observations");
+    tooie::input::set_binding(Action::FastForward, {Device::Keyboard, SDL_SCANCODE_F4}, 1);
+    fixture.f4();
+    host::tick(true);
+    require(fixture.snapshot()->toast.starts_with("F4 is bound to") && fixture.snapshot()->report_status.empty(),
+        "F4 marker stole the fast-forward binding");
+    fixture.f4(KMOD_NONE, 0, SDL_KEYUP);
+    tooie::input::set_binding(Action::FastForward, {Device::Keyboard, -1}, 1);
+    fixture.f4();
+    fixture.f4(KMOD_NONE, 0, SDL_KEYUP);
+    for (int i = 0; i < 1000; ++i) {
+        host::tick(true);
+        if (fixture.snapshot()->report_status.find(" saved: ") != std::string::npos) break;
+        SDL_Delay(2);
+    }
+    require(fixture.snapshot()->report_status.starts_with("Report #1 saved: issue-summary-") &&
+        RT64::tooieL05BridgeArm.load() == arms, "Summary completion missing or armed the long renderer trace");
+    // Fail only the marker log. The report goes to the writable temporary folder.
+    const auto log = (fixture.profile / "host-stderr.log").string();
+    fixture.redirected = std::freopen(log.c_str(), "r", stderr) != nullptr;
+    require(fixture.redirected, "Readonly log setup");
+    require(std::setvbuf(stderr, nullptr, _IONBF, 0) == 0, "Match unbuffered player.log");
+    fixture.f4();
+    fixture.f4(KMOD_NONE, 0, SDL_KEYUP);
+    const bool log_failed = std::ferror(stderr) != 0;
+    fixture.redirected = std::freopen(log.c_str(), "a", stderr) != nullptr;
+    require(fixture.redirected, "Writable log restoration");
+    for (int i = 0; i < 1000; ++i) {
+        host::tick(true);
+        if (fixture.snapshot()->report_status.starts_with("Report #2 saved: ")) break;
+        SDL_Delay(2);
+    }
+    const auto status = fixture.snapshot()->report_status;
+    if (!status.starts_with("Report #2 saved: issue-summary-") ||
+        status.find("Marker write to player.log failed.") == std::string::npos)
+        throw std::runtime_error("Successful report hid a failed marker log write. Stream error=" +
+            std::to_string(log_failed) + ", status=" + status);
+    restart();
+    evidence::start(fixture.profile, "host-test");
+    detail(true);
+    play();
+    require(evidence::detailed() && fixture.snapshot()->detailed_reports,
+        "Play did not install the renderer callback");
+    detail(false);
+    require(evidence::detailed(), "Late toggle changed the session mode");
+    fixture.f4();
+    evidence::stop();
+    const auto exported = evidence::poll();
+    require(exported && exported->success && exported->filename.starts_with("issue-evidence-") &&
+        !evidence::poll() && RT64::tooieL05BridgeArm.load() == arms,
+        "Detailed F4 failed to drain or armed the long renderer trace");
+}
+
 // The host refuses a profile switch while a capture is pending, as BK's modal
 // binding scan does; the capture lands in the profile that started it.
 void check_capture_profile_gate(Fixture& fixture) {
@@ -1772,10 +1947,12 @@ void check_capture_profile_gate(Fixture& fixture) {
         "profile switch retargeted a pending binding capture");
     fixture.button(0, SDL_CONTROLLER_BUTTON_Y, true);
     host::tick(false);
+    require(!capture_active() && get_binding(Action::A,Device::Button,0).code == SDL_CONTROLLER_BUTTON_Y &&
+        active_controller_profile() == original, "Recording did not apply to the profile that opened it");
+    fixture.button(0, SDL_CONTROLLER_BUTTON_Y, false);
+    fixture.finish_capture();
     require(!capture_active() && get_binding(Action::A, Device::Button, 0).code == SDL_CONTROLLER_BUTTON_Y,
         "capture did not finish in its original profile");
-    fixture.button(0, SDL_CONTROLLER_BUTTON_Y, false);
-    fixture.cooldown();
     require(host::enqueue(profile), "capture gate later profile request queue failed");
     host::tick(false);
     require(active_controller_profile() == other && get_binding(Action::A, Device::Button, 0).code == prior[0].code,
@@ -1817,6 +1994,266 @@ void check_settings_numeric_bounds(Fixture& fixture) {
     host::tick(false);
 }
 
+void check_layout_creation(Fixture& fixture) {
+    using namespace tooie::input;
+    const auto previous = active_controller_profile();
+    const auto saved = controller_codes();
+    const auto keys = keyboard_codes();
+    const auto instance = selected_controller_instance();
+    tooie::input::host().set_menu_open(true);
+    host::tick(false);
+    const auto create = [&](ControllerType layout) {
+        host::Request request{};
+        request.kind = host::RequestKind::CreateProfile;
+        request.controller = instance;
+        request.expected_profile = active_controller_profile();
+        request.value = int(layout);
+        const auto count = controller_profile_count();
+        require(host::enqueue(request), "Layout request failed");
+        host::tick(false);
+        require(active_controller_profile() != request.expected_profile && controller_profile_count() == count + 1 &&
+            selected_controller_layout() == layout && selected_controller_type() == layout && keyboard_codes() == keys,
+            "Layout did not create a separate active controller profile");
+        return active_controller_profile();
+    };
+    const auto dualsense = create(ControllerType::DualSense);
+    require(get_binding(Action::A, Device::Button).code == SDL_CONTROLLER_BUTTON_A &&
+        get_binding(Action::B, Device::Button).code == SDL_CONTROLLER_BUTTON_X &&
+        get_binding(Action::L, Device::Button).code == SDL_CONTROLLER_BUTTON_RIGHTSTICK &&
+        get_binding(Action::R, Device::AxisPositive).code == SDL_CONTROLLER_AXIS_TRIGGERRIGHT &&
+        get_binding(Action::Menu, Device::Button).code == SDL_CONTROLLER_BUTTON_BACK &&
+        get_modifier_binding().code == -1 && fixture.snapshot()->bindings[unsigned(Action::A)].controller[0] == "Cross",
+        "Modern layout inherited old controls or labels");
+    fixture.focus(false);
+    host::take_render_input();
+    for (auto [button, action] : {std::pair{SDL_CONTROLLER_BUTTON_LEFTSHOULDER, Action::L},
+            {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, Action::R}}) {
+        fixture.button(0, button, true);
+        host::tick(false);
+        require(fixture.snapshot()->gamepad.actions == menu_bit(action), "Held bumper did not navigate tabs");
+        fixture.button(0, button, false);
+        host::tick(false);
+        host::take_render_input();
+        fixture.button(0, button, true);
+        fixture.button(0, button, false);
+        host::tick(false);
+        require(host::take_render_input().pad_presses == menu_bit(action), "Quick bumper tap was lost");
+    }
+    for (auto button : {SDL_CONTROLLER_BUTTON_LEFTSTICK, SDL_CONTROLLER_BUTTON_RIGHTSTICK}) {
+        fixture.button(0, button, true);
+        host::tick(false);
+        const auto click = host::take_render_input();
+        require(!click.snapshot->gamepad.actions && !click.pad_presses, "Stick click switched a tab");
+        fixture.button(0, button, false);
+        host::tick(false);
+    }
+    for (auto trigger : {SDL_CONTROLLER_AXIS_TRIGGERLEFT, SDL_CONTROLLER_AXIS_TRIGGERRIGHT}) {
+        fixture.axis(trigger, SDL_JOYSTICK_AXIS_MAX);
+        host::tick(false);
+        const auto press = host::take_render_input();
+        require(!press.snapshot->gamepad.actions && !press.pad_presses, "Trigger switched a tab");
+        fixture.axis(trigger, SDL_JOYSTICK_AXIS_MIN);
+        host::tick(false);
+    }
+    set_binding(Action::A, {Device::Button, SDL_CONTROLLER_BUTTON_LEFTSHOULDER});
+    fixture.button(0, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, true);
+    host::tick(false);
+    const auto select = host::take_render_input();
+    require(select.snapshot->gamepad.actions == menu_bit(Action::A) &&
+        select.pad_presses == menu_bit(Action::A), "Custom Select also switched tabs");
+    fixture.button(0, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, false);
+    fixture.focus();
+    const auto n64 = create(ControllerType::N64);
+    host::Request stale{};
+    stale.kind = host::RequestKind::CreateProfile;
+    stale.controller = instance;
+    stale.expected_profile = dualsense;
+    stale.value = int(ControllerType::Xbox);
+    require(host::enqueue(stale), "Could not queue a stale layout request");
+    host::tick(false);
+    require(active_controller_profile() == n64, "Delayed layout request switched a different profile");
+    const auto state = fixture.snapshot();
+    require(get_binding(Action::Menu, Device::Button).code == -1 && get_modifier_binding().code == -1 &&
+        get_binding(Action::B, Device::Button).code == SDL_CONTROLLER_BUTTON_B &&
+        get_binding(Action::L, Device::Button).code == SDL_CONTROLLER_BUTTON_LEFTSHOULDER &&
+        std::any_of(state->controllers.begin(), state->controllers.end(),
+            [](const auto& pad) { return pad.selected && pad.needs_menu_chord; }),
+        "An adapter with SDL Back did not get the N64 shortcut choice");
+    fixture.button(0, SDL_CONTROLLER_BUTTON_BACK, true);
+    fixture.button(0, SDL_CONTROLLER_BUTTON_BACK, false);
+    host::tick(false);
+    require(host::menu_open(), "Unbound N64 Menu still responded to Back");
+    host::Request chord{};
+    chord.kind = host::RequestKind::MenuChord;
+    chord.controller = instance;
+    chord.expected_profile = n64;
+    chord.value = 1;
+    require(host::enqueue(chord), "Shortcut request failed");
+    host::tick(false);
+    require(fixture.snapshot()->menu_shortcut && get_modifier_binding().code == -1 &&
+        get_binding(Action::Menu, Device::Button, BindingLayer::Modified, 0).code == -1 &&
+        get_binding(Action::Start, Device::Button).code == SDL_CONTROLLER_BUTTON_START,
+        "Optional L + Start was not installed separately");
+    // USB adapter: physical Start arrives as Guide. The SDL Start input is C-Up.
+    set_binding(Action::Start, {Device::Button, SDL_CONTROLLER_BUTTON_GUIDE});
+    set_binding(Action::CUp, {Device::Button, SDL_CONTROLLER_BUTTON_START});
+    tooie::input::host().set_menu_open(false);
+    host::tick(true);
+    fixture.button(0, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, true);
+    fixture.button(0, SDL_CONTROLLER_BUTTON_START, true);
+    require(!host::menu_open() && (host::tick(true).physical.buttons & 0x0008),
+        "Adapter C-Up opened Settings instead of remaining C-Up");
+    fixture.button(0, SDL_CONTROLLER_BUTTON_START, false);
+    fixture.button(0, SDL_CONTROLLER_BUTTON_GUIDE, true);
+    require(host::menu_open(), "N64 shortcut lost the active Start after remapping it to Guide");
+    host::tick(true);
+    require(host::menu_open(), "Polling toggled the N64 shortcut a second time");
+    fixture.button(0, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, false);
+    SDL_Delay(270); // SDL delays short Guide releases.
+    fixture.button(0, SDL_CONTROLLER_BUTTON_GUIDE, false);
+    host::tick(false);
+    const auto second = create(ControllerType::N64);
+    require(second != n64 && !menu_shortcut_enabled() && select_controller_profile(n64) &&
+        menu_shortcut_enabled(), "New layout overwrote an older profile");
+    reset_active_controller_profile();
+    require(!menu_shortcut_enabled() && get_modifier_binding().code == -1 && get_binding(Action::Menu, Device::Button).code == -1 &&
+        selected_controller_layout() == ControllerType::N64, "Reset did not use this profile's layout");
+    require(select_controller_profile(dualsense) && selected_controller_type() == ControllerType::DualSense &&
+        get_binding(Action::A, Device::Button).code == SDL_CONTROLLER_BUTTON_LEFTSHOULDER,
+        "Selecting the previous template lost its customized binding");
+    require(select_controller_profile(previous) && controller_codes() == saved && keyboard_codes() == keys &&
+        delete_controller_profile(dualsense) && delete_controller_profile(n64) && delete_controller_profile(second),
+        "Creating profiles changed the original bindings");
+}
+
+void check_menu_remap(Fixture& fixture) {
+    using namespace tooie::input;
+    const auto previous = active_controller_profile();
+    require(create_profile_from_layout(ControllerType::N64), "Could not create N64 menu remapping fixture");
+    const auto profile = active_controller_profile();
+    reset_active_controller_profile();
+    tooie::input::host().set_menu_open(true);
+    host::tick(false);
+    const auto record = [&](Action action, SDL_GameControllerButton button) {
+        fixture.capture(action);
+        fixture.button(0, button, true);
+        fixture.button(0, button, false);
+        host::tick(false);
+        fixture.finish_capture();
+    };
+    const auto tap = [&](SDL_GameControllerButton button) {
+        fixture.button(0, button, true);
+        fixture.button(0, button, false);
+        host::tick(false);
+        return host::take_render_input().pad_presses;
+    };
+    // An N64 layout starts with B on SDL B. After the first edit both
+    // actions share B. Keep Select usable to finish changing the second row.
+    set_binding(Action::B, {Device::Button, SDL_CONTROLLER_BUTTON_B});
+    record(Action::A, SDL_CONTROLLER_BUTTON_B);
+    require(tap(SDL_CONTROLLER_BUTTON_B) == menu_bit(Action::A),
+        "Changing A first made it impossible to edit B");
+    record(Action::B, SDL_CONTROLLER_BUTTON_A);
+    require(get_binding(Action::A, Device::Button).code == SDL_CONTROLLER_BUTTON_B &&
+        get_binding(Action::B, Device::Button).code == SDL_CONTROLLER_BUTTON_A, "Swap was not saved");
+    require(tap(SDL_CONTROLLER_BUTTON_B) == menu_bit(Action::A),
+        "Short press of the new A still went Back instead of selecting");
+    fixture.button(0, SDL_CONTROLLER_BUTTON_A, true);
+    host::tick(false);
+    require(fixture.snapshot()->gamepad.actions == menu_bit(Action::B),
+        "Holding the new B still selected instead of going Back");
+    fixture.button(0, SDL_CONTROLLER_BUTTON_A, false);
+    host::tick(false);
+
+    record(Action::L, SDL_CONTROLLER_BUTTON_Y);
+    require(tap(SDL_CONTROLLER_BUTTON_B) == menu_bit(Action::A) &&
+        tap(SDL_CONTROLLER_BUTTON_A) == menu_bit(Action::B),
+        "Recording a shoulder changed the current A/B mapping");
+    set_binding(Action::R, {Device::Button, -1});
+    set_binding(Action::R, {Device::AxisPositive, SDL_CONTROLLER_AXIS_TRIGGERLEFT});
+    set_binding(Action::DUp, {Device::Button, SDL_CONTROLLER_BUTTON_DPAD_DOWN});
+    set_binding(Action::DDown, {Device::Button, SDL_CONTROLLER_BUTTON_DPAD_UP});
+    set_binding(Action::MoveLeft, {Device::AxisNegative, -1});
+    set_binding(Action::MoveRight, {Device::AxisPositive, -1});
+    set_binding(Action::MoveLeft, {Device::AxisPositive, SDL_CONTROLLER_AXIS_RIGHTX});
+    set_binding(Action::MoveRight, {Device::AxisNegative, SDL_CONTROLLER_AXIS_RIGHTX});
+    set_binding(Action::A, {Device::Button, SDL_CONTROLLER_BUTTON_LEFTSHOULDER}, 1);
+    set_binding(Action::Menu, {Device::Button, SDL_CONTROLLER_BUTTON_RIGHTSTICK});
+    set_modifier_binding({Device::Button, SDL_CONTROLLER_BUTTON_LEFTSTICK});
+    set_binding(Action::R, {Device::Button, SDL_CONTROLLER_BUTTON_Y}, BindingLayer::Modified, 0);
+    host::tick(false);
+    require(tap(SDL_CONTROLLER_BUTTON_Y) == menu_bit(Action::L) &&
+        tap(SDL_CONTROLLER_BUTTON_LEFTSHOULDER) == menu_bit(Action::A) &&
+        tap(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) == 0 && tap(SDL_CONTROLLER_BUTTON_BACK) == 0,
+        "Secondary Select or custom tabs still used a fixed shortcut");
+    fixture.button(0, SDL_CONTROLLER_BUTTON_LEFTSTICK, true);
+    require(tap(SDL_CONTROLLER_BUTTON_Y) == menu_bit(Action::R),
+        "Menu chord also used the unmodified tab");
+    fixture.button(0, SDL_CONTROLLER_BUTTON_LEFTSTICK, false);
+    fixture.button(0, SDL_CONTROLLER_BUTTON_Y, true);
+    fixture.button(0, SDL_CONTROLLER_BUTTON_LEFTSTICK, true);
+    fixture.button(0, SDL_CONTROLLER_BUTTON_Y, false);
+    fixture.button(0, SDL_CONTROLLER_BUTTON_LEFTSTICK, false);
+    host::tick(false);
+    require(host::take_render_input().pad_presses == menu_bit(Action::R),
+        "Pressing the modifier last sent both tab directions");
+    fixture.trigger(true);
+    host::tick(false);
+    require(fixture.snapshot()->gamepad.actions == 0, "Unassigned right trigger moved a tab");
+    fixture.trigger(false);
+    fixture.axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, SDL_JOYSTICK_AXIS_MAX);
+    host::tick(false);
+    require(fixture.snapshot()->gamepad.actions == menu_bit(Action::R), "Mapped trigger missed its tab");
+    fixture.axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, SDL_JOYSTICK_AXIS_MIN);
+    host::tick(false);
+    host::take_render_input();
+    fixture.axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, SDL_JOYSTICK_AXIS_MAX);
+    fixture.axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, SDL_JOYSTICK_AXIS_MIN);
+    host::tick(false);
+    require(host::take_render_input().pad_presses == menu_bit(Action::R), "Quick mapped trigger press was lost");
+    require(tap(SDL_CONTROLLER_BUTTON_DPAD_UP) == menu_bit(Action::DDown),
+        "D-pad navigation ignored remapped Down");
+    fixture.axis(SDL_CONTROLLER_AXIS_RIGHTX, 30000);
+    host::tick(false);
+    require(fixture.snapshot()->gamepad.move_x < -.5f, "Menu ignored reversed right-stick movement");
+    fixture.axis(SDL_CONTROLLER_AXIS_RIGHTX, 0);
+    fixture.axis(SDL_CONTROLLER_AXIS_LEFTX, 30000);
+    host::tick(false);
+    require(fixture.snapshot()->gamepad.move_x == 0, "Former movement axis still navigated");
+    fixture.axis(SDL_CONTROLLER_AXIS_LEFTX, 0);
+    tap(SDL_CONTROLLER_BUTTON_RIGHTSTICK);
+    require(!host::menu_open(), "Mapped Menu did not close Settings");
+
+    host::shutdown();
+    host::initialize(fixture.window, fixture.profile, true);
+    host::publish_ready(true);
+    fixture.focus();
+    host::set_launcher_active(true);
+    host::tick(false);
+    require(active_controller_profile() == profile && selected_controller_layout() == ControllerType::N64 &&
+        tap(SDL_CONTROLLER_BUTTON_Y) == menu_bit(Action::L) &&
+        tap(SDL_CONTROLLER_BUTTON_B) == menu_bit(Action::A) &&
+        tap(SDL_CONTROLLER_BUTTON_A) == menu_bit(Action::B) &&
+        tap(SDL_CONTROLLER_BUTTON_DPAD_DOWN) == menu_bit(Action::DUp),
+        "Launcher lost the saved profile on restart");
+    fixture.button(0, SDL_CONTROLLER_BUTTON_B, true);
+    host::tick(false);
+    require(fixture.snapshot()->gamepad.actions == menu_bit(Action::A),
+        "Held launcher Select used the old binding");
+    require(select_controller_profile(previous), "Could not switch back while Select was held");
+    host::tick(false);
+    require(fixture.snapshot()->gamepad.actions == 0, "Held Select changed role at profile switch");
+    fixture.button(0, SDL_CONTROLLER_BUTTON_B, false);
+    host::tick(false);
+    host::set_launcher_active(false);
+    host::note_game_started();
+    require(delete_controller_profile(profile),
+        "Menu remapping fixture cleanup failed");
+    host::request_close();
+    host::tick(true);
+    host::tick(true);
+}
+
 void check_menu_chord(Fixture& fixture) {
     using namespace tooie::input;
     const auto original_profile = active_controller_profile();
@@ -1824,6 +2261,7 @@ void check_menu_chord(Fixture& fixture) {
     const std::string profile = "Menu chord fixture";
     require(create_controller_profile(profile), "chord fixture profile creation failed");
     set_binding(Action::Start, {Device::Button, SDL_CONTROLLER_BUTTON_START}, 0);
+    set_binding(Action::L, {Device::Button, SDL_CONTROLLER_BUTTON_LEFTSHOULDER}, 0);
     set_binding(Action::Menu, {Device::Button, SDL_CONTROLLER_BUTTON_BACK}, 0);
     set_binding(Action::Menu, {Device::Button, SDL_CONTROLLER_BUTTON_Y}, BindingLayer::Modified, 1);
     set_binding(Action::CLeft, {Device::Button, SDL_CONTROLLER_BUTTON_X}, BindingLayer::Modified, 1);
@@ -1856,10 +2294,11 @@ void check_menu_chord(Fixture& fixture) {
     require(get_modifier_binding().code == SDL_CONTROLLER_BUTTON_LEFTSHOULDER,
         "modifier changed during binding capture");
     fixture.button(0, SDL_CONTROLLER_BUTTON_START, true); host::tick(false);
+    fixture.button(0, SDL_CONTROLLER_BUTTON_START, false);
+    fixture.finish_capture();
     require(!capture_active() && get_binding(Action::Menu, Device::Button, BindingLayer::Modified, 0).code ==
         SDL_CONTROLLER_BUTTON_START && get_binding(Action::Start, Device::Button, 0).code == SDL_CONTROLLER_BUTTON_START,
         "modified Menu capture changed base Start or missed the second control");
-    fixture.button(0, SDL_CONTROLLER_BUTTON_START, false); fixture.cooldown();
 
     set_binding(Action::Menu, {Device::Keyboard, SDL_SCANCODE_F9}, 0);
     const auto saved = tooie::frontend::settings::get_string("tooie_input_profiles_v1", "");
@@ -1894,7 +2333,18 @@ void check_menu_chord(Fixture& fixture) {
     require(host::menu_open(), "modifier-first chord did not open Menu");
     host::tick(true);
     require(host::menu_open(), "held Menu chord toggled twice");
+    require(fixture.snapshot()->gamepad.actions == 0, "Held Menu chord also moved a tab");
     fixture.button(0, SDL_CONTROLLER_BUTTON_START, false);
+    host::tick(false);
+    require(fixture.snapshot()->gamepad.actions == 0, "Releasing Start leaked L into menu navigation");
+    fixture.button(0, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, false); host::tick(false);
+    fixture.button(0, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, true); host::tick(false);
+    require(fixture.snapshot()->gamepad.actions == 0, "Modifier-only L navigated a tab on its own");
+    fixture.button(0, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, false); host::tick(false);
+    set_modifier_solo_behavior(ModifierSoloBehavior::PassThrough);
+    fixture.button(0, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, true); host::tick(false);
+    require(fixture.snapshot()->gamepad.actions == menu_bit(Action::L),
+        "A fresh pass-through L press did not navigate after Menu chord release");
     fixture.button(0, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, false); host::tick(false);
     host::request_close(); host::tick(true); host::tick(true);
     fixture.button(0, SDL_CONTROLLER_BUTTON_START, true);
@@ -1926,6 +2376,9 @@ int main() {
     try {
         Fixture fixture;
         fixture.setup();
+        check_launcher_taps(fixture);
+        check_binding_dialog(fixture);
+        check_write_notice(fixture);
         check_legacy_input_bounds(fixture);
         check_legacy_guid_bounds(fixture);
         check_music_volume(fixture);
@@ -1934,7 +2387,7 @@ int main() {
         check_rumble(fixture);
         check_settings_string_roundtrip(fixture);
         check_clear_and_profile_roundtrip(fixture);
-        check_direct_c_profile(fixture);
+        check_profile_limit(fixture);
         check_profile_integer_bounds(fixture);
         check_profile_preservation(fixture);
         check_capture_profile_gate(fixture);
@@ -1989,16 +2442,16 @@ int main() {
         fast_forward_key.key.keysym.sym = SDLK_F6;
         host::handle_event(fast_forward_key);
         host::tick(false);
+        fast_forward_key.type = SDL_KEYUP;
+        fast_forward_key.key.state = SDL_RELEASED;
+        host::handle_event(fast_forward_key);
+        fixture.finish_capture();
         require(!fixture.snapshot()->capture.active &&
             tooie::input::get_binding(Action::FastForward,Device::Keyboard,0).code==SDL_SCANCODE_F6 &&
             fixture.snapshot()->fast_forward.keyboard[0]==tooie::input::binding_label({Device::Keyboard,SDL_SCANCODE_F6}) &&
             tooie::input::get_binding(Action::A,Device::Keyboard,1).code==SDL_SCANCODE_Y &&
             fixture.snapshot()->bindings.size()==unsigned(Action::Menu)+1,
             "F6 capture/snapshot reset another binding or exposed hidden action rows");
-        fast_forward_key.type = SDL_KEYUP;
-        fast_forward_key.key.state = SDL_RELEASED;
-        host::handle_event(fast_forward_key);
-        fixture.cooldown();
         tooie::input::set_binding(Action::A, {Device::Keyboard, -1}, 1);
 
         tooie::widescreen::configure_profile(true);
@@ -2025,29 +2478,28 @@ int main() {
         host::tick(false);
         require(fixture.snapshot()->capture.active && !fixture.snapshot()->capture.arming,
             "neutral selected controller did not arm Z capture");
-        // SDL transport remains enabled, but real mapper focus policy must
-        // reject selected-pad capture while our admitted focus is absent.
+        // Only the selected pad may record in a background menu. No
+        // foreground typing or foreign joystick should reach the binding.
         fixture.focus(false);
-        fixture.button(0, SDL_CONTROLLER_BUTTON_X, true);
-        const auto unfocused_capture = host::tick(true);
-        require(!unfocused_capture.focused && !unfocused_capture.physical_admitted &&
-            !unfocused_capture.physical.nonneutral() && fixture.snapshot()->capture.active,
-            "unfocused selected press completed capture");
-        fixture.button(0, SDL_CONTROLLER_BUTTON_X, false);
-        fixture.focus(true);
-        host::tick(false);
         fixture.button(1, SDL_CONTROLLER_BUTTON_X, true);
         require(!host::tick(false).physical.nonneutral() && fixture.snapshot()->capture.active,
             "foreign controller stole Z capture or leaked input");
         fixture.button(1, SDL_CONTROLLER_BUTTON_X, false);
         fixture.button(0, SDL_CONTROLLER_BUTTON_X, true);
-        host::tick(false);
-        require(!fixture.snapshot()->capture.active, "selected controller did not finish Z capture");
-        require(tooie::input::get_binding(Action::Z, Device::Button, 0).code == SDL_CONTROLLER_BUTTON_X &&
+        const auto unfocused_capture = host::tick(true);
+        require(!unfocused_capture.focused && !unfocused_capture.physical_admitted &&
+            !unfocused_capture.physical.nonneutral() && !fixture.snapshot()->capture.active &&
+            tooie::input::get_binding(Action::Z, Device::Button, 0).code == SDL_CONTROLLER_BUTTON_X &&
             tooie::input::get_binding(Action::Z, Device::AxisPositive, 0).code == -1,
-            "Z selected button did not replace default trigger");
+            "Background pad press did not immediately replace the old trigger");
         fixture.button(0, SDL_CONTROLLER_BUTTON_X, false);
         fixture.cooldown();
+        host::Request foreign_key{};
+        foreign_key.kind = host::RequestKind::Capture;
+        foreign_key.device = Device::Keyboard;
+        require(host::enqueue(foreign_key), "Keyboard request not queued");
+        host::tick(false);
+        require(!fixture.snapshot()->capture.active, "Unfocused keyboard could record another app's input");
 
         // B: A controller-row request discovers an axis as well as a button.
         fixture.capture(Action::Start);
@@ -2055,10 +2507,12 @@ int main() {
             "neutral controller did not arm Start capture");
         fixture.trigger(true);
         host::tick(false);
-        require(!fixture.snapshot()->capture.active, "selected trigger did not finish Start capture");
-        check_bindings();
         fixture.trigger(false);
-        fixture.cooldown();
+        fixture.finish_capture();
+        require(!fixture.snapshot()->capture.active, "selected trigger did not finish Start capture");
+        fixture.focus();
+        host::tick(false);
+        check_bindings();
 
         // C: Publish real gameplay bits after the host relinquishes the menu.
         host::request_close();
@@ -2080,6 +2534,8 @@ int main() {
         require((host::tick(true).physical.buttons & 0x1000) == 0, "old START button still published Start gameplay bit");
         fixture.button(0, SDL_CONTROLLER_BUTTON_START, false);
 
+        check_layout_creation(fixture);
+        check_menu_remap(fixture);
         check_menu_chord(fixture);
 
         // C2: Exercise the final Player admission too, not just mapper output.
@@ -2097,6 +2553,32 @@ int main() {
             "foreground synthetic keyboard state did not map");
         fixture.focus(false);
         require(!delivered().nonneutral(), "background keyboard leaked through Player");
+        // SDL's generic virtual mapping may omit the DualSense touchpad.
+        if (!SDL_GameControllerHasButton(fixture.controllers[0], SDL_CONTROLLER_BUTTON_TOUCHPAD)) {
+            auto* raw_map = SDL_GameControllerMapping(fixture.controllers[0]);
+            require(raw_map != nullptr, "Missing SDL fixture mapping");
+            std::string mapping(raw_map);
+            SDL_free(raw_map);
+            mapping += ",touchpad:b20,";
+            require(SDL_GameControllerAddMapping(mapping.c_str()) >= 0, "Could not map virtual touchpad");
+        }
+        const auto saved_fast = tooie::input::get_binding(Action::FastForward, Device::Button);
+        tooie::input::set_binding(Action::FastForward, {Device::Button, SDL_CONTROLLER_BUTTON_TOUCHPAD});
+        fixture_keys[SDL_SCANCODE_F6] = 1;
+        host::tick(true);
+        require(!tooie::timing::fast_forward_held(), "Background F6 affected the game");
+        fixture.button(0, SDL_CONTROLLER_BUTTON_TOUCHPAD, true);
+        host::tick(true);
+        require(tooie::timing::fast_forward_held(), "Background touchpad did not engage fast-forward");
+        fixture.focus(true);
+        host::tick(true);
+        require(tooie::timing::fast_forward_held(), "Focus gain suppressed an active controller hold");
+        fixture.button(0, SDL_CONTROLLER_BUTTON_TOUCHPAD, false);
+        host::tick(true);
+        require(!tooie::timing::fast_forward_held(), "Background fast-forward stuck after release");
+        fixture_keys[SDL_SCANCODE_F6] = 0;
+        fixture.focus(false);
+        tooie::input::set_binding(Action::FastForward, saved_fast);
         fixture.button(1, SDL_CONTROLLER_BUTTON_A, true);
         require(!delivered().nonneutral(), "foreign background controller leaked through Player");
         fixture.button(1, SDL_CONTROLLER_BUTTON_A, false);
@@ -2109,7 +2591,7 @@ int main() {
             "selected held background controller neutralized by Player");
         require(!fixture.snapshot()->gamepad.connected, "background pad reached menu navigation");
         fixture.button(0, SDL_CONTROLLER_BUTTON_BACK, true);
-        require(!host::menu_open(), "background controller opened menu");
+        require(host::menu_open(), "background controller did not open menu");
         fixture.button(0, SDL_CONTROLLER_BUTTON_BACK, false);
         host::take_render_input();
         fixture.f4();
@@ -2121,6 +2603,9 @@ int main() {
         require(host::take_render_input().events.empty() &&
             fixture.log().find("issue-marker seq=") == std::string::npos,
             "background keyboard/text/mouse activity reached menu or marker");
+        fixture.button(0, SDL_CONTROLLER_BUTTON_BACK, true);
+        fixture.button(0, SDL_CONTROLLER_BUTTON_BACK, false);
+        require(!host::menu_open(), "background controller did not close menu");
         fixture.focus(true);
         require((delivered().buttons & 0x8000) != 0 && delivered().x > 0 && delivered().y == 0,
             "focus regain suppressed pad or admitted held keyboard movement");
@@ -2134,14 +2619,26 @@ int main() {
         fixture.button(0, SDL_CONTROLLER_BUTTON_A, false);
         require((delivered().buttons & 0x8000) != 0 && !delivered().nonneutral(),
             "short background press/release edge lost or stuck");
-        fixture.focus(true);
-        tooie::input::host().set_menu_open(true);
+        const auto old_menu_axis = tooie::input::get_binding(Action::Menu, Device::AxisPositive, 1);
+        tooie::input::set_binding(Action::Menu, {Device::AxisPositive, SDL_CONTROLLER_AXIS_LEFTY}, 1);
+        fixture.axis(SDL_CONTROLLER_AXIS_LEFTY, 30000);
         host::tick(true);
-        fixture.focus(false);
+        host::tick(true);
+        require(host::menu_open() && fixture.snapshot()->gamepad.move_y == 0,
+                "opening stick leaked a background menu step");
+        fixture.axis(SDL_CONTROLLER_AXIS_LEFTY, 0);
+        host::tick(true);
+        tooie::input::set_binding(Action::Menu, old_menu_axis, 1);
+        fixture.button(0, SDL_CONTROLLER_BUTTON_DPAD_DOWN, true);
+        fixture.button(0, SDL_CONTROLLER_BUTTON_DPAD_DOWN, false);
+        host::tick(true);
+        require(host::take_render_input().pad_presses & tooie::input::menu_bit(Action::DDown),
+            "background menu lost a short D-pad press");
         fixture.button(0, SDL_CONTROLLER_BUTTON_A, true);
         const auto unfocused_menu = host::tick(true);
         require(!unfocused_menu.physical.nonneutral() && !unfocused_menu.physical_admitted &&
-            !fixture.snapshot()->gamepad.connected, "unfocused open menu admitted gameplay/navigation");
+            fixture.snapshot()->gamepad.connected && (fixture.snapshot()->gamepad.actions & 1),
+            "background menu lost navigation or admitted gameplay");
         fixture.button(0, SDL_CONTROLLER_BUTTON_A, false);
         host::request_close(); host::tick(true);
         fixture.button(0, SDL_CONTROLLER_BUTTON_A, true);
@@ -2154,6 +2651,14 @@ int main() {
         check_modern_aim(fixture);
 
         // D: Re-read real on-disk settings; no fake settings store or host adapter.
+        const auto prior_profile = tooie::input::active_controller_profile();
+        require(tooie::input::create_profile_from_layout(tooie::input::ControllerType::N64),
+            "Could not create a restartable N64 profile");
+        const auto usb_profile = tooie::input::active_controller_profile();
+        tooie::input::set_binding(Action::Start, {Device::Button, SDL_CONTROLLER_BUTTON_GUIDE});
+        tooie::input::set_modifier_binding({Device::Button, SDL_CONTROLLER_BUTTON_X});
+        tooie::input::set_menu_shortcut(true);
+        require(tooie::input::select_controller_profile(prior_profile), "Could not restore the startup profile");
         if (!tooie::frontend::settings::flush()) {
             std::string diagnostic = "binding settings flush failed; profile=" + fixture.profile.string() +
                 "; recovery=" + std::string(tooie::frontend::settings::recovery_notice());
@@ -2177,6 +2682,15 @@ int main() {
         fixture.focus();
         require(tooie::input::selected_controller_instance() == SDL_JoystickInstanceID(fixture.pads[0]),
             "selected controller identity did not survive host restart");
+        require(tooie::input::active_controller_profile() == prior_profile &&
+            tooie::input::select_controller_profile(usb_profile) &&
+            tooie::input::menu_shortcut_enabled() &&
+            tooie::input::get_binding(Action::Start, Device::Button).code == SDL_CONTROLLER_BUTTON_GUIDE &&
+            tooie::input::get_modifier_binding().code == SDL_CONTROLLER_BUTTON_X,
+            "Shortcut or independent bindings lost after restart");
+        require(tooie::input::select_controller_profile(prior_profile) &&
+            !tooie::input::menu_shortcut_enabled() && tooie::input::delete_controller_profile(usb_profile),
+            "Shortcut migrated to a different profile");
         check_bindings();
 
         // E: F4 uses the real host path, including binding/capture precedence.
@@ -2249,7 +2763,9 @@ int main() {
         require(fixture.log().find("issue-marker disabled:") == std::string::npos,
             "F4 marker ran during capture cooldown");
         fixture.f4(KMOD_NONE, 0, SDL_KEYUP);
-        fixture.cooldown();
+        fixture.finish_capture();
+        require(tooie::input::get_binding(Action::A, Device::Keyboard, 1).code == SDL_SCANCODE_F4,
+            "Recorded F4 binding was not applied");
         host::request_close();
         host::note_game_started();
         host::tick(true); // Complete the neutral menu-to-game handoff first.
@@ -2298,8 +2814,111 @@ int main() {
         };
         const auto* actions = tooie::input::host().product;
         require(actions && actions->set_fast_forward_held &&
-            !actions->dispatch && !actions->set_fast_forward_rate,
-            "player offered unrelated product utilities");
+            actions->dispatch && !actions->set_fast_forward_rate,
+            "player Details or 2x action route missing");
+        actions->dispatch(Action::SaveProgress);
+        require(!tooie::input::consume_diagnostics_toggle(), "unrelated action toggled Details");
+        actions->dispatch(Action::Diagnostics);
+        require(tooie::input::consume_diagnostics_toggle(), "Details action did not reach host");
+        SDL_Event details_key{};
+        details_key.type = SDL_KEYDOWN;
+        details_key.key.windowID = SDL_GetWindowID(fixture.window);
+        details_key.key.state = SDL_PRESSED;
+        details_key.key.keysym.sym = SDLK_F3;
+        details_key.key.keysym.scancode = SDL_SCANCODE_F3;
+        host::handle_event(details_key);
+        host::tick(true);
+        require(fixture.snapshot()->details && host::details::requested(),
+            "F3 did not request Details through the mapper");
+        const auto first_visible = host::details::requested();
+        host::request_open();
+        host::tick(true);
+        require(fixture.snapshot()->menu && !host::details::requested(), "Settings retained player sample demand");
+        host::request_close();
+        host::tick(true);
+        require(host::details::requested() && host::details::requested() != first_visible,
+            "Details resumed with the old visible interval");
+        details_key.key.repeat = 1;
+        host::handle_event(details_key);
+        host::tick(true);
+        require(fixture.snapshot()->details, "F3 key repeat toggled Details");
+        details_key.type = SDL_KEYUP;
+        details_key.key.repeat = 0;
+        host::handle_event(details_key);
+        fixture.focus(false);
+        details_key.type = SDL_KEYDOWN;
+        host::handle_event(details_key);
+        host::tick(true);
+        require(fixture.snapshot()->details, "Unfocused F3 toggled Details");
+        fixture.focus();
+        host::tick(true);
+        details_key.type = SDL_KEYUP;
+        host::handle_event(details_key);
+        host::set_launcher_active(true);
+        host::tick(false);
+        require(fixture.snapshot()->launcher && !host::details::requested(),
+            "Launcher ownership or Details suspension was not published");
+        fixture.focus(false);
+        fixture.button(0, SDL_CONTROLLER_BUTTON_DPAD_DOWN, true);
+        host::tick(false);
+        require(!fixture.snapshot()->focused && fixture.snapshot()->gamepad.connected &&
+            (fixture.snapshot()->gamepad.actions & tooie::input::menu_bit(Action::DDown)),
+            "Unfocused launcher discarded selected controller navigation");
+        fixture.button(0, SDL_CONTROLLER_BUTTON_DPAD_DOWN, false);
+        host::tick(false);
+        require(fixture.snapshot()->gamepad.actions == 0,
+            "Unfocused launcher retained released controller button");
+        fixture.button(1, SDL_CONTROLLER_BUTTON_B, true);
+        fixture.button(1, SDL_CONTROLLER_BUTTON_B, false);
+        fixture.button(0, SDL_CONTROLLER_BUTTON_DPAD_UP, true);
+        fixture.button(0, SDL_CONTROLLER_BUTTON_DPAD_UP, false);
+        host::tick(false); host::tick(false);
+        require(host::take_render_input().pad_presses == tooie::input::menu_bit(Action::DUp) &&
+            host::take_render_input().pad_presses == 0,
+            "Short selected-pad tap was lost, replayed or included a second pad");
+        host::request_open(); host::tick(false);
+        fixture.capture(Action::A);
+        require(host::menu_open() && fixture.snapshot()->capture.active && !fixture.snapshot()->capture.arming,
+            "Selected pad could not start recording in background launcher Settings");
+        host::request_close(); host::tick(false);
+        require(!fixture.snapshot()->capture.active && !tooie::input::input_suppressed(),
+            "Leaving the launcher editor kept recording active");
+        fixture.button(0, SDL_CONTROLLER_BUTTON_A, true);
+        fixture.axis(SDL_CONTROLLER_AXIS_LEFTX, 25000);
+        host::tick(false);
+        host::set_launcher_active(false);
+        for (int i = 0; i < 4; ++i)
+            require(!host::tick(true).physical.nonneutral(), "Held background Play input escaped after a tick");
+        require(fixture.snapshot()->has_launcher, "Play lost its path back to the launcher");
+        fixture.button(0, SDL_CONTROLLER_BUTTON_A, false);
+        fixture.axis(SDL_CONTROLLER_AXIS_LEFTX, 0);
+        host::tick(true);
+        fixture.button(0, SDL_CONTROLLER_BUTTON_A, true);
+        require((host::tick(true).physical.buttons & 0x8000) != 0, "Fresh background input missing after neutral");
+        fixture.button(0, SDL_CONTROLLER_BUTTON_A, false);
+        host::set_launcher_active(true);
+        host::tick(false);
+        fixture.focus(true);
+        host::request_open();
+        host::tick(false);
+        require(fixture.snapshot()->menu, "Launcher settings request did not open menu");
+        host::request_return_to_launcher();
+        const auto returned_to_launcher=host::tick(false);
+        require(!returned_to_launcher.quit && !fixture.snapshot()->menu && fixture.snapshot()->launcher,
+            "Return to launcher must close pregame settings without quitting");
+        require(!host::return_to_launcher_requested(), "Pregame return must not request a process restart");
+        host::request_close();
+        fixture_keys[SDL_SCANCODE_RETURN] = 1;
+        host::tick(false);
+        host::set_launcher_active(false);
+        require(host::tick(true).physical.buttons == 0, "Held Play input leaked into gameplay");
+        fixture_keys[SDL_SCANCODE_RETURN] = 0;
+        host::tick(true);
+        fixture_keys[SDL_SCANCODE_RETURN] = 1;
+        require((host::tick(true).physical.buttons & 0x1000) != 0,
+            "Released launcher input never recovered for gameplay");
+        fixture_keys[SDL_SCANCODE_RETURN] = 0;
+        host::tick(true);
         fast_key(false);
         tooie::frontend::settings::set_int("tooie_fast_forward_rate", 8);
         static std::atomic<int> f6_rate_notifications{0};
@@ -2454,6 +3073,15 @@ int main() {
         preference(host::Preference::MusicVolume,100);
         preference(host::Preference::NativeAspect,0);
         preference(host::Preference::TalonTrotToggle,0);
+        require(!host::latched_preferences().ordinary_camera, "camera should be off for a new profile");
+        preference(host::Preference::OrdinaryCamera, 1);
+        preference(host::Preference::OrdinaryCameraInvert, 3);
+        preference(host::Preference::CameraSensitivity, 10);
+        preference(host::Preference::CameraSensitivity, 11);
+        preference(host::Preference::CameraDeadzone, 8);
+        preference(host::Preference::CameraDeadzone, 100);
+        preference(host::Preference::OrdinaryCamera, 2);
+        preference(host::Preference::OrdinaryCameraInvert, -1);
         require(tooie::frontend::settings::flush(), "live preferences did not persist");
         host::shutdown();
         require(tooie::widescreen::live_widescreen_request()==-1, "shutdown retained live wide request");
@@ -2464,6 +3092,12 @@ int main() {
             "shutdown retained filtering requests");
         host::initialize(fixture.window,fixture.profile);
         require(tooie::widescreen::live_widescreen_request()==1, "persisted wide request missing on restart");
+        require(host::latched_preferences().ordinary_camera == 1 &&
+                host::latched_preferences().camera_sensitivity == 10 &&
+                host::latched_preferences().camera_deadzone == 8 &&
+                host::latched_preferences().ordinary_camera_invert == 3, "ordinary camera settings not retained");
+        preference(host::Preference::OrdinaryCamera, 0);
+        preference(host::Preference::OrdinaryCameraInvert, 0);
         preference(host::Preference::Wide,-1);
         require(host::requested_quiet_talon_trot() && host::requested_resolution()==8,
             "persisted preferences missing on restart");
@@ -2613,9 +3247,6 @@ int main() {
         host::Request no_controller_duplicate{};
         no_controller_duplicate.kind = host::RequestKind::DuplicateProfile;
         require(host::enqueue(no_controller_duplicate), "missing-controller duplicate request queue failed");
-        host::Request no_controller_direct_c{};
-        no_controller_direct_c.kind = host::RequestKind::CreateDirectCProfile;
-        require(host::enqueue(no_controller_direct_c), "missing-controller direct-C request queue failed");
         host::Request no_controller_labels{};
         no_controller_labels.kind = host::RequestKind::ControllerLabels;
         no_controller_labels.value = int(tooie::input::ControllerType::DualSense);
@@ -2629,6 +3260,63 @@ int main() {
             tooie::input::get_modifier_binding().device == disconnected_modifier.device &&
             tooie::input::get_modifier_binding().code == disconnected_modifier.code,
             "Clear/modifier/duplicate without a selected controller changed bindings or saved profiles");
+        // Exercise the production no-Back shortcut and a pending unplug on the second pad.
+        const auto remaining = SDL_JoystickInstanceID(fixture.pads[1]);
+        require(tooie::input::select_controller(remaining), "No-Back pad could not be selected");
+        tooie::input::set_binding(Action::L, {Device::Button, SDL_CONTROLLER_BUTTON_Y});
+        tooie::input::set_binding(Action::Start, {Device::Button, SDL_CONTROLLER_BUTTON_X});
+        host::tick(false);
+        const auto snapshot = fixture.snapshot();
+        require(std::any_of(snapshot->controllers.begin(), snapshot->controllers.end(),
+            [](const auto& pad) { return pad.selected && pad.needs_menu_chord; }),
+            "Pad with L and Start but no Back did not offer a shortcut");
+        host::Request chord{};
+        chord.kind = host::RequestKind::MenuChord;
+        chord.controller = remaining;
+        chord.value = 1;
+        chord.expected_profile = snapshot->active_profile;
+        require(host::enqueue(chord), "Shortcut request was refused");
+        host::tick(false);
+        require(tooie::input::menu_shortcut_enabled() &&
+            tooie::input::get_binding(Action::L, Device::Button).code == SDL_CONTROLLER_BUTTON_Y &&
+            tooie::input::get_binding(Action::Start, Device::Button).code == SDL_CONTROLLER_BUTTON_X &&
+            tooie::input::get_binding(Action::CLeft, Device::AxisNegative).code == SDL_CONTROLLER_AXIS_RIGHTX,
+            "No-Back shortcut ignored the current L/Start or replaced a binding");
+        fixture.capture(Action::Z);
+        require(fixture.snapshot()->capture.active, "Recording was not pending before unplug");
+        int remaining_index = -1;
+        for (int i = 0; i < SDL_NumJoysticks(); ++i)
+            if (SDL_JoystickGetDeviceInstanceID(i) == remaining) remaining_index = i;
+        require(remaining_index >= 0 && SDL_JoystickDetachVirtual(remaining_index) == 0, "Second detach failed");
+        fixture.drain();
+        host::tick(false);
+        require(!fixture.snapshot()->capture.active && !tooie::input::physical_controller(),
+            "Unplug retained a pending recording");
+        SDL_Event close{};
+        close.type = SDL_WINDOWEVENT;
+        close.window.windowID = SDL_GetWindowID(fixture.window);
+        close.window.event = SDL_WINDOWEVENT_CLOSE;
+        host::handle_event(close);
+        require(host::tick(true).quit, "Window close did not stop");
+        host::request_return_to_launcher();
+        require(host::tick(true).quit && !host::return_to_launcher_requested(),
+            "A late Return changed a window close into a restart");
+        host::shutdown();
+        host::initialize(fixture.window, fixture.profile, true);
+        host::request_return_to_launcher();
+        require(!host::return_to_launcher_requested(), "Renderer bypassed the SDL owner");
+        require(host::tick(true).quit && host::return_to_launcher_requested(),
+            "Return alone did not request a restart");
+        host::request_quit();
+        require(host::tick(true).quit && !host::return_to_launcher_requested(),
+            "Quit after Return still requested a restart");
+        host::shutdown();
+        host::initialize(fixture.window, fixture.profile, true);
+        host::request_return_to_launcher();
+        host::request_quit();
+        require(host::tick(true).quit && !host::return_to_launcher_requested(),
+            "Quit and Return in one tick still requested a restart");
+        check_report_controls(fixture);
         std::cout << "baseline input host A-G passed (virtual SDL controller; synthetic focus/keys; "
             "no native focus, keyboard-state or gameplay/hardware acceptance)\n";
         return 0;

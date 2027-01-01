@@ -1,4 +1,5 @@
 #include "devices.hpp"
+#include "game_test.hpp"
 #include "input.hpp"
 #include "librecomp/game.hpp"
 #include "librecomp/overlays.hpp"
@@ -12,6 +13,11 @@
 #include "save_persistence.hpp"
 #endif
 #include "player_startup.hpp"
+#include "state_mod.hpp"
+#include "frontend_config.hpp"
+#include "main/launcher_menu.hpp"
+#include "main/minimum_host.hpp"
+#include "main/platform_support.hpp"
 #include "player_version.hpp"
 #include "issue_evidence.hpp"
 #include "librecomp/mods.hpp"
@@ -25,6 +31,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 
@@ -82,6 +89,7 @@ Options player_options(const baseline::player::Arguments& arguments, const std::
     options.manual = arguments.seconds == 0;
     if (!options.manual) options.seconds = arguments.seconds;
     options.input_script = arguments.input_script;
+    if (arguments.game_rate == 2) options.render_mode = baseline::RenderMode::Display;
     options.report_at_script_end = arguments.report_at_script_end;
     // QA control only: an explicit API request replaces the default; without one it stays.
     if (arguments.api == baseline::player::Arguments::Api::D3D12) options.api = ultramodern::renderer::GraphicsApi::D3D12;
@@ -90,6 +98,27 @@ Options player_options(const baseline::player::Arguments& arguments, const std::
     baseline::input::require_script_bound(!options.input_script.empty(), !options.manual, options.manual);
     return options;
 }
+// Easy Setup reads this line to return the player to the ROM picker. The
+// ordinary import path also writes the selected ROM, so do not use it here.
+int check_setup_rom(const std::filesystem::path& rom) {
+    constexpr std::string_view supported_sha256 =
+        "9ec37fba6890362eba86fb855697a9cff1519275531b172083a1a6a045483583";
+    try {
+        if (!std::filesystem::is_regular_file(rom)) {
+            std::puts("wrong-input game Choose a readable Banjo-Tooie .z64 file.");
+        } else if (std::filesystem::file_size(rom) != 32u * 1024 * 1024) {
+            std::puts("wrong-input game The Banjo-Tooie USA 1.0 ROM must be exactly 32 MiB.");
+        } else if (tooie::platform::file_sha256(rom) != supported_sha256) {
+            std::puts("wrong-input game Choose an unmodified Banjo-Tooie USA 1.0 dump in big-endian .z64 format.");
+        } else {
+            return 0;
+        }
+    } catch (const std::exception&) {
+        std::puts("wrong-input game Could not read and verify this ROM. Check the file and its permissions.");
+    }
+    return 1;
+}
+
 std::string rom_problem(const std::filesystem::path& rom, std::u8string& game_id) {
     std::error_code error;
     const auto size = std::filesystem::file_size(rom, error);
@@ -99,46 +128,45 @@ std::string rom_problem(const std::filesystem::path& rom, std::u8string& game_id
     switch (recomp::select_rom(rom, game_id)) {
     case recomp::RomValidationError::Good: return {};
     case recomp::RomValidationError::FailedToOpen: return "The ROM file could not be read.";
+    case recomp::RomValidationError::FailedToStore:
+        return "The ROM could not be saved and verified. Check folder permissions and free disk space.";
     case recomp::RomValidationError::NotARom: return "This file is not an N64 ROM.";
     case recomp::RomValidationError::IncorrectVersion: return "This is a different version of Banjo-Tooie; Scurvy Dog Port needs the USA ROM.";
     case recomp::RomValidationError::IncorrectRom: return "This is not a Banjo-Tooie ROM.";
     default: return "This ROM is not supported.";
     }
 }
-// False only when the player cancels; the marked profile stays reusable.
-bool select_player_rom(const baseline::player::Arguments& arguments, std::u8string& game_id) {
-    recomp::check_all_stored_roms();
-    const bool rom_given_on_command_line = !arguments.rom.empty();
-    if (!rom_given_on_command_line && recomp::is_rom_valid(game_id)) return true;
+// Owned by main, inside the profile lifetime. Also used on an early startup
+// error. Unjoined runtime failures take the existing process-failure exits.
+struct SessionWriters {
+    bool devices_opening = false;
+    bool finished = false;
+    bool window_ok = true;
+    bool settings_saved = true;
+    bool packs_saved = true;
+    std::string pack_error;
 
-    // A command-line ROM is tried exactly once; only the picker path can repeat.
-    auto candidate = arguments.rom;
-    while (true) {
-        if (candidate.empty()) {
-            // Unattended QA never opens the picker.
-            if (arguments.qa) throw baseline::player::Failure("QA run has no valid stored ROM; pass --rom FILE.");
-            const auto picked = baseline::player::pick_rom();
-            if (!picked) return false;
-            candidate = *picked;
+    void finish() noexcept {
+        if (finished) return;
+        finished = true;
+        if (devices_opening) {
+            window_ok = baseline::close_devices(); // Stops input and flushes settings.
+            settings_saved = !tooie::frontend::settings::has_unsaved_changes();
         }
-
-        auto problem = rom_problem(candidate, game_id);
-        if (problem.empty()) {
-            recomp::check_all_stored_roms();
-            if (recomp::is_rom_valid(game_id)) {
-                std::fprintf(stderr, "player ROM accepted: %s\n", baseline::player::utf8(candidate).c_str());
-                return true;
-            }
-            problem = "The ROM was accepted but could not be copied into the profile folder. "
-                "Check free disk space and folder permissions.";
+        packs_saved = recomp::mods::finish_mod_writes(pack_error);
+        baseline::issue_evidence::stop();
+        if (const auto last = baseline::issue_evidence::poll()) {
+            std::fprintf(stderr, "baseline issue-report marker=%u success=%u file=%s bytes=%llu error=%s\n",
+                last->marker, unsigned(last->success), last->filename.c_str(),
+                static_cast<unsigned long long>(last->bytes), last->error.c_str());
         }
-        std::fprintf(stderr, "player ROM rejected: %s\n", problem.c_str());
-
-        if (rom_given_on_command_line) throw baseline::player::Failure(problem);
-        if (!baseline::player::ask_retry(problem + "\n\nChoose another file?")) return false;
-        candidate.clear();
     }
-}
+
+    ~SessionWriters() {
+        finish();
+        baseline::player::close_log();
+    }
+};
 // Main thread only, after terminal closure with the watchdog retired.
 void show_retained_error() noexcept {
     try {
@@ -172,31 +200,50 @@ void baseline::retain_terminal_error(const char* message) noexcept {
 int main(int argc, char** argv) {
     // Retain stock fatal diagnostics when stdout is redirected to a run receipt.
     std::setvbuf(stdout, nullptr, _IONBF, 0);
+    std::optional<baseline::player::Profile> locked_profile;
+    SessionWriters session;
     try {
-        // Zero-argument play or an explicit QA folder; the profile stays owned until exit.
 #ifdef _WIN32
-        const auto player_arguments = baseline::player::parse_arguments(baseline::player::command_line());
+        const auto arguments = baseline::player::command_line();
+        // Failed unattended requests must never bring up a usage dialog.
+        if (baseline::player::hidden_window_requested(arguments) ||
+            (!arguments.empty() && arguments.front().starts_with(L"--check-rom=")))
+            baseline::player::set_log_only_errors();
+        const auto player_arguments = baseline::player::parse_arguments(arguments);
 #else
         const auto player_arguments = baseline::player::parse_arguments(baseline::player::command_line(argc, argv));
 #endif
+        if (player_arguments.check_rom) return check_setup_rom(player_arguments.rom);
         // Unattended QA reports every later failure in the log and exit code, never a dialog.
         if (player_arguments.qa) baseline::player::set_log_only_errors();
-        auto profile_root = player_arguments.profile;
+        using baseline::player::Location;
+        const auto location = player_arguments.qa
+            ? baseline::player::ProfileLocation{Location::Qa, player_arguments.profile}
+            : baseline::player::choose_location(player_arguments, tooie::platform::executable_path(),
+                baseline::player::managed_data_path());
         std::string migration_note;
-        if (profile_root.empty()) {
-            // Normal play only: copy the Alpha 4 default profile before its successor exists.
-            profile_root = baseline::player::default_profile_root();
-            migration_note = baseline::player::migrate_profile(baseline::player::previous_profile_root(), profile_root).note;
+        if (location.kind == Location::Default && player_arguments.return_identity.empty()) {
+            migration_note = baseline::player::migrate_profile(
+                baseline::player::previous_profile_root(), location.root).note;
         }
-        const auto player_profile = baseline::player::Profile::acquire(profile_root);
+        if (player_arguments.game_hidden) {
+            const char* display = std::getenv("TOOIE_REQUIRED_DISPLAY_NAME");
+            if (display && std::string_view(display) != "\\\\.\\DISPLAY2")
+                throw baseline::player::Failure("Only DISPLAY2 can be requested explicitly.");
+            if (!std::filesystem::is_directory(location.root) || !std::filesystem::is_empty(location.root))
+                throw baseline::player::Failure("Hidden tests need an empty QA profile.");
+        }
+        const auto& player_profile = locked_profile.emplace(baseline::player::Profile::acquire(
+            location.root, location.kind, player_arguments.return_identity));
+        if (player_arguments.direct_play)
+            baseline::player::check_direct_rom(player_arguments.rom, player_profile.storage());
         baseline::player::open_log(player_profile.root());
-        // Reports belong beside player.log, not in the nested settings directory.
-        baseline::issue_evidence::start(player_profile.root(), baseline::player::build::version);
-        struct DiagnosticLifetime {
-            ~DiagnosticLifetime() { baseline::issue_evidence::stop(); }
-        } diagnostic_lifetime;
+        baseline::issue_evidence::start(player_profile.storage(), baseline::player::build::version,
+            player_arguments.report_at_script_end);
         if (!migration_note.empty()) std::fprintf(stderr, "%s\n", migration_note.c_str());
         const auto options = player_options(player_arguments, player_profile.storage());
+        baseline::game_test::begin(player_arguments.game_test, player_arguments.game_trot_toggle,
+            player_arguments.game_details);
         baseline::load_input_script(options.input_script);
         baseline::set_report_at_script_end(options.report_at_script_end);
         std::fprintf(stderr, "baseline condition=%s api=%d run=%d bounded_seconds=%u manual=%d reuse_profile=%d render_mode=%s\n",
@@ -224,6 +271,7 @@ int main(int argc, char** argv) {
 #else
             .on_init_callback = nullptr,
 #endif
+            .embedded_event_mod = baseline::state_mod::prepare(player_arguments.state_mod),
         };
         if (!recomp::register_game(game)) throw std::runtime_error("Game registration failed");
         baseline::register_texture_packs();
@@ -237,14 +285,48 @@ int main(int argc, char** argv) {
             {section_table, ARRLEN(section_table), num_sections},
             {overlay_sections_by_index, ARRLEN(overlay_sections_by_index)});
         auto game_id = game.game_id;
-        if (!select_player_rom(player_arguments, game_id)) {
-            std::fprintf(stderr, "player ROM selection cancelled; nothing started\n");
-            return 0;
+        const bool direct = player_arguments.qa || player_arguments.direct_play;
+        // An explicit ROM must succeed, even if a previous one is available.
+        // Direct launches never open the ordinary launcher's picker.
+        if (!player_arguments.rom.empty()) {
+            const auto problem = rom_problem(player_arguments.rom, game_id);
+            if (!problem.empty()) throw baseline::player::Failure(problem);
+            std::fprintf(stderr, "player ROM accepted: %s\n", baseline::player::utf8(player_arguments.rom).c_str());
         }
         recomp::check_all_stored_roms();
-        if (!recomp::is_rom_valid(game_id)) throw std::runtime_error("Stored ROM did not validate");
-        // QA --import-save, or the one-time offer of an older default save.
-        baseline::player::prepare_saves(player_arguments, options.profile);
+        if (direct && !recomp::is_rom_valid(game_id)) {
+            if (player_arguments.rom.empty())
+                throw baseline::player::Failure("QA run has no valid stored ROM; pass --rom FILE.");
+            throw baseline::player::Failure("The imported ROM could not be verified in the profile folder.");
+        }
+        const auto prepare_play = [player_arguments, root = options.profile, kind = location.kind] {
+            baseline::player::prepare_saves(player_arguments, root, kind);
+        };
+        baseline::launcher::initialize(!direct, recomp::is_rom_valid(game_id),
+            [game_id]() mutable -> baseline::launcher::ImportResult {
+                const auto candidate = baseline::player::pick_rom();
+                if (!candidate) return {recomp::is_rom_valid(game_id), "ROM import cancelled."};
+                const auto problem = rom_problem(*candidate, game_id);
+                recomp::check_all_stored_roms();
+                const bool available = recomp::is_rom_valid(game_id);
+                if (!problem.empty()) return {available, problem};
+                if (!available) return {false, "The ROM could not be stored. Check free space and profile permissions."};
+                return {true, "ROM imported. Ready to play."};
+            },
+            [prepare_play] {
+                // Reject before offering saves or committing the irreversible Play click.
+                const auto problem = baseline::pack_start_problem();
+                if (!problem.empty()) throw baseline::player::Failure(problem);
+                prepare_play();
+            });
+        if (player_arguments.qa) prepare_play(); // Preserve early QA --import-save.
+        if (location.kind == Location::Managed) {
+            std::filesystem::create_directories(options.profile / "cache");
+            // A disabled launcher never consumes its Play callback. For a direct
+            // start the SDL owner runs it after the pack scan and initial VI.
+            if (player_arguments.direct_play) baseline::configure_managed_start(prepare_play);
+            else baseline::configure_managed_start({});
+        }
         if (!options.run) {
             std::fprintf(stderr, "baseline admission complete; no runtime started\n");
             return 0;
@@ -253,7 +335,14 @@ int main(int argc, char** argv) {
         if (!recomp::Version::from_string(baseline::player::build::version, project_version) ||
             project_version.to_string() != baseline::player::build::version)
             throw std::runtime_error(std::string("Invalid player version ") + baseline::player::build::version);
-        const auto handle = baseline::open_devices(options.profile, options.api, options.manual ? 0 : options.seconds, options.render_mode);
+        session.devices_opening = true;
+        const auto handle = baseline::open_devices(options.profile, options.api, options.manual ? 0 : options.seconds,
+            options.render_mode, player_arguments.game_rate, player_arguments.game_trot_toggle, player_arguments.game_hidden);
+        if (player_arguments.direct_play) {
+            const auto& settings = baseline::host::latched_preferences();
+            std::fprintf(stderr, "managed start requested_resolution=%d requested_fullscreen=%d requested_master_volume=%d\n",
+                settings.resolution, settings.fullscreen, settings.master_volume);
+        }
         // A stuck guest/join ends as process failure; this is not a graceful-quit claim.
         std::mutex deadline_mutex;
         std::condition_variable deadline_cv;
@@ -296,16 +385,18 @@ int main(int argc, char** argv) {
 #if defined(BASELINE_VI_CONTROLLER_CYCLE) && defined(BASELINE_TERMINAL_FENCE)
         // The fence alone reports closure: every worker, the saver and the timer joined.
         const bool closed = tooie::lifecycle::terminal_closed();
+        bool progress_saved = true;
 #ifdef BASELINE_SAVE_COMPOSITION
         // Saver join and closure are claimed only from the fence's closure proof; generation
         // confirmation is a separate counter fact.
         const auto latest_save = tooie::save_persistence::generation();
+        progress_saved = latest_save == 0 || tooie::save_persistence::complete(latest_save);
         std::fprintf(stderr, "baseline saver receipt: runtime_returned=1 saver_joined=%d closure=%d written=%llu persisted=%llu failed=%llu confirmed=%d\n",
             int(closed), int(closed),
             static_cast<unsigned long long>(tooie::save_persistence::written.load(std::memory_order_acquire)),
             static_cast<unsigned long long>(tooie::save_persistence::persisted.load(std::memory_order_acquire)),
             static_cast<unsigned long long>(tooie::save_persistence::failed.load(std::memory_order_acquire)),
-            int(latest_save == 0 || tooie::save_persistence::complete(latest_save)));
+            int(progress_saved));
 #endif
         std::fprintf(stderr, "baseline terminal: %s; closure=%d; save generation confirmation is separate\n",
             closed ? "RDRAM released by the runtime; returning" : "standard-start allocation retained; process ending via _Exit", int(closed));
@@ -315,11 +406,9 @@ int main(int argc, char** argv) {
             std::fflush(nullptr);
             std::_Exit(1);
         }
-#if TOOIE_BASELINE_HOST
-        baseline::close_devices();
-#endif
-        // This closure path returns; the evidence thread is stopped and joined explicitly here (idempotent).
-        baseline::issue_evidence::stop();
+        const bool return_requested = baseline::host::return_to_launcher_requested();
+        baseline::game_test::finish();
+        session.finish();
         std::fflush(nullptr);
         {
             std::lock_guard lock(deadline_mutex);
@@ -328,14 +417,28 @@ int main(int argc, char** argv) {
         deadline_cv.notify_one();
         watchdog.join();
         show_retained_error();
-        return (runtime_error_reported.load(std::memory_order_relaxed) || tooie::lifecycle::failure()) ? 1 : 0;
+        if (!progress_saved) baseline::player::show_error("The latest save could not be confirmed. Check the saves folder.");
+        if (!session.settings_saved) baseline::player::show_error("Your last settings changes could not be saved.");
+        if (!session.packs_saved) baseline::player::show_error("Pack settings could not be saved. " + session.pack_error);
+        if (!session.window_ok || !progress_saved || !session.settings_saved || !session.packs_saved ||
+            runtime_error_reported.load(std::memory_order_relaxed) || tooie::lifecycle::failure())
+            return 1;
+        if (return_requested && !direct) {
+            try {
+                baseline::player::return_to_launcher(locked_profile, tooie::platform::relaunch);
+            } catch (const std::exception& error) {
+                baseline::player::show_error(std::string("The player closed, but the launcher could not reopen.\n\n") + error.what());
+                return 1;
+            }
+        }
+        return 0;
 #else
 #error The player requires the VI/controller cycle with the terminal fence; configure refuses any other composition
 #endif
     } catch (const std::exception& error) {
         std::fprintf(stderr, "baseline admission failed: %s\n", error.what());
         baseline::player::show_error(std::string("Banjo-Tooie: Scurvy Dog Port could not start.\n\n") + error.what());
-        baseline::close_devices();
+        session.finish();
         return 1;
     }
 }

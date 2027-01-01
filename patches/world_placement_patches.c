@@ -3,6 +3,7 @@
  * Keep the upstream attribution and licence with the source. */
 #define TOOIE_BRIDGE_GUEST 1
 #include "bk_pipeline.h"
+#include "details_hooks.h"
 #include "vector.h"
 #define TOOIE_CAMERA_GUEST 1
 #include "camera_identity.h"
@@ -69,6 +70,8 @@ static void mark_slots(s32 first, s32 count) {
 }
 
 PATCH void *func_800E9728(void) {
+    tooie_details_world_changed();
+    tooie_orbit_reset();
     new_map = 2u;
     reset_map_pages();
     func_800EA390();
@@ -177,6 +180,8 @@ void func_80800C54_gcmapsects(u8 *map);
 void heap_free(void *allocation);
 
 PATCH void gcmapsects_entrypoint_16(u8 *map) {
+    tooie_details_world_changed();
+    tooie_orbit_reset();
     new_map = 2u;
     reset_map_pages();
     if (!map[0x77] && !map[0x76]) return;

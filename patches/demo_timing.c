@@ -6,6 +6,7 @@
  * (O22). They call the three helpers directly at the statements where the retired raw hooks ran, and the camera raw
  * omits both originals. Nothing native calls the helpers. */
 #include "demo_timing.h"
+#include "player_details.h"
 
 typedef unsigned int u32;
 typedef int s32;
@@ -235,6 +236,35 @@ extern s32 D_80079AC0[14];         /* hold counts of the D_80079B58 copy; A7 dec
 extern PadState D_80079AF8[4];
 extern u8 D_80079D69;              /* set once the update has run */
 
+/* Copy the companion axes at the same controller update as the retained
+ * pad. They do not participate in the game's six-byte pad or its edges. */
+extern int tooie_read_camera_stick(f32 axes[2]);
+extern int tooie_orbit_uses_stick(void);
+static f32 camera_axes[2];
+static int camera_available;
+static int camera_sensitivity;
+int tooie_camera_sensitivity(void) { return camera_sensitivity; }
+
+int tooie_camera_stick(f32* x, f32* y) {
+    if (!camera_available) return 0;
+    *x = camera_axes[0];
+    *y = camera_axes[1];
+    return 1;
+}
+
+/* @recomp The controller owner keeps both the pad copied before demo
+ * substitution and the edges it formed. Read the completed values without
+ * changing SI timing, the saved pad, or any hold counter. */
+void tooie_details_pad(TooiePlayerDetails* sample) {
+    sample->pad_responded = D_80079D6C[0];
+    sample->pad_raw_buttons = D_80079B58.button;
+    sample->pad_current = D_80079AF8[0].current;
+    sample->pad_pressed = D_80079AF8[0].pressed;
+    sample->pad_released = D_80079AF8[0].released;
+    sample->pad_x = D_80079B58.stick_x;
+    sample->pad_y = D_80079B58.stick_y;
+}
+
 /* Frames a button has been held, or 0 once it is released. */
 #define HOLD(count, held) ((held) ? (count) + 1 : 0)
 
@@ -256,6 +286,8 @@ DEMO_PATCH void func_8001608C(void) {
     D_80079B58.stick_x = D_80079B40[0].stick_x;
     D_80079B58.stick_y = D_80079B40[0].stick_y;
     D_80079B58.button = D_80079B40[0].button;
+    camera_available = 0;
+    int use_camera_pad = 0;
 
     if (func_800A9CAC()) {
         available = _glrecord_entrypoint_0(D_80079B40, &divisor);
@@ -270,39 +302,50 @@ DEMO_PATCH void func_8001608C(void) {
             tooie_demo_record(divisor, available);
             func_800D8FA0(divisor);
         }
+    } else if (!(D_80079B40[0].errnum & CONT_NO_RESPONSE_ERROR)) {
+        int sample = tooie_read_camera_stick(camera_axes);
+        camera_available = (sample & 0x10000) != 0;
+        camera_sensitivity = (sample >> 20) & 15;
+        // The alternate sample excludes only unmodified right-stick C
+        // bindings. Keep the SI pad intact for replay and later updates.
+        if (sample && !(D_80079B58.button & Z_TRIG) && tooie_orbit_uses_stick()) {
+            D_80079B58.button = (u16)sample;
+            use_camera_pad = 1;
+        }
     }
 
     func_800DC0C0();
     for (i = 0; i < 4; i++) {
         ContPad* pad = &D_80079B40[i];
+        u16 buttons = i == 0 && use_camera_pad ? D_80079B58.button : pad->button;
         s32* hold = D_800799E0[i];
         s32* combo = D_800799C0[i];
         PadState* state = &D_80079AF8[i];
 
         D_80079D6C[i] = (pad->errnum & CONT_NO_RESPONSE_ERROR) ? 0 : 1;
 
-        if ((pad->button & L_TRIG) && (pad->button & R_TRIG)) {
-            combo[0] = HOLD(combo[0], pad->button & B_BUTTON);
+        if ((buttons & L_TRIG) && (buttons & R_TRIG)) {
+            combo[0] = HOLD(combo[0], buttons & B_BUTTON);
         } else {
             for (j = 0; j < 2; j++) {
                 combo[j] = 0;
             }
         }
 
-        hold[0] = HOLD(hold[0], pad->button & A_BUTTON);
-        hold[1] = HOLD(hold[1], pad->button & B_BUTTON);
-        hold[2] = HOLD(hold[2], pad->button & L_CBUTTONS);
-        hold[3] = HOLD(hold[3], pad->button & D_CBUTTONS);
-        hold[4] = HOLD(hold[4], pad->button & U_CBUTTONS);
-        hold[5] = HOLD(hold[5], pad->button & R_CBUTTONS);
-        hold[6] = HOLD(hold[6], pad->button & Z_TRIG);
-        hold[7] = HOLD(hold[7], pad->button & L_TRIG);
-        hold[8] = HOLD(hold[8], pad->button & R_TRIG);
-        hold[9] = HOLD(hold[9], pad->button & U_JPAD);
-        hold[10] = HOLD(hold[10], pad->button & D_JPAD);
-        hold[11] = HOLD(hold[11], pad->button & L_JPAD);
-        hold[12] = HOLD(hold[12], pad->button & R_JPAD);
-        hold[13] = HOLD(hold[13], pad->button & START_BUTTON);
+        hold[0] = HOLD(hold[0], buttons & A_BUTTON);
+        hold[1] = HOLD(hold[1], buttons & B_BUTTON);
+        hold[2] = HOLD(hold[2], buttons & L_CBUTTONS);
+        hold[3] = HOLD(hold[3], buttons & D_CBUTTONS);
+        hold[4] = HOLD(hold[4], buttons & U_CBUTTONS);
+        hold[5] = HOLD(hold[5], buttons & R_CBUTTONS);
+        hold[6] = HOLD(hold[6], buttons & Z_TRIG);
+        hold[7] = HOLD(hold[7], buttons & L_TRIG);
+        hold[8] = HOLD(hold[8], buttons & R_TRIG);
+        hold[9] = HOLD(hold[9], buttons & U_JPAD);
+        hold[10] = HOLD(hold[10], buttons & D_JPAD);
+        hold[11] = HOLD(hold[11], buttons & L_JPAD);
+        hold[12] = HOLD(hold[12], buttons & R_JPAD);
+        hold[13] = HOLD(hold[13], buttons & START_BUTTON);
 
         if (i == 0) {
             s32 copy = D_80079B58.button;
@@ -327,7 +370,7 @@ DEMO_PATCH void func_8001608C(void) {
         }
 
         state->previous = state->current;
-        state->current = pad->button;
+        state->current = buttons;
         state->pressed = state->current & ~state->previous;
         state->released = state->previous & ~state->current;
         state->stick[0] = func_80015D60(pad->stick_x, 7, 0x3B);

@@ -20,6 +20,10 @@ extract the whole folder and run `BanjoTooieScurvyDogPort.exe`. Choose your ROM
 when asked. The [player guide](docs/PLAYER_GUIDE.md) covers controls, settings,
 saves and troubleshooting. Released packages may precede the source changes here.
 
+Alpha 6 includes a pre-game launcher with controller setup
+and a texture pack list. For local builds, [Building the Windows player](docs/BUILDING.md)
+explains the setup command and the required original symbol files.
+
 Only the NTSC-U 1.0 big-endian `.z64` ROM with this SHA-256 is supported:
 
 ```text
@@ -30,16 +34,19 @@ Windows x64 is the supported player platform.
 Linux source is retained but needs its own build and runtime qualification.
 macOS is not supported by this engine.
 
-## Alpha 5
+## Alpha 6.0
 
-Alpha 5 (`0.1.0-alpha.5`) is the current release candidate. 
-See the [release notes](docs/RELEASE_NOTES.md) for the changes, known issues and follow-up priorities.
+The Windows x64 build uses version `0.1.0-alpha.6`. Back up your saves before
+upgrading. See the [release notes](docs/RELEASE_NOTES.md) for changes and limits.
 
-- Game and rendering patches are maintained in guest C, with native PC services
-  for input, audio, saving and Tooie's relocated overlays.
-- The player uses the ordinary compile, link and N64Recomp build path.
-- Rendering work covers camera/aspect handling, model and effect interpolation,
-  weather, map water, HUD/text and transitions.
+- Set up controllers and texture packs before starting the game.
+- [RecompLauncher](https://recomplauncher.com/game/banjo-tooie-scurvy-dog-port)
+  users can select their own USA 1.0 ROM in Easy Setup. Check that the
+  installed version is `0.1.0-alpha.6` before using these instructions.
+  Managed play uses a separate save folder.
+- Turn on optional right-stick camera control without replacing saved bindings.
+- Review unsaved progress warnings before quitting or returning to the launcher.
+- Use F3 for Details and F4 for a local issue report.
 
 See [Building from source](docs/BUILDING.md) for prerequisites and build instructions.
 

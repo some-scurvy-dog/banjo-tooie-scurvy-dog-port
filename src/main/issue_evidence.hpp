@@ -67,6 +67,7 @@ inline constexpr size_t frame_capacity=1024, host_capacity=1024,
 inline constexpr size_t player_transform_capacity=32768, player_projection_capacity=4096;
 // The existing domains (written first, formerly 8 MiB) plus both saturated player domains.
 inline constexpr size_t report_max_bytes=64*1024*1024;
+inline constexpr size_t summary_max_bytes=64*1024;
 inline constexpr unsigned report_limit=32;
 struct Completion {
     unsigned marker{};
@@ -79,12 +80,18 @@ void record(FrameRecord) noexcept;
 void record(HostRecord) noexcept;
 void record(GraphicsRecord) noexcept;
 void record(PublicationRecord) noexcept;
+// Last swap-chain observation only. The render thread owns the swap chain.
+void observe_vsync(bool enabled, bool pending) noexcept;
 // RT64::TooiePlayerSink: one call per presentation with that presentation's rows.
 void record_player(const RT64::TooiePlayerTransform* rows, size_t row_count,
     const RT64::TooiePlayerProjection* projections, size_t projection_count) noexcept;
 // Main/SDL serializes lifecycle and capture calls. stop drains the one accepted
 // job before its acquired log root is released. A pending completion holds busy.
-void start(const std::filesystem::path& log_root, const std::string& version) noexcept;
+void start(const std::filesystem::path& log_root, const std::string& version, bool qa_detail=false) noexcept;
+// QA arms before renderer setup. The normal launcher may opt in once at Play.
+void enable_detail() noexcept;
+bool detailed() noexcept;
+std::optional<std::string> report_folder_url();
 void stop() noexcept;
 bool capture(unsigned marker) noexcept;
 std::optional<Completion> poll();

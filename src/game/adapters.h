@@ -57,6 +57,7 @@ void baseline_rom_pio_read_word(uint8_t*, recomp_context*);
 void osDpGetStatus_recomp(uint8_t*, recomp_context*);
 int32_t baseline_overlay_hardware_word(uint32_t);
 void baseline_sfx_sweep_service(uint8_t*, recomp_context*);
+void tooie_wait_for_game_event(uint8_t*);
 // Overlay mapping imports of the guest owners in patches/overlay_patches.c, defined with the recomp_syscall_handler
 // provider. move_complete: a0 old header, a1 old text, a2 new header. unload_prefree: a0 header. o32 words, no return.
 void tooie_overlay_move_complete_recomp(uint8_t*, recomp_context*);

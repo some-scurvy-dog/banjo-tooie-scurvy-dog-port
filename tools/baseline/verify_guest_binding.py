@@ -1,11 +1,11 @@
-"""Mechanical local PE/map/selected-guest equality gate; metadata output only."""
+"""Verify the embedded guest in a PE or Linux x64 ELF player against its linker map."""
 import argparse, hashlib, json, re, struct, sys
 from pathlib import Path
 
 import elf_binding
 
 def digest(data): return hashlib.sha256(data).hexdigest()
-def check(exe_path, map_path, guest_path, layout_path, fmt='pe', build=None):
+def check(exe_path, map_path, guest_path, layout_path=None, fmt='pe', build=None):
     if fmt != 'pe':
         if fmt != 'elf' or build is None:
             raise ValueError("ELF embedded gate requires format elf and an explicit build root")
@@ -99,8 +99,12 @@ def check(exe_path, map_path, guest_path, layout_path, fmt='pe', build=None):
 
 def check_elf(exe_path, map_path, guest_path, layout_path, build_path):
     need = elf_binding.need
-    exe, mapping, guest, layout = (Path(x) for x in (exe_path, map_path, guest_path, layout_path))
-    build = Path(build_path).resolve(); payload = guest.read_bytes()
+    exe, mapping, guest = (Path(x) for x in (exe_path, map_path, guest_path))
+    build = Path(build_path).resolve()
+    if layout_path is None:
+        for path in (exe, mapping, guest):
+            need(path.resolve().is_relative_to(build), "ELF player, map and guest must be in this build")
+    payload = guest.read_bytes()
     elf = elf_binding.Elf(exe); gmap = elf_binding.GnuMap(mapping, build); gmap.bind(elf, exe)
     # The single compiled owner comes from this build's compile database, never a basename guess.
     source = (build/'baseline'/'baseline_boot_patch_bin.c').resolve()
@@ -119,21 +123,36 @@ def check_elf(exe_path, map_path, guest_path, layout_path, build_path):
     need(size == len(payload), "linked embedded size differs from selected guest")
     linked = spans['baseline_boot_patch_bin']
     need(linked == payload, "linked embedded payload differs from selected guest")
-    found = re.findall(r'^#define\s+(TOOIE_BRIDGE_\w+)\s+(0x[0-9A-Fa-f]+|[0-9]+)u\s*$', layout.read_text(), re.M)
-    need(len({name for name, _ in found}) == len(found), "selected layout macro is duplicated")
-    macros = {name: int(value, 0) for name, value in found}
-    image_bytes=macros['TOOIE_BRIDGE_IMAGE_BYTES']; offset=macros['TOOIE_BRIDGE_STATE_IMAGE_OFFSET']; vram=macros['TOOIE_BRIDGE_STATE_VRAM']
-    need(size==image_bytes, "linked size differs from selected layout")
-    need(offset<=size and size-offset>=23036, "selected layout state span outside image")
-    need(vram==0x80801000+offset and vram+23036<=0x81000000, "selected layout VRAM extent")
-    return {'status':'PASS','format':'elf','exe_sha256':digest(exe.read_bytes()),'map_sha256':digest(mapping.read_bytes()),'guest_sha256':digest(payload),'layout_sha256':digest(layout.read_bytes()),'embedded_bytes':size,'embedded_sha256':digest(linked),'linked_payload_equals_selected_guest':True,'state_offset':offset,'state_bytes':23036,'state_vram':vram,'symbol_addresses':addresses,'symbol_owners':owners}
+    # Only historical builds supplied a separate bridge-state layout.
+    layout_digest = offset = state_bytes = vram = None
+    if layout_path is not None:
+        layout = Path(layout_path)
+        found = re.findall(r'^#define\s+(TOOIE_BRIDGE_\w+)\s+(0x[0-9A-Fa-f]+|[0-9]+)u\s*$', layout.read_text(), re.M)
+        need(len({name for name, _ in found}) == len(found), "selected layout macro is duplicated")
+        macros = {name: int(value, 0) for name, value in found}
+        offset = macros['TOOIE_BRIDGE_STATE_IMAGE_OFFSET']
+        vram = macros['TOOIE_BRIDGE_STATE_VRAM']
+        state_bytes = 23036
+        need(size == macros['TOOIE_BRIDGE_IMAGE_BYTES'], "linked size differs from selected layout")
+        need(offset <= size and size - offset >= state_bytes, "selected layout state span outside image")
+        need(vram == 0x80801000 + offset and vram + state_bytes <= 0x81000000, "selected layout VRAM extent")
+        layout_digest = digest(layout.read_bytes())
+    return {
+        'status': 'PASS', 'format': 'elf',
+        'exe_sha256': digest(elf.data), 'map_sha256': digest(mapping.read_bytes()),
+        'guest_sha256': digest(payload), 'layout_sha256': layout_digest,
+        'embedded_bytes': size, 'embedded_sha256': digest(linked),
+        'linked_payload_equals_selected_guest': True,
+        'state_offset': offset, 'state_bytes': state_bytes, 'state_vram': vram,
+        'symbol_addresses': addresses, 'symbol_owners': owners,
+    }
 
 if __name__=='__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('exe')
     parser.add_argument('map')
     parser.add_argument('guest')
-    parser.add_argument('layout')
+    parser.add_argument('layout', nargs='?', help='Explicit bridge layout for historical builds only')
     parser.add_argument('--format', choices=('pe', 'elf'), default='pe')
     parser.add_argument('--build')
     args = parser.parse_args()

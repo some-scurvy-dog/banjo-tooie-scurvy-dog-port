@@ -4,8 +4,10 @@
 #include "frontend_config.hpp"
 #include "json/json.hpp"
 #include <algorithm>
+#include <charconv>
 #include <array>
 #include <atomic>
+#include <cctype>
 #include <climits>
 #include <cmath>
 #include <chrono>
@@ -15,6 +17,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #if defined(_WIN32)
@@ -134,11 +137,17 @@ Device scanned_device = Device::Keyboard;
 unsigned scanned_slot = 0;
 bool capture_armed = false;
 bool capture_releasing = false;
+std::uint64_t capture_id = 0;
+std::string capture_profile;
 std::atomic<SDL_JoystickID> capture_instance{-1};
 std::chrono::steady_clock::time_point capture_deadline{}, release_neutral_since{};
 constexpr auto capture_timeout = std::chrono::seconds(8);
 constexpr auto release_cooldown = std::chrono::milliseconds(250);
-struct OpenController { SDL_GameController* handle = nullptr; ControllerInfo info; };
+struct OpenController {
+    SDL_GameController* handle = nullptr;
+    ControllerInfo info;
+    std::optional<bool> camera_mapping;
+};
 std::mutex controller_mutex;
 std::vector<OpenController> opened;
 std::string wanted_guid;
@@ -150,12 +159,20 @@ std::atomic<SDL_JoystickID> chosen{-1};
 // SDL owner samples once per initialization; formatters on any thread read.
 std::atomic_bool nintendo_button_labels{true};
 struct DeviceRecord {
+    ControllerType detected = ControllerType::Other; // SDL device, independent of user labels.
     std::string friendly_name;
     ControllerType type = ControllerType::Other;
     std::string active = "Default";
     std::map<std::string, BindingTable> profiles;
     struct ProfileExtras {
+        // Legacy profiles inherit the connected device's layout and label choice.
+        std::optional<ControllerType> layout, labels;
         BindingTable modified{};
+        ProfileExtras() {
+            for (auto& row : modified)
+                for (unsigned i = 2; i < row.size(); ++i) row[i] = {Device(i / 2), -1};
+        }
+        bool menu_shortcut = false;
         Binding modifier{Device::Button, -1};
         ModifierSoloBehavior solo = ModifierSoloBehavior::PassThrough;
         int trigger_press = 50, trigger_release = 45;
@@ -195,12 +212,44 @@ nlohmann::json stored_profile_root = nlohmann::json::object();
 nlohmann::json stored_extras_root = nlohmann::json::object();
 std::string active_device_id;
 std::string active_profile_key;
+// Caller holds binding_mutex. Old profiles retain the original device-based defaults.
+ControllerType active_layout(const DeviceRecord& record) {
+    return record.extras.at(record.active).layout.value_or(record.detected);
+}
+bool uses_n64_layout() {
+    return !active_profile_key.empty() && active_layout(device_records.at(active_profile_key)) == ControllerType::N64;
+}
+bool active_menu_shortcut() {
+    if (active_profile_key.empty()) return false;
+    const auto& record = device_records.at(active_profile_key);
+    return record.extras.at(record.active).menu_shortcut;
+}
 BindingTable legacy_template{};
+BindingTable classic_template{};
 std::string legacy_preferred_guid;
 std::map<std::string, BindingTable> legacy_profile_tables;
 std::map<std::string, std::string> legacy_assignments;
 std::atomic_uint64_t published_buttons{0};
-std::atomic_uint32_t transient_buttons{0};
+// Keep base pad taps by physical source until the poll. A modifier
+// arriving last can retract one source without eating a simultaneous key,
+// another button, or the action produced by the chord itself.
+struct ButtonTaps {
+    std::atomic_uint32_t independent{};
+    std::atomic_uint32_t buttons[SDL_CONTROLLER_BUTTON_MAX]{};
+    std::atomic_uint32_t axes[2][SDL_CONTROLLER_AXIS_MAX]{};
+
+    std::atomic_uint32_t& source(Binding b) {
+        if (b.device == Device::Button) return buttons[b.code];
+        return axes[b.device == Device::AxisNegative][b.code];
+    }
+    uint32_t take() {
+        auto value = independent.exchange(0);
+        for (auto& button : buttons) value |= button.exchange(0);
+        for (auto& side : axes) for (auto& axis : side) value |= axis.exchange(0);
+        return value;
+    }
+};
+ButtonTaps transient_buttons;
 std::atomic_bool mapped_activity{false};
 std::atomic<float> baseline_x{0}, baseline_y{0};
 std::atomic_int published_x{0}, published_y{0}, published_rx{0}, published_ry{0};
@@ -210,6 +259,42 @@ bool applied_rumble = false;
 SDL_JoystickID applied_rumble_device = -1;
 std::chrono::steady_clock::time_point last_rumble_update{};
 MenuGamepadState published_menu_pad{};
+bool controller_menu_edge = false;
+std::uint32_t held_menu_buttons = 0;
+bool held_menu_stick = false;
+std::uint64_t mapping_revision = 0;
+ButtonTaps menu_taps;
+void menu_bindings_changed() {
+    ++mapping_revision;
+    menu_taps.take();
+}
+
+// Menu tabs use the bumpers on modern pads. If a player repurposes a
+// bumper for Select, Back or navigation, let that action own the press.
+template<typename Pressed, typename Shoulder>
+std::uint32_t menu_actions(const BindingTable& base, bool n64, Pressed pressed, Shoulder shoulder) {
+    std::uint32_t actions = 0;
+    for (Action action : {Action::A, Action::B, Action::Start,
+             Action::DUp, Action::DDown, Action::DLeft, Action::DRight})
+        if (pressed(action)) actions |= menu_bit(action);
+    const auto tab = [&](Action action, SDL_GameControllerButton button) {
+        if (n64) return pressed(action);
+        if (!shoulder(button)) return false;
+        for (Action other : {Action::A, Action::B, Action::Start, Action::Menu,
+                 Action::DUp, Action::DDown, Action::DLeft, Action::DRight,
+                 Action::MoveUp, Action::MoveDown, Action::MoveLeft, Action::MoveRight}) {
+            for (const auto& binding : base[size_t(other)])
+                if (binding.device == Device::Button && binding.code == button) return false;
+        }
+        return true;
+    };
+    if (tab(Action::L, SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) actions |= menu_bit(Action::L);
+    if (tab(Action::R, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) actions |= menu_bit(Action::R);
+    // A and B can temporarily share a source halfway through a swap.
+    // Keep Select usable to finish the edit without also closing Settings.
+    if (actions & menu_bit(Action::A)) actions &= ~menu_bit(Action::B);
+    return actions;
+}
 bool last_fast_forward = false;
 bool last_menu_binding = false;
 bool last_focused = false;
@@ -222,8 +307,14 @@ bool was_menu_open = true;
 std::uint16_t suppressed_buttons = 0;
 std::uint16_t suppressed_keyboard_buttons = 0;
 bool suppress_move = false, suppress_camera = false;
+// SDL owner only. Selection, profile and mapping changes need a fresh
+// neutral publication before an old held direction may become a camera move.
+SDL_JoystickID camera_sample_device = -1;
+float camera_raw_x = 0, camera_raw_y = 0;
+bool camera_needs_neutral = true;
 bool suppress_keyboard_move = false;
 bool suppress_fast_forward = false;
+bool suppress_fast_key = false;
 std::array<bool, count> last_utility_binding{};
 #ifdef TOOIE_PERSISTENT_RUNTIME_EXPERIMENT
 std::atomic_bool persistent_input_reset_pending{false};
@@ -262,7 +353,7 @@ std::string setting_key(Action action, Device device, unsigned slot) {
 void put(BindingTable& table, Action action, Device device, int code, unsigned slot = 0) {
     table[static_cast<size_t>(action)][index(device, slot)] = {device, code};
 }
-BindingTable defaults() {
+BindingTable defaults(bool n64_layout = false) {
     BindingTable table{};
     for (auto& row : table) for (unsigned i = 0; i < row.size(); ++i) row[i] = {Device(i / 2), -1};
     put(table, Action::A, Device::Keyboard, SDL_SCANCODE_J);
@@ -286,11 +377,20 @@ BindingTable defaults() {
     put(table, Action::Menu, Device::Keyboard, SDL_SCANCODE_ESCAPE);
     if (host().baseline) {
         put(table, Action::A, Device::Button, SDL_CONTROLLER_BUTTON_A);
-        put(table, Action::B, Device::Button, SDL_CONTROLLER_BUTTON_B);
+        put(table, Action::B, Device::Button, n64_layout ? SDL_CONTROLLER_BUTTON_B : SDL_CONTROLLER_BUTTON_X);
         put(table, Action::Start, Device::Button, SDL_CONTROLLER_BUTTON_START);
-        put(table, Action::L, Device::Button, SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
-        put(table, Action::R, Device::Button, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
-        put(table, Action::Menu, Device::Button, SDL_CONTROLLER_BUTTON_BACK);
+        if (n64_layout) {
+            put(table, Action::L, Device::Button, SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
+            put(table, Action::R, Device::Button, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+        } else {
+            put(table, Action::L, Device::Button, SDL_CONTROLLER_BUTTON_RIGHTSTICK);
+            put(table, Action::R, Device::AxisPositive, SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
+            put(table, Action::CUp, Device::Button, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+            put(table, Action::CDown, Device::Button, SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
+            put(table, Action::CLeft, Device::Button, SDL_CONTROLLER_BUTTON_Y);
+            put(table, Action::CRight, Device::Button, SDL_CONTROLLER_BUTTON_B);
+        }
+        if (!n64_layout) put(table, Action::Menu, Device::Button, SDL_CONTROLLER_BUTTON_BACK);
         put(table, Action::DUp, Device::Button, SDL_CONTROLLER_BUTTON_DPAD_UP);
         put(table, Action::DDown, Device::Button, SDL_CONTROLLER_BUTTON_DPAD_DOWN);
         put(table, Action::DLeft, Device::Button, SDL_CONTROLLER_BUTTON_DPAD_LEFT);
@@ -307,6 +407,8 @@ BindingTable defaults() {
         // Player F6 hold; inert unless the host offers set_fast_forward_held.
         if (const auto* product = host().product; product && product->set_fast_forward_held)
             put(table, Action::FastForward, Device::Keyboard, SDL_SCANCODE_F6);
+        if (const auto* product = host().product; product && product->dispatch)
+            put(table, Action::Diagnostics, Device::Keyboard, SDL_SCANCODE_F3);
         return table;
     }
     put(table, Action::Diagnostics, Device::Keyboard, SDL_SCANCODE_F3);
@@ -348,6 +450,8 @@ BindingTable defaults() {
     return table;
 }
 void reset_input_latches() {
+    menu_bindings_changed();
+    camera_needs_neutral = true;
     axis_latches = {}; modifier_axis_latch = false; chord_axis_latches.clear(); chord_suppressed_base.clear();
     event_buttons_down.fill(false); event_axes_values.fill(0); event_axis_latches.clear();
     event_modifier_axis_latch = false; event_buttons_device = event_axes_device = -1;
@@ -358,6 +462,8 @@ void copy_controller_bindings(BindingTable& to, const BindingTable& from) {
 }
 // Caller holds binding_mutex; profile and latch ownership stay with the caller.
 void apply_profile_extras(const DeviceRecord::ProfileExtras& extra) {
+    menu_bindings_changed();
+    camera_needs_neutral = true;
     modified_bindings = extra.modified;
     modifier_binding = extra.modifier;
     modifier_solo = extra.solo;
@@ -396,12 +502,7 @@ DeviceRecord& record_for(const std::string& id) {
         record.profiles.emplace(std::move(name), legacy_template);
     }
     if (!record.profiles.contains(record.active)) record.active = record.profiles.begin()->first;
-    if (!record.extras.contains(record.active)) {
-        DeviceRecord::ProfileExtras extra;
-        for (size_t a = 0; a < count; ++a) for (unsigned i = 2; i < 8; ++i)
-            extra.modified[a][i] = {Device((i - 2) / 2 + 1), -1};
-        record.extras.emplace(record.active, std::move(extra));
-    }
+    record.extras.try_emplace(record.active);
     return record;
 }
 void save_profiles() {
@@ -454,6 +555,9 @@ void save_profiles() {
                 {"modifier", {unsigned(extra.modifier.device), extra.modifier.code}},
                 {"solo", unsigned(extra.solo)}, {"trigger_press", extra.trigger_press},
                 {"trigger_release", extra.trigger_release}};
+            if (extra.menu_shortcut) extras[name]["menu_shortcut"] = true;
+            if (extra.layout) extras[name]["layout"] = unsigned(*extra.layout);
+            if (extra.labels) extras[name]["labels"] = unsigned(*extra.labels);
             extras[name].update(extra.retained);
         }
         profiles.update(record.unreadable_profiles);
@@ -585,9 +689,6 @@ void load_profiles() {
                 for (auto profile = profiles->begin(); profile != profiles->end(); ++profile) {
                     BindingTable base = legacy_template;
                     DeviceRecord::ProfileExtras extra;
-                    for (size_t a = 0; a < count; ++a)
-                        for (unsigned i = 2; i < 8; ++i)
-                            extra.modified[a][i] = {Device((i - 2) / 2 + 1), -1};
                     const auto stored = device_extras.find(profile.key());
                     const bool opaque_extras = stored != device_extras.end() && !stored->is_object();
                     bool valid = false;
@@ -627,6 +728,21 @@ void load_profiles() {
                         auto& fields = extra.retained = *stored;
                         if (fields.contains("modified") && decode_rows(fields["modified"], extra.modified))
                             fields.erase("modified");
+                        const auto read_type = [&](const char* key, std::optional<ControllerType>& target) {
+                            int value;
+                            const auto it = fields.find(key);
+                            if (it != fields.end() && stored_int(*it, 0, int(ControllerType::SteamDeck), value) &&
+                                value != int(ControllerType::GameCube)) {
+                                target = ControllerType(value);
+                                fields.erase(it);
+                            }
+                        };
+                        read_type("layout", extra.layout);
+                        read_type("labels", extra.labels);
+                        if (auto it = fields.find("menu_shortcut"); it != fields.end() && it->is_boolean()) {
+                            extra.menu_shortcut = it->get<bool>();
+                            fields.erase(it);
+                        }
                         int d, code, solo, press, release;
                         if (const auto modifier = fields.find("modifier"); modifier != fields.end() &&
                             modifier->is_array() && modifier->size() == 2 &&
@@ -776,6 +892,28 @@ void choose_controller() {
     published_rumble.store(it != opened.end() && it->info.rumble, std::memory_order_release);
     activate_device(it == opened.end() ? nullptr : &it->info);
 }
+bool n64_mapping(const ControllerInfo& info) {
+    if (info.vendor == 0x057e && info.product == 0x2019) return true;
+    auto name = info.name + " " + info.mapping_name;
+    for (char& c : name) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return name.find("n64") != name.npos || name.find("nintendo 64") != name.npos ||
+        name.find("nso ") != name.npos;
+}
+
+ControllerType detect_layout(SDL_GameController* pad, const ControllerInfo& info) {
+    if (n64_mapping(info)) return ControllerType::N64;
+    if (info.name.find("Steam Deck") != std::string::npos) return ControllerType::SteamDeck;
+    if (info.name.find("Steam Controller") != std::string::npos) return ControllerType::Steam;
+    switch (SDL_GameControllerGetType(pad)) {
+    case SDL_CONTROLLER_TYPE_PS4: return ControllerType::DualShock;
+    case SDL_CONTROLLER_TYPE_PS5: return ControllerType::DualSense;
+    case SDL_CONTROLLER_TYPE_XBOX360:
+    case SDL_CONTROLLER_TYPE_XBOXONE: return ControllerType::Xbox;
+    case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO: return ControllerType::NintendoPro;
+    default: return ControllerType::Other;
+    }
+}
+
 void connect(int device_index) {
     if (!SDL_IsGameController(device_index)) return;
     auto* handle = SDL_GameControllerOpen(device_index);
@@ -841,7 +979,15 @@ void connect(int device_index) {
             device_records.emplace(stable, std::move(migrated));
             save_profiles();
         }
-        const auto& configured_name = record_for(stable).friendly_name;
+        const bool fresh = !device_records.contains(stable);
+        auto& device = record_for(stable);
+        if (host().baseline) device.detected = detect_layout(handle, info);
+        if (fresh) {
+            device.type = device.detected;
+            if (device.detected == ControllerType::N64)
+                copy_controller_bindings(device.profiles.at(device.active), classic_template);
+        }
+        const auto& configured_name = device.friendly_name;
         info.friendly_name = configured_name.empty() ? info.name : configured_name;
     }
     opened.push_back({handle, std::move(info)});
@@ -853,6 +999,84 @@ SDL_GameController* selected_controller() {
     return it == opened.end() ? nullptr : it->handle;
 }
 bool same_binding(Binding a, Binding b) { return a.device == b.device && a.code == b.code; }
+
+// Inspect the actual SDL mapping, independent of vendor, controller family
+// and the editable label. A pair of button-backed C axes is not a stick.
+bool has_camera_mapping(const OpenController& pad) {
+    auto* controller = pad.handle;
+    auto* stick = SDL_GameControllerGetJoystick(controller);
+    if (!stick || n64_mapping(pad.info)) return false;
+    const int axes = SDL_JoystickNumAxes(stick);
+    const auto axis = [&](SDL_GameControllerAxis id) {
+        const auto bind = SDL_GameControllerGetBindForAxis(controller, id);
+        return bind.bindType == SDL_CONTROLLER_BINDTYPE_AXIS ? bind.value.axis : -1;
+    };
+    const int x = axis(SDL_CONTROLLER_AXIS_RIGHTX), y = axis(SDL_CONTROLLER_AXIS_RIGHTY);
+    const int left_x = axis(SDL_CONTROLLER_AXIS_LEFTX), left_y = axis(SDL_CONTROLLER_AXIS_LEFTY);
+    if (x < 0 || y < 0 || x >= axes || y >= axes || x == y ||
+        left_x < 0 || left_y < 0 || left_x >= axes || left_y >= axes || left_x == left_y)
+        return false;
+
+    // GetBindForAxis reports one source. The full mapping also exposes
+    // split directions, duplicate sources and aliases to buttons/triggers.
+    char* mapping = SDL_GameControllerMapping(controller);
+    if (!mapping) return false;
+    // SDL ignores spaces in binding fields. Normalize them before checking
+    // aliases so an alternate spelling cannot hide a shared axis.
+    char* end = mapping;
+    for (char* cur = mapping; *cur; ++cur)
+        if (*cur != ' ') *end++ = char(std::tolower(static_cast<unsigned char>(*cur)));
+    std::string_view fields(mapping, size_t(end - mapping));
+    unsigned found_x = 0, found_y = 0;
+    bool valid = true;
+    while (!fields.empty()) {
+        const auto end = fields.find(',');
+        const auto field = fields.substr(0, end);
+        fields.remove_prefix(end == fields.npos ? fields.size() : end + 1);
+        const auto colon = field.find(':');
+        if (colon == field.npos) continue;
+        const auto target = field.substr(0, colon);
+        // A hexadecimal controller CRC can also begin with a followed by digits.
+        if (target == "crc" || target == "platform" || target == "hint" || target == "type") continue;
+        auto source = field.substr(colon + 1);
+        const bool split = source.starts_with('+') || source.starts_with('-');
+        if (split) source.remove_prefix(1);
+        if (source.ends_with('~')) source.remove_suffix(1);
+        int raw = -1;
+        if (source.starts_with('a') && source.size() > 1 && source[1] >= '0' && source[1] <= '9') {
+            source.remove_prefix(1);
+            const auto result = std::from_chars(source.data(), source.data() + source.size(), raw);
+            if (result.ec != std::errc{} || result.ptr != source.data() + source.size()) valid = false;
+        }
+        if (target == "rightx" || target == "righty") {
+            const bool horizontal = target == "rightx";
+            if (split || raw != (horizontal ? x : y)) valid = false;
+            if (horizontal) ++found_x;
+            else ++found_y;
+        } else if (target.ends_with("rightx") || target.ends_with("righty") || raw == x || raw == y) {
+            valid = false;
+        }
+    }
+    SDL_free(mapping);
+    return valid && found_x == 1 && found_y == 1;
+}
+
+bool right_axis(Binding binding) {
+    return (binding.device == Device::AxisPositive || binding.device == Device::AxisNegative) &&
+        (binding.code == SDL_CONTROLLER_AXIS_RIGHTX || binding.code == SDL_CONTROLLER_AXIS_RIGHTY);
+}
+bool c_direction(Action action) {
+    return action >= Action::CUp && action <= Action::CRight;
+}
+const char* camera_profile_problem() {
+    if (right_axis(modifier_binding)) return "The right stick is this profile's modifier.";
+    for (size_t row = 0; row < live_action_rows; ++row) {
+        if (!c_direction(Action(row)) &&
+            std::any_of(bindings[row].begin(), bindings[row].end(), right_axis))
+            return "The right stick is bound to a non-camera action.";
+    }
+    return "";
+}
 bool digital_axis_down(int magnitude, bool was_latched) {
     const int press = trigger_press_percent * 32767 / 100;
     const int release = trigger_release_percent * 32767 / 100;
@@ -863,6 +1087,19 @@ bool digital_axis_down(int magnitude, bool was_latched) {
         return magnitude > release;
     }
     return magnitude >= press;
+}
+// Resolve the two actions on the selected profile each time. A single
+// physical input bound to both actions cannot count as a chord.
+template<class Held>
+bool menu_shortcut_down(const BindingTable& table, Held held) {
+    for (const auto l : table[static_cast<size_t>(Action::L)]) {
+        if (l.device == Device::Keyboard || l.code < 0 || !held(l)) continue;
+        for (const auto start : table[static_cast<size_t>(Action::Start)]) {
+            if (start.device != Device::Keyboard && start.code >= 0 &&
+                !same_binding(l, start) && held(start)) return true;
+        }
+    }
+    return false;
 }
 bool physical_binding_down(Binding binding, SDL_GameController* controller, bool& latched) {
     if (!controller || binding.code < 0) return false;
@@ -1066,7 +1303,7 @@ void apply_persistent_input_reset() noexcept {
         release_neutral_since = {};
         suppress_input.store(false, std::memory_order_release);
     }
-    transient_buttons.store(0, std::memory_order_release);
+    transient_buttons.take();
     published_buttons.store(0, std::memory_order_release);
     published_x.store(0, std::memory_order_release);
     published_y.store(0, std::memory_order_release);
@@ -1074,6 +1311,9 @@ void apply_persistent_input_reset() noexcept {
     published_ry.store(0, std::memory_order_release);
     published_enabled.store(false, std::memory_order_release);
     published_menu_pad = {};
+    controller_menu_edge = false;
+    held_menu_buttons = 0;
+    held_menu_stick = false;
     last_menu_binding = false;
     last_focused = false;
     focus_transition_pending = true;
@@ -1128,25 +1368,13 @@ void set_binding(Action action, Binding binding, BindingLayer layer, unsigned sl
     if (binding.device == Device::Keyboard && layer == BindingLayer::Base)
         tooie::frontend::settings::set_int(setting_key(action, binding.device, slot), binding.code);
 }
-void reset_bindings() {
-    auto next = defaults();
+void reset_keyboard_bindings() {
+    const auto next = defaults();
     {
         std::lock_guard lock(binding_mutex);
-        bindings = next;
-        reset_input_latches();
-        if (!active_profile_key.empty()) {
-            auto& record = record_for(active_profile_key);
-            record.profiles.at(record.active) = next;
-            auto& extra = record.extras.at(record.active);
-            extra.modified = {}; extra.modifier = {Device::Button, -1};
-            extra.solo = ModifierSoloBehavior::PassThrough; extra.trigger_press = 50; extra.trigger_release = 45;
-            // The reset owns every modelled field; unknown stored members stay.
-            own_fields(extra, {"modified", "modifier", "solo", "trigger_press", "trigger_release"});
-            own_legacy_modified(extra);
-            modified_bindings = extra.modified; modifier_binding = extra.modifier;
-            modifier_solo = extra.solo; trigger_press_percent = 50; trigger_release_percent = 45;
-            save_profiles();
-        }
+        for (size_t a = 0; a < count; ++a)
+            for (unsigned slot = 0; slot < 2; ++slot)
+                bindings[a][index(Device::Keyboard, slot)] = next[a][index(Device::Keyboard, slot)];
     }
     for (size_t a = 0; a < count; ++a)
         for (unsigned s = 0; s < 2; ++s)
@@ -1263,7 +1491,7 @@ std::string binding_label_for_type(Binding binding, ControllerType type) {
         break;
     case SDL_CONTROLLER_BUTTON_START:
         switch (type) {
-        case ControllerType::DualSense: return "Options";
+        case ControllerType::DualSense: case ControllerType::DualShock: return "Options";
         case ControllerType::Xbox: return "Menu";
         case ControllerType::NintendoPro: return "Plus";
         case ControllerType::Steam: return "Start";
@@ -1314,6 +1542,9 @@ void begin_capture(Action action, Device device, unsigned slot, BindingLayer lay
     const auto instance = chosen.load(std::memory_order_acquire);
     if (device != Device::Keyboard && instance < 0) return;
     std::lock_guard lock(capture_mutex);
+    if (scanning.load(std::memory_order_acquire)) return;
+    ++capture_id;
+    capture_profile = device == Device::Keyboard ? "" : active_controller_profile();
     scanned_action = action; scanned_device = device; scanned_slot = slot; scanned_layer = layer;
     capture_instance = instance;
     capture_armed = false;
@@ -1323,9 +1554,23 @@ void begin_capture(Action action, Device device, unsigned slot, BindingLayer lay
     suppress_input.store(true, std::memory_order_release);
     scanning.store(true, std::memory_order_release);
 }
+static bool capture_target_current() {
+    return scanned_device == Device::Keyboard ||
+        (capture_instance.load() == selected_controller_instance() &&
+            capture_profile == active_controller_profile());
+}
+static void save_capture(Binding binding) {
+    // One controller slot combines button and both axis directions.
+    if (scanned_device != Device::Keyboard) {
+        for (const auto device : {Device::Button, Device::AxisPositive, Device::AxisNegative})
+            set_binding(scanned_action, {device, -1}, scanned_layer, scanned_slot);
+    }
+    set_binding(scanned_action, binding, scanned_layer, scanned_slot);
+}
 void cancel_capture() noexcept {
     std::lock_guard lock(capture_mutex);
     scanning.store(false, std::memory_order_release);
+    suppress_input.store(true, std::memory_order_release);
     capture_releasing = true;
     release_neutral_since = {};
 }
@@ -1344,7 +1589,7 @@ CaptureStatus capture_status() noexcept {
         capture_deadline - std::chrono::steady_clock::now()).count();
     return {scanning.load(std::memory_order_acquire), !capture_armed,
         scanning.load(std::memory_order_acquire) ? int(std::max<std::int64_t>(0, remaining + 1)) : 0,
-        scanned_action, scanned_device, scanned_slot};
+        scanned_action, scanned_device, scanned_slot, capture_id};
 }
 bool input_suppressed() noexcept { return suppress_input.load(std::memory_order_acquire); }
 std::vector<ControllerInfo> controllers() {
@@ -1412,17 +1657,30 @@ void set_selected_friendly_name(std::string name) {
             id == entry.info.stable_id + "|live-instance:" + std::to_string(entry.info.instance))
             entry.info.friendly_name = name.empty() ? entry.info.name : name;
 }
+ControllerType selected_controller_layout() {
+    std::lock_guard lock(binding_mutex);
+    return active_profile_key.empty() ? ControllerType::Other : active_layout(record_for(active_profile_key));
+}
 ControllerType selected_controller_type() {
     std::lock_guard lock(binding_mutex);
-    return active_profile_key.empty() ? ControllerType::Other : record_for(active_profile_key).type;
+    if (active_profile_key.empty()) return ControllerType::Other;
+    const auto& record = record_for(active_profile_key);
+    const auto& extra = record.extras.at(record.active);
+    return extra.labels.value_or(extra.layout.value_or(record.type));
 }
 void set_selected_controller_type(ControllerType type) {
     if (type > ControllerType::SteamDeck) return;
     std::lock_guard lock(binding_mutex);
     if (active_device_id.empty()) return;
     auto& record = record_for(active_profile_key);
-    record.type = type;
-    own_device_field(record, "type");
+    auto& extra = record.extras.at(record.active);
+    if (extra.layout) {
+        extra.labels = type;
+        own_fields(extra, {"labels"});
+    } else {
+        record.type = type;
+        own_device_field(record, "type");
+    }
     save_profiles();
 }
 std::vector<std::string> controller_profiles() {
@@ -1431,6 +1689,12 @@ std::vector<std::string> controller_profiles() {
     if (!active_profile_key.empty()) for (const auto& [name, table] : record_for(active_profile_key).profiles)
         out.push_back(name);
     return out;
+}
+size_t controller_profile_count() {
+    std::lock_guard lock(binding_mutex);
+    if (active_profile_key.empty()) return 0;
+    const auto& record = record_for(active_profile_key);
+    return record.profiles.size() + record.unreadable_profiles.size();
 }
 std::string active_controller_profile() {
     std::lock_guard lock(binding_mutex);
@@ -1446,7 +1710,7 @@ bool create_controller_profile(std::string name) {
     std::lock_guard lock(binding_mutex);
     if (active_device_id.empty()) return false;
     auto& record = record_for(active_profile_key);
-    if (profile_name_taken(record, name)) return false;
+    if (record.profiles.size() + record.unreadable_profiles.size() >= 16 || profile_name_taken(record, name)) return false;
     record.profiles.emplace(name, bindings);
     auto& copy = record.extras[name] = record.extras.at(record.active);
     copy.retained = nlohmann::json::object(); // The copy holds only settings in effect.
@@ -1456,6 +1720,29 @@ bool create_controller_profile(std::string name) {
     save_profiles();
     return true;
 }
+bool create_profile_from_layout(ControllerType layout) {
+    if (layout > ControllerType::SteamDeck || layout == ControllerType::GameCube) return false;
+    std::lock_guard lock(binding_mutex);
+    if (active_profile_key.empty()) return false;
+    auto& record = record_for(active_profile_key);
+    if (record.profiles.size() + record.unreadable_profiles.size() >= 16) return false;
+    const std::string base = layout == ControllerType::Other ? "Generic" : controller_type_name(layout);
+    std::string name = base;
+    for (int n = 2; profile_name_taken(record, name); ++n) name = base + " " + std::to_string(n);
+
+    const auto table = defaults(layout == ControllerType::N64);
+    record.profiles.emplace(name, table);
+    auto& extra = record.extras[name];
+    extra.layout = layout;
+    record.active = name;
+    own_device_field(record, "active");
+    reset_input_latches();
+    copy_controller_bindings(bindings, table);
+    apply_profile_extras(extra);
+    save_profiles();
+    return true;
+}
+
 bool select_controller_profile(std::string name) {
     std::lock_guard lock(binding_mutex);
     if (active_device_id.empty()) return false;
@@ -1492,18 +1779,20 @@ void reset_active_controller_profile() {
     std::lock_guard lock(binding_mutex);
     if (active_device_id.empty()) return;
     auto& record = record_for(active_profile_key);
-    record.profiles.at(record.active) = defaults();
+    record.profiles.at(record.active) = defaults(active_layout(record) == ControllerType::N64);
     auto& extra = record.extras.at(record.active);
     // The reset owns every modelled field; unknown stored members and the legacy object stay.
     auto retained = std::move(extra.retained);
     auto legacy = std::move(extra.legacy_base);
+    const auto layout = extra.layout;
+    const auto labels = extra.labels;
     extra = DeviceRecord::ProfileExtras{};
+    extra.layout = layout;
+    extra.labels = labels;
     extra.retained = std::move(retained);
     extra.legacy_base = std::move(legacy);
-    own_fields(extra, {"modified", "modifier", "solo", "trigger_press", "trigger_release"});
+    own_fields(extra, {"menu_shortcut", "modified", "modifier", "solo", "trigger_press", "trigger_release"});
     own_legacy_modified(extra);
-    for (size_t a = 0; a < count; ++a) for (unsigned i = 2; i < 8; ++i)
-        extra.modified[a][i] = {Device((i - 2) / 2 + 1), -1};
     copy_controller_bindings(bindings, record.profiles.at(record.active));
     apply_profile_extras(extra);
     save_profiles();
@@ -1532,10 +1821,26 @@ bool delete_controller_profile(std::string name) {
     save_profiles();
     return true;
 }
+bool menu_shortcut_enabled() {
+    std::lock_guard lock(binding_mutex);
+    return active_menu_shortcut();
+}
+void set_menu_shortcut(bool enabled) {
+    std::lock_guard lock(binding_mutex);
+    if (active_profile_key.empty()) return;
+    auto& record = record_for(active_profile_key);
+    auto& extra = record.extras.at(record.active);
+    extra.menu_shortcut = enabled;
+    own_fields(extra, {"menu_shortcut"});
+    reset_input_latches();
+    save_profiles();
+}
 Binding get_modifier_binding() { std::lock_guard lock(binding_mutex); return modifier_binding; }
 void set_modifier_binding(Binding binding) {
     if (binding.device == Device::Keyboard || binding.code < -1 || binding.code > 255) return;
     std::lock_guard lock(binding_mutex);
+    camera_needs_neutral = true;
+    menu_bindings_changed();
     modifier_binding = binding;
     modifier_axis_latch = false; chord_suppressed_base.clear(); chord_axis_latches.clear();
     if (!active_profile_key.empty()) {
@@ -1552,6 +1857,7 @@ ModifierSoloBehavior get_modifier_solo_behavior() {
 void set_modifier_solo_behavior(ModifierSoloBehavior behavior) {
     if (behavior > ModifierSoloBehavior::ModifierOnly) return;
     std::lock_guard lock(binding_mutex); modifier_solo = behavior;
+    menu_bindings_changed();
     if (!active_profile_key.empty()) {
         auto& record = record_for(active_profile_key);
         auto& extra = record.extras.at(record.active);
@@ -1606,12 +1912,19 @@ void initialize_settings(const std::filesystem::path& config_root, bool allow_ba
     legacy_profile_tables.clear();
     legacy_assignments.clear();
     import_legacy(config_root, saved_guid, next);
+    auto classic = defaults(true);
     for (size_t a = 0; a < count; ++a)
         for (unsigned d = 0; d < 4; ++d)
             for (unsigned s = 0; s < 2; ++s) {
                 if (d != unsigned(Device::Keyboard) && profiles_present) continue;
                 auto& b = next[a][index(Device(d), s)];
-                b.code = tooie::frontend::settings::get_int(setting_key(Action(a), Device(d), s), b.code);
+                const auto key = setting_key(Action(a), Device(d), s);
+                b.code = tooie::frontend::settings::get_int(key, b.code);
+                // Preserve explicitly saved flat bindings even when the value
+                // happens to match a different device's default.
+                if (d != unsigned(Device::Keyboard) &&
+                    tooie::frontend::settings::stored_kind(key) != tooie::frontend::settings::StoredKind::Missing)
+                    classic[a][index(Device(d), s)] = b;
             }
     {
         std::lock_guard lock(binding_mutex);
@@ -1621,6 +1934,7 @@ void initialize_settings(const std::filesystem::path& config_root, bool allow_ba
         trigger_press_percent = 50; trigger_release_percent = 45;
         reset_input_latches();
         legacy_template = next;
+        classic_template = classic;
         load_profiles();
     }
     {
@@ -1644,20 +1958,27 @@ void shutdown() noexcept {
     stop_rumble();
     for (auto& e : opened) SDL_GameControllerClose(e.handle);
     opened.clear(); chosen = -1;
+    camera_sample_device = -1;
+    camera_needs_neutral = true;
     published_enabled.store(false); published_physical.store(false); published_rumble.store(false);
-    transient_buttons.store(0); scanning.store(false); suppress_input.store(false);
+    transient_buttons.take(); scanning.store(false); suppress_input.store(false);
+    capture_profile.clear();
     capture_releasing = capture_armed = false;
     last_menu_binding = false; last_focused = false; focus_transition_pending = false;
+    published_menu_pad = {};
+    held_menu_buttons = 0;
+    menu_taps.take();
+    controller_menu_edge = held_menu_stick = false;
     frontend_window = nullptr;
     background_hint_initialized = false;
     baseline_background_controller = false;
     was_menu_open = true; suppressed_buttons = suppressed_keyboard_buttons = 0;
     suppress_move = suppress_camera = suppress_keyboard_move = false;
-    suppress_fast_forward = false;
+    suppress_fast_key = suppress_fast_forward = false;
     last_utility_binding.fill(false); last_fast_forward = false;
     set_fast_forward_held(false);
 }
-void handle_event(const SDL_Event& event) {
+void handle_event(const SDL_Event& event, bool menu_navigation) {
 #ifdef TOOIE_PERSISTENT_RUNTIME_EXPERIMENT
     apply_persistent_input_reset();
     if (persistent_input_quarantine && event.type != SDL_CONTROLLERDEVICEADDED &&
@@ -1673,12 +1994,22 @@ void handle_event(const SDL_Event& event) {
         // same poll batch; keyboard/capture/utility events never enter that path.
         if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST ||
             !background_input_enabled())
-            transient_buttons.store(0, std::memory_order_release);
+            transient_buttons.take();
         return;
     }
     if (event.type == SDL_CONTROLLERDEVICEADDED) {
         std::lock_guard lock(controller_mutex);
         connect(event.cdevice.which);
+        return;
+    }
+    if (event.type == SDL_CONTROLLERDEVICEREMAPPED) {
+        std::lock_guard lock(controller_mutex);
+        for (auto& pad : opened) {
+            if (pad.info.instance != event.cdevice.which) continue;
+            if (const char* name = SDL_GameControllerName(pad.handle)) pad.info.mapping_name = name;
+            pad.camera_mapping.reset();
+            if (pad.info.selected) camera_needs_neutral = true;
+        }
         return;
     }
     if (event.type == SDL_CONTROLLERDEVICEREMOVED) {
@@ -1703,23 +2034,12 @@ void handle_event(const SDL_Event& event) {
     const bool key = event.type == SDL_KEYDOWN && !event.key.repeat;
     const bool button_event = event.type == SDL_CONTROLLERBUTTONDOWN || event.type == SDL_CONTROLLERBUTTONUP;
     const bool button = event.type == SDL_CONTROLLERBUTTONDOWN;
+    if ((button_event && event.cbutton.button >= SDL_CONTROLLER_BUTTON_MAX) ||
+        (event.type == SDL_CONTROLLERAXISMOTION && event.caxis.axis >= SDL_CONTROLLER_AXIS_MAX)) return;
     const bool axis_motion = event.type == SDL_CONTROLLERAXISMOTION;
     const bool axis_event = axis_motion && (host().baseline ? baseline_axis(event.caxis.value) != 0 :
         std::abs(int(event.caxis.value)) >= trigger_press_percent * 32767 / 100);
     const bool capture_axis_event = axis_motion && std::abs(int(event.caxis.value)) > 22000;
-    // Temporary capture-only probe: distinguish SDL delivery from capture filtering.
-    if (scanning.load(std::memory_order_acquire) &&
-        (button_event || axis_motion || event.type == SDL_JOYBUTTONDOWN ||
-         event.type == SDL_JOYAXISMOTION || event.type == SDL_JOYHATMOTION)) {
-        std::lock_guard capture_lock(capture_mutex);
-        std::fprintf(stderr,
-            "binding-capture event=%u instance=%d control=%u value=%d selected=%d capture=%d device=%u armed=%u focused=%u transition=%u suppressed=%u\n",
-            event.type, event.cbutton.which, unsigned(event.cbutton.button),
-            axis_motion || event.type == SDL_JOYAXISMOTION ? int(event.caxis.value) : int(event.cbutton.state),
-            chosen.load(), capture_instance.load(), unsigned(scanned_device), unsigned(capture_armed),
-            unsigned(frontend_window && SDL_GetKeyboardFocus() == frontend_window),
-            unsigned(focus_transition_pending), unsigned(input_suppressed()));
-    }
     if (button_event && event.cbutton.which == chosen.load() && event.cbutton.button < SDL_CONTROLLER_BUTTON_MAX) {
         if (event_buttons_device != event.cbutton.which) {
             event_buttons_down.fill(false);
@@ -1727,6 +2047,7 @@ void handle_event(const SDL_Event& event) {
         }
         event_buttons_down[event.cbutton.button] = button;
     }
+    bool axis_press = false;
     if (axis_motion && event.caxis.which == chosen.load() && event.caxis.axis < SDL_CONTROLLER_AXIS_MAX) {
         if (event_axes_device != event.caxis.which) {
             event_axes_values.fill(0);
@@ -1734,7 +2055,11 @@ void handle_event(const SDL_Event& event) {
             event_modifier_axis_latch = false;
             event_axes_device = event.caxis.which;
         }
-        event_axes_values[event.caxis.axis] = Sint16(event.caxis.value);
+        const int prior = event_axes_values[event.caxis.axis];
+        const int current = event.caxis.value;
+        axis_press = (current > baseline_digital_axis_threshold && prior <= baseline_digital_axis_threshold) ||
+            (current < -baseline_digital_axis_threshold && prior >= -baseline_digital_axis_threshold);
+        event_axes_values[event.caxis.axis] = Sint16(current);
     }
     if (button_event && event.cbutton.which == chosen.load() && !button) {
         const Binding released{Device::Button, event.cbutton.button};
@@ -1758,22 +2083,24 @@ void handle_event(const SDL_Event& event) {
     if (!key && !button && !axis_event) return;
     const bool focused = frontend_window && SDL_GetKeyboardFocus() == frontend_window;
     const bool selected_event = key || (button_event ? event.cbutton.which : event.caxis.which) == chosen.load();
-    const bool background_gameplay = !focused && selected_event && (button || axis_event) &&
-        background_input_enabled() && host().game_started() &&
-        !host().menu_open() && !input_suppressed();
-    if (!focused && !background_gameplay) return;
+    const bool background_pad = !focused && selected_event && (button || axis_event) &&
+        background_input_enabled() && (host().game_started() || menu_navigation);
+    if (!focused && !background_pad) return;
     if (focused && focus_transition_pending) return;
-    // Binding capture owns every event that reaches here while input is suppressed.
-    if (focused && input_suppressed()) {
+    // Selected-pad events can reach an open menu in the background. Desktop
+    // input always requires real focus. Capture owns both Menu and Back.
+    if (input_suppressed() || capture_active()) {
         if (key && event.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
             cancel_capture(); // Takes capture_mutex itself: stays outside capture_lock.
             return;
         }
         std::lock_guard capture_lock(capture_mutex);
         if (!scanning.load(std::memory_order_acquire)) return;
-        if (!capture_armed) return;
+        if (!capture_armed || !capture_target_current() ||
+            std::chrono::steady_clock::now() >= capture_deadline) return;
         Binding found{scanned_device, -1};
-        if (key && scanned_device == Device::Keyboard)
+        if (key && scanned_device == Device::Keyboard &&
+            event.key.keysym.scancode > SDL_SCANCODE_UNKNOWN && event.key.keysym.scancode < SDL_NUM_SCANCODES)
             found.code = event.key.keysym.scancode;
         if (button && scanned_device != Device::Keyboard && event.cbutton.which == capture_instance.load())
             found.code = event.cbutton.button;
@@ -1782,13 +2109,7 @@ void handle_event(const SDL_Event& event) {
             found.code = event.caxis.axis;
         }
         if (found.code < 0) return; // Unmatched: capture stays open; event consumed.
-        if (scanned_device != Device::Keyboard) {
-            // Preserve the three clears and their conditional saves in this order.
-            set_binding(scanned_action, {Device::Button, -1}, scanned_layer, scanned_slot);
-            set_binding(scanned_action, {Device::AxisPositive, -1}, scanned_layer, scanned_slot);
-            set_binding(scanned_action, {Device::AxisNegative, -1}, scanned_layer, scanned_slot);
-        }
-        set_binding(scanned_action, found, scanned_layer, scanned_slot);
+        save_capture(found);
         scanning.store(false, std::memory_order_release);
         capture_releasing = true;    // tick() ends suppression after neutral cooldown.
         release_neutral_since = {};
@@ -1797,8 +2118,11 @@ void handle_event(const SDL_Event& event) {
     BindingTable table, modified_table;
     Binding active_modifier;
     ModifierSoloBehavior solo_behavior;
+    bool n64, shortcut;
     {
         std::lock_guard lock(binding_mutex);
+        n64 = uses_n64_layout();
+        shortcut = active_menu_shortcut();
         table = bindings;
         modified_table = modified_bindings;
         active_modifier = modifier_binding;
@@ -1830,6 +2154,14 @@ void handle_event(const SDL_Event& event) {
         latched = digital_axis_down(magnitude, latched);
         return latched;
     };
+    // Use the ordered event state for taps shorter than a poll interval.
+    const bool shortcut_press = shortcut && !key && selected_event && !last_menu_binding &&
+        menu_shortcut_down(table, [&](Binding b) {
+            if (b.device == Device::Button)
+                return b.code < int(event_buttons_down.size()) && event_buttons_device == chosen.load() &&
+                    event_buttons_down[b.code];
+            return event_axis_down(b, event_axis_latches[{unsigned(b.device), b.code}]);
+        });
     const bool modifier_axis_down = event_axis_down(active_modifier, event_modifier_axis_latch);
     const bool modifier_down = modifier_event || modifier_button_down || modifier_axis_down ||
         physical_binding_down(active_modifier, controller, modifier_axis_latch);
@@ -1840,7 +2172,8 @@ void handle_event(const SDL_Event& event) {
         for (size_t live_row = 0; live_row < live_action_rows; ++live_row) {
             const auto& row = modified_table[live_row];
             for (const auto binding : row) {
-                if (binding.code < 0 || binding.device == Device::Keyboard) continue;
+                if (binding.code < 0 || binding.device == Device::Keyboard ||
+                    binding.code >= (binding.device == Device::Button ? int(SDL_CONTROLLER_BUTTON_MAX) : int(SDL_CONTROLLER_AXIS_MAX))) continue;
                 auto& latch = chord_axis_latches[{unsigned(binding.device), binding.code}];
                 const bool event_button_down = binding.device == Device::Button && binding.code >= 0 &&
                     binding.code < int(event_buttons_down.size()) &&
@@ -1908,26 +2241,53 @@ void handle_event(const SDL_Event& event) {
     // The baseline/player reserves Escape even when every Menu cell is cleared.
     // Capture cancellation above keeps ownership of Escape while recording.
     const bool escape_menu = host().baseline && key && event.key.keysym.scancode == SDL_SCANCODE_ESCAPE;
-    if (!axis_event && focused && (escape_menu || matches(Action::Menu))) {
+    if ((!axis_event || (host().baseline && axis_press && !last_menu_binding)) &&
+        (focused || background_pad) && (escape_menu || shortcut_press || matches(Action::Menu))) {
+        if (!key) controller_menu_edge = true;
         last_menu_binding = true;
-        transient_buttons.store(0, std::memory_order_release);
+        menu_taps.take();
+        transient_buttons.take();
         host().set_menu_open(!host().menu_open());
+        return;
+    }
+    if (menu_navigation && !key && selected_event) {
+        // Axis-bound buttons can also be tapped between frames. Analog
+        // movement keeps the menu's direction latch and repeat timing.
+        if (!button && !axis_press) return;
+        const auto taps = [&](const BindingTable& source, BindingLayer layer) {
+            const auto hit = [&](Action action) { return matches_layer(source, action, layer); };
+            const auto shoulder = [&](SDL_GameControllerButton code) {
+                if (!button || layer != BindingLayer::Base || event.cbutton.button != code) return false;
+                const Binding source{Device::Button, code};
+                return !consumed_chord(source) && !(modifier_down &&
+                    solo_behavior == ModifierSoloBehavior::ModifierOnly && same_binding(source, active_modifier));
+            };
+            auto actions = menu_actions(table, n64, hit, shoulder);
+            if (button) {
+                for (Action action : {Action::MoveUp, Action::MoveDown, Action::MoveLeft, Action::MoveRight})
+                    if (hit(action)) actions |= menu_bit(action);
+            }
+            return actions;
+        };
+        menu_taps.source(event_binding).fetch_or(taps(table, BindingLayer::Base));
+        if (modifier_down)
+            menu_taps.independent.fetch_or(taps(modified_table, BindingLayer::Modified));
+        if (modifier_event)
+            for (Binding source : active_chords) menu_taps.source(source).store(0);
         return;
     }
     if (!host().game_started() || host().menu_open()) return;
     for (const auto [action, mask] : n64_buttons) {
-        if (matches(action))
-            transient_buttons.fetch_or(mask, std::memory_order_release);
+        if (!matches(action)) continue;
+        // Keep complete and camera-safe samples separate even for a tap
+        // between polls. A modified chord is an independent action.
+        const bool separate = key || matches_layer(modified_table, action, BindingLayer::Modified);
+        const bool camera_axis = !separate && right_axis(event_binding) && c_direction(action);
+        auto& taps = separate ? transient_buttons.independent : transient_buttons.source(event_binding);
+        taps.fetch_or(mask | (camera_axis ? 0u : std::uint32_t(mask) << 16), std::memory_order_release);
     }
-    // A modifier press takes back base-layer bits whose input is now part of a chord.
-    if (modifier_event) {
-        for (const auto [action, mask] : n64_buttons) {
-            const auto& base_row = table[static_cast<size_t>(action)];
-            if (std::any_of(base_row.begin(), base_row.end(),
-                    [&](Binding binding) { return binding.code >= 0 && consumed_chord(binding); }))
-                transient_buttons.fetch_and(~std::uint32_t(mask), std::memory_order_acq_rel);
-        }
-    }
+    if (modifier_event)
+        for (Binding source : active_chords) transient_buttons.source(source).store(0);
     for (Action action : {Action::SaveProgress, Action::Diagnostics, Action::IssueMarker,
                           Action::SkipCutscene})
         if (focused && !axis_event && matches(action)) {
@@ -1935,7 +2295,7 @@ void handle_event(const SDL_Event& event) {
             dispatch(action);
         }
 }
-void tick(SDL_Window* window, bool gameplay, bool menu_open) {
+void tick(SDL_Window* window, bool gameplay, bool menu_open, bool launcher_open) {
 #ifdef TOOIE_PERSISTENT_RUNTIME_EXPERIMENT
     apply_persistent_input_reset();
 #endif
@@ -1944,11 +2304,17 @@ void tick(SDL_Window* window, bool gameplay, bool menu_open) {
     sync_background_joystick_events(background_controller);
     SDL_GameControllerUpdate();
     const bool focused = window && SDL_GetKeyboardFocus() == window;
+    const auto previous_pad = published_menu_pad;
+    std::uint64_t revision;
     BindingTable table, modified_table;
     Binding active_modifier;
     ModifierSoloBehavior solo_behavior;
+    bool n64, shortcut;
     {
         std::lock_guard lock(binding_mutex);
+        n64 = uses_n64_layout();
+        shortcut = active_menu_shortcut();
+        revision = mapping_revision;
         table = bindings;
         modified_table = modified_bindings;
         active_modifier = modifier_binding;
@@ -1975,14 +2341,8 @@ void tick(SDL_Window* window, bool gameplay, bool menu_open) {
             last_rumble_update = now;
         }
         published_menu_pad = {};
-        if (focused && controller) {
-            published_menu_pad.connected = true;
-            for (unsigned b = 0; b < SDL_CONTROLLER_BUTTON_MAX && b < 32; ++b)
-                if (SDL_GameControllerGetButton(controller, SDL_GameControllerButton(b)))
-                    published_menu_pad.buttons |= 1U << b;
-            published_menu_pad.left_x = float(SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTX)) / 32767.0f;
-            published_menu_pad.left_y = float(SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTY)) / 32767.0f;
-        }
+        published_menu_pad.connected = controller && (focused || background_controller);
+        published_menu_pad.mapping_revision = revision;
     }
     const Uint8* keys = focused ? SDL_GetKeyboardState(nullptr) : nullptr;
     // Binding capture arms on neutral input and ends suppression after a neutral cooldown.
@@ -2006,17 +2366,19 @@ void tick(SDL_Window* window, bool gameplay, bool menu_open) {
         const auto now = std::chrono::steady_clock::now();
         std::lock_guard lock(capture_mutex);
         if (scanning.load(std::memory_order_acquire)) {
-            if (now >= capture_deadline ||
-                (scanned_device != Device::Keyboard && capture_instance.load() != chosen.load(std::memory_order_acquire))) {
+            if (now >= capture_deadline || !capture_target_current()) {
                 scanning.store(false, std::memory_order_release);
+                suppress_input.store(true, std::memory_order_release);
                 capture_releasing = true;
                 release_neutral_since = {};
+            } else if (!focused && (scanned_device == Device::Keyboard || !background_controller)) {
+                capture_armed = false;
             } else if (neutral) {
                 capture_armed = true;
             }
         }
         if (capture_releasing) {
-            if (!neutral) release_neutral_since = {};
+            if (!neutral || (!focused && scanning.load())) release_neutral_since = {};
             else if (release_neutral_since == std::chrono::steady_clock::time_point{})
                 release_neutral_since = now;
             else if (now - release_neutral_since >= release_cooldown) {
@@ -2062,30 +2424,70 @@ void tick(SDL_Window* window, bool gameplay, bool menu_open) {
     if (solo_behavior == ModifierSoloBehavior::ModifierOnly && modifier_down && active_modifier.code >= 0)
         blocked_base.push_back(active_modifier);
     const bool analog_camera_enabled = analog_camera_input_enabled();
-    auto is_down = [&](Action action) {
-        return down(table, action, keys, nullptr, BindingLayer::Base) ||
-            down(table, action, nullptr, controller, BindingLayer::Base, &blocked_base, analog_camera_enabled) ||
+    auto pad_down = [&](Action action) {
+        return down(table, action, nullptr, controller, BindingLayer::Base, &blocked_base, analog_camera_enabled) ||
             (modifier_down && down(modified_table, action, nullptr, controller, BindingLayer::Modified));
+    };
+    auto is_down = [&](Action action) {
+        return down(table, action, keys, nullptr, BindingLayer::Base) || pad_down(action);
     };
     const bool focus_regained = focused && (!last_focused || focus_transition_pending);
     last_focused = focused;
     focus_transition_pending = false;
-    if (!focused && background_controller) {
-        // Foreground menu/focus suppression must not interrupt a controller
-        // that was deliberately left active while this window was unfocused.
-        suppressed_buttons = 0;
-        suppress_move = suppress_camera = false;
-    }
-    const bool menu_pressed = is_down(Action::Menu);
-    if (focused && !focus_regained && menu_pressed && !last_menu_binding && !input_suppressed()) {
-        transient_buttons.store(0, std::memory_order_release);
+    // Background permission leaves gameplay active. It never clears a held
+    // launcher/menu control's release guard. Only real neutral input does.
+    const bool menu_pressed = is_down(Action::Menu) || (shortcut &&
+        menu_shortcut_down(table, [&](Binding b) {
+            return physical_binding_down(b, controller, chord_axis_latches[{unsigned(b.device), b.code}]);
+        }));
+    if ((focused || background_controller) && !focus_regained && menu_pressed && !last_menu_binding &&
+        !input_suppressed() && !capture_active()) {
+        controller_menu_edge = true;
+        transient_buttons.take();
         host().set_menu_open(!host().menu_open());
     }
     last_menu_binding = menu_pressed;
-    const bool enabled = gameplay && !host().menu_open() && !input_suppressed() &&
+    auto& pad = published_menu_pad;
+    if (host().menu_open() || launcher_open || was_menu_open)
+        pad.presses = menu_taps.take();
+    if (pad.connected && (host().menu_open() || launcher_open)) {
+        const auto shoulder = [&](SDL_GameControllerButton code) {
+            return SDL_GameControllerGetButton(controller, code) &&
+                std::none_of(blocked_base.begin(), blocked_base.end(), [&](Binding blocked) {
+                    return same_binding(blocked, {Device::Button, code});
+                });
+        };
+        pad.actions = menu_actions(table, n64, [&](Action action) {
+            return down(table, action, nullptr, controller, BindingLayer::Base, &blocked_base) ||
+                (modifier_down && down(modified_table, action, nullptr, controller, BindingLayer::Modified));
+        }, shoulder);
+        const auto movement = [&](Action action) {
+            const float base = direction(table, action, nullptr, controller, 0.f, &blocked_base);
+            if (!modifier_down) return base;
+            return std::max(base, direction(modified_table, action, nullptr, controller, 0.f));
+        };
+        pad.move_x = movement(Action::MoveRight) - movement(Action::MoveLeft);
+        pad.move_y = movement(Action::MoveDown) - movement(Action::MoveUp);
+    }
+    // Opening Settings or changing profile must not reinterpret a held
+    // control as a fresh navigation action under the new bindings.
+    const bool changed_while_held = previous_pad.connected && previous_pad.mapping_revision != revision &&
+        (previous_pad.actions || previous_pad.move_x != 0 || previous_pad.move_y != 0);
+    if ((controller_menu_edge && host().baseline) || changed_while_held) {
+        pad.presses = 0;
+        held_menu_buttons = pad.actions;
+        held_menu_stick = std::abs(pad.move_x) > .18f || std::abs(pad.move_y) > .18f;
+    }
+    controller_menu_edge = false;
+    held_menu_buttons &= pad.actions;
+    pad.actions &= ~held_menu_buttons;
+    if (std::abs(pad.move_x) <= .18f && std::abs(pad.move_y) <= .18f) held_menu_stick = false;
+    if (held_menu_stick) pad.move_x = pad.move_y = 0.f;
+    if (!focused && !launcher_open && !host().menu_open()) pad = {};
+    const bool enabled = gameplay && !host().menu_open() && !launcher_open && !input_suppressed() &&
         (focused || background_controller);
     const bool utility_allowed = gameplay && focused && !focus_regained &&
-        !host().menu_open() && !input_suppressed();
+        !host().menu_open() && !launcher_open && !input_suppressed();
     for (Action action : {Action::SaveProgress, Action::Diagnostics, Action::IssueMarker,
                           Action::SkipCutscene}) {
         const bool pressed = is_down(action);
@@ -2096,7 +2498,9 @@ void tick(SDL_Window* window, bool gameplay, bool menu_open) {
     // Baseline axis() applies baseline_axis and never reads this value.
     const float deadzone = host().baseline ? 0.0f :
         std::clamp(float(tooie::frontend::settings::get_number("joystick_deadzone", 5.0)) / 100.0f, 0.0f, 0.9f);
-    const bool current_menu_open = host().menu_open();
+    // The caller also owns pregame launcher input. Its Play transition must
+    // release held buttons/axes just like returning from settings.
+    const bool current_menu_open = host().menu_open() || launcher_open;
     const bool menu_closed = was_menu_open && !current_menu_open;
     if (menu_closed || (focus_regained && !background_controller)) {
         for (const auto [action, mask] : n64_buttons)
@@ -2111,25 +2515,25 @@ void tick(SDL_Window* window, bool gameplay, bool menu_open) {
             if (down(table, action, keys, nullptr)) suppressed_keyboard_buttons |= mask;
         suppress_keyboard_move = movement_held(table, keys, nullptr, deadzone);
     }
-    if (focus_regained) {
-        suppress_fast_forward = is_down(Action::FastForward);
-    }
     was_menu_open = current_menu_open;
-    std::uint16_t bits = 0;
+    std::uint16_t bits = 0, independent = 0;
     float x = 0, y = 0, rx = 0, ry = 0;
     if (enabled) {
         std::uint16_t keyboard_bits = 0, controller_bits = 0;
         for (const auto [action, mask] : n64_buttons) {
             if (down(table, action, keys, nullptr, BindingLayer::Base)) keyboard_bits |= mask;
-            if (down(table, action, nullptr, controller, BindingLayer::Base, &blocked_base, analog_camera_enabled) ||
-                (modifier_down && down(modified_table, action, nullptr, controller, BindingLayer::Modified))) {
+            const bool modified = modifier_down && down(modified_table, action, nullptr, controller, BindingLayer::Modified);
+            if (modified || down(table, action, nullptr, controller, BindingLayer::Base, &blocked_base, true))
+                independent |= mask;
+            if (modified || down(table, action, nullptr, controller, BindingLayer::Base, &blocked_base, analog_camera_enabled))
                 controller_bits |= mask;
-            }
         }
         suppressed_keyboard_buttons &= keyboard_bits;
         bits = (keyboard_bits & ~suppressed_keyboard_buttons) | controller_bits;
         suppressed_buttons &= bits;
         bits &= ~suppressed_buttons;
+        independent |= keyboard_bits & ~suppressed_keyboard_buttons;
+        independent &= ~suppressed_buttons;
         const bool keyboard_move_held =
             movement_held(table, keys, nullptr, deadzone);
         if (!keyboard_move_held) suppress_keyboard_move = false;
@@ -2169,6 +2573,10 @@ void tick(SDL_Window* window, bool gameplay, bool menu_open) {
             if (x == 0 && y == 0) suppress_move = false;
             else x = y = 0;
         }
+        if (host().baseline && controller) {
+            camera_raw_x = std::clamp(SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_RIGHTX) / 32767.f, -1.f, 1.f);
+            camera_raw_y = std::clamp(-SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_RIGHTY) / 32767.f, -1.f, 1.f);
+        }
         rx = axis(controller, SDL_CONTROLLER_AXIS_RIGHTX, deadzone);
         ry = -axis(controller, SDL_CONTROLLER_AXIS_RIGHTY, deadzone);
         if (suppress_camera) {
@@ -2186,26 +2594,40 @@ void tick(SDL_Window* window, bool gameplay, bool menu_open) {
         baseline_x.store(x, std::memory_order_release);
         baseline_y.store(y, std::memory_order_release);
     }
-    published_buttons.store(bits, std::memory_order_release);
-    if (!enabled) transient_buttons.store(0, std::memory_order_release);
+    published_buttons.store(bits | (std::uint32_t(independent) << 16), std::memory_order_release);
+    if (!enabled) transient_buttons.take();
     published_x.store(int(std::lround(x * 32767)), std::memory_order_release);
     published_y.store(int(std::lround(y * 32767)), std::memory_order_release);
     published_rx.store(int(std::lround(rx * 32767)), std::memory_order_release);
     published_ry.store(int(std::lround(ry * 32767)), std::memory_order_release);
+    const bool axis_chord = std::any_of(blocked_base.begin(), blocked_base.end(), right_axis);
+    camera_sample_device = enabled && controller && !axis_chord ? chosen.load() : -1;
+    if (camera_sample_device < 0) camera_needs_neutral = true;
     published_enabled.store(enabled, std::memory_order_release);
-    const bool fast_pressed = is_down(Action::FastForward);
+    // A controller hold follows gameplay admission across focus changes.
+    // A key held in a different application must be released on return.
+    const bool fast_key = down(table, Action::FastForward, keys, nullptr);
+    const bool fast_pad = pad_down(Action::FastForward);
+    const bool allow_background_fast = host().baseline && background_controller;
+    if (!fast_key) suppress_fast_key = false;
+    if (focus_regained) {
+        suppress_fast_key = fast_key;
+        if (!allow_background_fast) suppress_fast_forward = fast_pad;
+    }
+    const bool fast_pressed = (fast_key && !suppress_fast_key) || fast_pad;
     if (!fast_pressed) suppress_fast_forward = false;
     // Baseline: release is required after menu close, after a modified keyboard
     // press, or while a gameplay action shares the input.
     if (host().baseline && fast_pressed && !suppress_fast_forward) {
         if (menu_closed ||
             fast_forward_shares_gameplay_binding(table) ||
-            (down(table, Action::FastForward, keys, nullptr) &&
+            (fast_key && !suppress_fast_key &&
              (SDL_GetModState() & (KMOD_SHIFT | KMOD_ALT | KMOD_CTRL | KMOD_GUI)))) {
             suppress_fast_forward = true;
         }
     }
-    const bool fast = utility_allowed && fast_pressed && !suppress_fast_forward;
+    const bool fast = !suppress_fast_forward &&
+        ((utility_allowed && fast_pressed) || (allow_background_fast && enabled && fast_pad));
     if (fast && !last_fast_forward) note_discrete_action(DiscreteInputAction::FastForward);
     last_fast_forward = fast;
     if (const auto* product = host().product; product && product->set_fast_forward_rate)
@@ -2219,9 +2641,10 @@ void tick(SDL_Window* window, bool gameplay, bool menu_open) {
 #endif
 }
 Snapshot snapshot() noexcept {
-    if (host().baseline) return {static_cast<std::uint16_t>(published_buttons.load(std::memory_order_acquire)),
+    const auto buttons = published_buttons.load(std::memory_order_acquire);
+    if (host().baseline) return {static_cast<std::uint16_t>(buttons),
         baseline_x.load(std::memory_order_acquire), baseline_y.load(std::memory_order_acquire), 0, 0,
-        published_enabled.load(std::memory_order_acquire)};
+        published_enabled.load(std::memory_order_acquire), static_cast<std::uint16_t>(buttons >> 16)};
     return {static_cast<std::uint16_t>(published_buttons.load(std::memory_order_acquire)),
         published_x.load(std::memory_order_acquire) / 32767.0f,
         published_y.load(std::memory_order_acquire) / 32767.0f,
@@ -2229,8 +2652,10 @@ Snapshot snapshot() noexcept {
         published_ry.load(std::memory_order_acquire) / 32767.0f,
         published_enabled.load(std::memory_order_acquire)};
 }
-std::uint16_t consume_transient_buttons() noexcept {
-    return static_cast<std::uint16_t>(transient_buttons.exchange(0, std::memory_order_acq_rel));
+std::uint16_t consume_transient_buttons(std::uint16_t* independent) noexcept {
+    const auto taps = transient_buttons.take();
+    if (independent) *independent = static_cast<std::uint16_t>(taps >> 16);
+    return static_cast<std::uint16_t>(taps);
 }
 bool consume_mapped_activity() noexcept { return mapped_activity.exchange(false, std::memory_order_acq_rel); }
 MenuGamepadState menu_gamepad_state() noexcept { return published_menu_pad; }
@@ -2241,7 +2666,7 @@ void persistent_reset_transients() noexcept {
     // The UI tick will observe this and send a zero-strength update to stop
     // any pre-restore pulse; the next guest rumble command may enable it again.
     desired_rumble.store(false, std::memory_order_release);
-    transient_buttons.store(0, std::memory_order_release);
+    transient_buttons.take();
     published_buttons.store(0, std::memory_order_release);
     published_x.store(0, std::memory_order_release);
     published_y.store(0, std::memory_order_release);
@@ -2256,6 +2681,54 @@ void get_right_analog(int port, float* x, float* y) noexcept {
     const bool enabled = port == 0 && published_enabled.load(std::memory_order_acquire);
     if (x) *x = enabled ? published_rx.load(std::memory_order_acquire) / 32767.0f : 0;
     if (y) *y = enabled ? published_ry.load(std::memory_order_acquire) / 32767.0f : 0;
+}
+const char* ordinary_camera_problem() noexcept {
+    std::lock_guard devices(controller_mutex);
+    const auto selected = chosen.load();
+    auto pad = std::find_if(opened.begin(), opened.end(), [selected](const auto& entry) {
+        return entry.info.instance == selected;
+    });
+    if (pad == opened.end() || !pad->info.selected || !SDL_GameControllerGetAttached(pad->handle))
+        return "Select a dual-stick controller in Controls > Setup.";
+    if (pad->info.ambiguous)
+        return "Two controllers share an identity. Disconnect the duplicate.";
+    if (!pad->camera_mapping) pad->camera_mapping = has_camera_mapping(*pad);
+    if (!*pad->camera_mapping)
+        return "Requires separate left and right stick axes in the SDL mapping.";
+    std::lock_guard profile(binding_mutex);
+    if (active_profile_key != pad->info.stable_id || profile_store_unreadable ||
+        extras_store_unreadable || unreadable_devices.contains(active_profile_key))
+        return "The selected controller profile could not be verified.";
+    if (uses_n64_layout()) return "The N64 layout reserves the C buttons for game controls.";
+    return camera_profile_problem();
+}
+bool ordinary_camera_stick(bool opted_in, float& x, float& y, bool* reserve, int deadzone_percent) noexcept {
+    if (reserve) *reserve = false;
+    x = y = 0;
+    if (!opted_in || !host().baseline || camera_sample_device < 0 ||
+        camera_sample_device != chosen.load() || game_input_disabled() ||
+        input_suppressed() || capture_active() || *ordinary_camera_problem()) {
+        camera_needs_neutral = true;
+        return false;
+    }
+    if (reserve) *reserve = true;
+    if (suppress_camera) {
+        camera_needs_neutral = true;
+        return false;
+    }
+    const float deadzone = std::clamp(deadzone_percent, 0, 99) * .01f;
+    const auto filtered = [deadzone](float value) {
+        if (std::abs(value) <= deadzone) return 0.f;
+        return std::copysign((std::abs(value) - deadzone) / (1.f - deadzone), value);
+    };
+    x = filtered(camera_raw_x);
+    y = filtered(camera_raw_y);
+    if (camera_needs_neutral && (std::abs(x) > .2f || std::abs(y) > .2f)) {
+        x = y = 0;
+        return false;
+    }
+    camera_needs_neutral = false;
+    return true;
 }
 void set_rumble(int port, bool enabled) noexcept {
     if (port == 0) desired_rumble.store(enabled, std::memory_order_release);

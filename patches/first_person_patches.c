@@ -31,6 +31,7 @@
 #include "core2/1EAD6C0.h"
 #include "core2/1EB3750.h"
 #include "first_person_aim_abi.h"
+#include "details_hooks.h"
 #include "types/first_person_state.h"
 
 #define PATCH __attribute__((section(".recomp_patch"), noinline))
@@ -202,6 +203,24 @@ INLINE s32 is_roaming_fps_state(PlayerState* self) {
     default:
         return 0;
     }
+}
+
+INLINE s32 orbit_state(PlayerState* self, s32 allow_entry) {
+    if (!self->state || is_roaming_fps_state(self)) return 0;
+    // Retain digital C commands during crouch and both egg firing states,
+    // even on the update where Z has just been released.
+    switch ((u32)self->state->current) {
+        case 7: case 9: case 10: return 0;
+        // Reserve the stick during Talon Trot and Wonderwing entry.
+        // Don't turn or change distance during either animation.
+        case 0x14: case 0x1A: return allow_entry;
+        default: return 1;
+    }
+}
+
+int tooie_orbit_state_allows_stick(void* player) {
+    PlayerState* self = (PlayerState*)player;
+    return orbit_state(self, 1) && func_80091E80(self, 0x20);
 }
 
 INLINE s32 has_supported_arrangement(FirstPersonStateView* first_person) {
@@ -495,7 +514,7 @@ PATCH f32 func_80806928_bsfirstp(PlayerState* self) {
 
 /* Reconstructs Allomgie's original core2 func_800991B0 (A7 7f7bedd
  * src/core2/1E72180.c:279), the per-frame player update. Every original call
- * runs in the original order; the only addition is the first-person capture.
+ * runs in the original order. First-person capture and Details are additive.
  * The original guards everything after the two queries with one
  * func_80091E80(self, 0x20) test; returning early is the same control flow. */
 PATCH void func_800991B0(PlayerState* self) {
@@ -509,6 +528,8 @@ PATCH void func_800991B0(PlayerState* self) {
     map_flag_8_clear = func_800EA068(8) == 0;
     game_flag_6b5 = func_800DA298(FLAG2_6B5_UNK);
     if (!func_80091E80(self, 0x20)) {
+        tooie_details_update(self, 0);
+        tooie_orbit_cancel(self);
         return;
     }
 
@@ -522,6 +543,9 @@ PATCH void func_800991B0(PlayerState* self) {
      * bastick_update consumes the one-tick reset. This is the position of the
      * retired before-instruction hook at original PC 0x80099220. */
     tooie_modern_fps_capture(self);
+    // Keep the whole update in first person even if a behavior consumes
+    // its aiming sample and exits before the camera service below.
+    s32 orbit_allowed_before = orbit_state(self, 0);
     bastick_update(self);
     bainput_update(self);
     if (func_8009AD78(self, 2)) {
@@ -571,7 +595,16 @@ PATCH void func_800991B0(PlayerState* self) {
     func_800A10A0(self);
     func_8009BDE4(self);
     func_800A3A80(self);
+    /* @recomp One controlled update, after contact and form processing.
+     * The original deferred callback below has not run yet. */
+    tooie_details_update(self, 1);
+    if (!orbit_allowed_before || !orbit_state(self, 0)) {
+        tooie_orbit_cancel(self);
+    } else {
+        tooie_orbit_begin(self);
+    }
     func_800A4B08(self);
+    tooie_orbit_end(self);
     if (player_unk158(self) == 0) {
         func_80094864(self);
     } else {

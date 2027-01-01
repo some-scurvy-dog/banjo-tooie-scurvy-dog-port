@@ -26,3 +26,68 @@ if(WIN32)
 endif()
 add_test(NAME frontend_input COMMAND frontend_input_test)
 set_tests_properties(frontend_input PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy")
+
+# Real widgets with an in-memory ImGui context: no game, GPU or personal profile.
+foreach(_ui_test IN ITEMS ui_menu launcher_menu details_overlay)
+    if(_ui_test STREQUAL "ui_menu")
+        set(_ui_source src/main/settings_menu.cpp)
+    elseif(_ui_test STREQUAL "launcher_menu")
+        set(_ui_source src/main/launcher_menu.cpp)
+    else()
+        set(_ui_source src/main/details_overlay.cpp src/main/details_sample.cpp)
+    endif()
+    add_executable(${_ui_test}_test tests/${_ui_test}_test.cpp ${_ui_source}
+        "${_baseline_rt64}/src/contrib/imgui/imgui.cpp"
+        "${_baseline_rt64}/src/contrib/imgui/imgui_draw.cpp"
+        "${_baseline_rt64}/src/contrib/imgui/imgui_tables.cpp"
+        "${_baseline_rt64}/src/contrib/imgui/imgui_widgets.cpp")
+    target_include_directories(${_ui_test}_test PRIVATE src src/main
+        "${_baseline_rt64}/src/contrib" ${SDL2_INCLUDE_DIRS}
+        "${RUNTIME_RECOMP_INCLUDE}" "${RUNTIME_ROOT}/ultramodern/include")
+    target_compile_definitions(${_ui_test}_test PRIVATE BASELINE_PLAYER=1 SDL_MAIN_HANDLED NOMINMAX)
+    target_compile_definitions(${_ui_test}_test PRIVATE BASELINE_FIRST_PERSON_AIM=1 BASELINE_TROT_TOGGLE=1 BASELINE_QUIET_TROT=1
+        "TOOIE_UI_FONT_PATH=\"${CMAKE_SOURCE_DIR}/assets/InterVariable.ttf\"")
+    target_compile_options(${_ui_test}_test PRIVATE -UNDEBUG)
+    add_test(NAME ${_ui_test} COMMAND ${_ui_test}_test)
+endforeach()
+
+# Developer-only screenshots of the actual widgets, without a game or window.
+add_executable(ui_preview tools/dev/ui_preview.cpp src/main/settings_menu.cpp
+    src/main/launcher_menu.cpp src/main/details_overlay.cpp src/main/details_sample.cpp
+    "${_baseline_rt64}/src/contrib/imgui/imgui.cpp"
+    "${_baseline_rt64}/src/contrib/imgui/imgui_draw.cpp"
+    "${_baseline_rt64}/src/contrib/imgui/imgui_tables.cpp"
+    "${_baseline_rt64}/src/contrib/imgui/imgui_widgets.cpp")
+target_include_directories(ui_preview PRIVATE src src/main "${_baseline_rt64}/src/contrib"
+    ${SDL2_INCLUDE_DIRS} "${RUNTIME_RECOMP_INCLUDE}" "${RUNTIME_ROOT}/ultramodern/include")
+target_compile_definitions(ui_preview PRIVATE BASELINE_PLAYER=1 BASELINE_FIRST_PERSON_AIM=1
+    BASELINE_TROT_TOGGLE=1 BASELINE_QUIET_TROT=1 SDL_MAIN_HANDLED NOMINMAX)
+
+add_executable(details_sample_test tests/details_sample_test.cpp src/main/details_sample.cpp
+    src/game/details_imports.cpp)
+target_include_directories(details_sample_test PRIVATE src "${RUNTIME_RECOMP_INCLUDE}")
+target_compile_options(details_sample_test PRIVATE -UNDEBUG)
+add_test(NAME details_sample COMMAND details_sample_test)
+
+add_executable(input_steps_test tests/input_steps_test.cpp)
+target_include_directories(input_steps_test PRIVATE src/main)
+add_test(NAME input_steps COMMAND input_steps_test)
+add_executable(game_moves_test tests/game_moves_test.cpp)
+target_include_directories(game_moves_test PRIVATE src/main)
+target_compile_options(game_moves_test PRIVATE -UNDEBUG)
+add_test(NAME game_moves COMMAND game_moves_test)
+
+add_executable(egg_sample_test tests/egg_sample_test.cpp)
+target_compile_options(egg_sample_test PRIVATE -UNDEBUG)
+add_test(NAME egg_sample COMMAND egg_sample_test)
+add_test(NAME check_opening COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_SOURCE_DIR}/tests/check_opening_test.py")
+
+add_executable(camera_sample_test tests/camera_sample_test.cpp)
+target_include_directories(camera_sample_test PRIVATE include)
+target_compile_options(camera_sample_test PRIVATE -UNDEBUG)
+add_test(NAME camera_sample COMMAND camera_sample_test)
+
+add_executable(ordinary_stick_test tests/ordinary_stick_test.cpp)
+target_compile_options(ordinary_stick_test PRIVATE -UNDEBUG)
+add_test(NAME ordinary_stick COMMAND ordinary_stick_test)
+add_test(NAME game_test_runner COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_SOURCE_DIR}/tests/game_test_runner_test.py")

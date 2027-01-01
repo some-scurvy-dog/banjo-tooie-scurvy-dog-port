@@ -303,11 +303,11 @@ unsigned boundary_cases(){
         require(word(rdram,f_crumb)==(0x108u|(2u<<16)),"the 92224 body records its own route and roster identity");
         ++cases;
     }
-    // W/W': direct-world draw (C948[24] 801017D0, position C948[25]+4): BK actor owner from the creation
+    // W/W': staged actor draw, with world or temporary camera-relative position: owner from the creation
     // generation; the retired NPC665 direct-world capture leaves SC untouched. No live birth, no owner.
-    for(uint32_t live=0;live<2;++live){
+    for (uint32_t position : {actor + 4, 0x80045680u}) for(uint32_t live=0;live<2;++live){
         uint8_t* rdram=fresh();if(!live)put(rdram,births+7u*4u,0);
-        put(rdram,c948+24*4,0x801017D0u);put(rdram,c948+25*4,actor);de448(rdram,actor+4);
+        put(rdram,c948+24*4,0x801017D0u);put(rdram,c948+25*4,actor);de448(rdram,position);
         require(events==std::vector<Kind>{Buffers,Draw},"original direct-world chain");
         require(live?(seen.id==actor_id(5,1,5)&&seen.kind==TOOIE_BK_OWNER_ACTOR):(!seen.id&&seen.kind==TOOIE_BK_OWNER_NONE),
             "BK __marker_draw generation owner for a live direct-world actor only");

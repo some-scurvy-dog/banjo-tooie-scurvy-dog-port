@@ -86,6 +86,7 @@ int main() {
     std::filesystem::create_directory(blocked_temp);
     config::set_int("main_volume", 23);
     assert(!config::flush(true));
+    assert(config::has_unsaved_changes());
     assert(!config::recovery_notice().empty());
     assert(read_file(fresh / "tooie_imgui.json") == before_failure);
     assert(config::get_int("main_volume", 0) == 23);
@@ -93,6 +94,7 @@ int main() {
     assert(!config::flush(true));
     assert(read_file(fresh / "tooie_imgui.json") == before_failure);
     assert(config::flush());
+    assert(!config::has_unsaved_changes());
     assert(config::recovery_notice().empty());
     config::initialize(fresh);
     assert(config::get_int("main_volume", 0) == 23);
@@ -172,10 +174,37 @@ int main() {
     const auto damaged_backup = read_file(damaged / "tooie_imgui.json.bak");
     config::initialize(damaged);
     assert(!config::recovery_notice().empty());
+    assert(!config::has_unsaved_changes() && config::flush());
     config::set_int("main_volume", 12);
-    assert(!config::flush());
+    assert(config::has_unsaved_changes() && !config::flush());
     assert(read_file(damaged / "tooie_imgui.json") == damaged_primary);
     assert(read_file(damaged / "tooie_imgui.json.bak") == damaged_backup);
+
+    // An early complete object followed by garbage must not be overwritten.
+    const auto trailing = root / "trailing";
+    std::filesystem::create_directories(trailing);
+    write_file(trailing / "tooie_imgui.json", "{} broken");
+    config::initialize(trailing);
+    assert(!config::recovery_notice().empty() && !config::has_unsaved_changes());
+    config::set_int("baseline_fullscreen", 1);
+    assert(!config::flush() && read_file(trailing / "tooie_imgui.json") == "{} broken");
+
+    // Launcher settings and bindings survive native Unicode staging paths.
+    const auto managed = root / u8"Game \u65e5\u672c \u00e9";
+    std::filesystem::create_directories(managed);
+    write_file(managed / "tooie_imgui.json",
+        R"({"baseline_resolution":6,"baseline_fullscreen":0,"tooie_input_profiles_v1":"keep me"})");
+    config::initialize(managed);
+    assert(config::get_int("baseline_resolution") == 6);
+    assert(config::get_int("baseline_fullscreen", -1) == 0);
+    config::set_int("baseline_resolution", 8);
+    config::set_int("baseline_fullscreen", 1);
+    assert(config::has_unsaved_changes() && config::flush());
+    config::initialize(managed);
+    assert(config::get_int("baseline_resolution") == 8);
+    assert(config::get_int("baseline_fullscreen") == 1);
+    assert(config::get_string("tooie_input_profiles_v1") == "keep me");
+    assert(!config::has_unsaved_changes() && !std::filesystem::exists(managed / "tooie_imgui.json.tmp"));
 
     std::filesystem::remove_all(root);
     std::cout << "Legacy settings preserved; new profiles receive recommended Display/Early pacing; explicit settings survive migration.\n";

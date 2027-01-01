@@ -1,0 +1,22 @@
+# Test-only observations. The two return PCs follow the call and its delay slot.
+[[patches.hook]]
+func = "func_800A76F4"
+before_vram = 0x800A7718
+text = "{ extern void tooie_opening_point(unsigned char*, unsigned, unsigned, unsigned); tooie_opening_point(rdram, 1, 0, 0); }"
+
+[[patches.hook]]
+func = "func_800A76F4"
+before_vram = 0x800A7800
+text = "{ extern void tooie_opening_point(unsigned char*, unsigned, unsigned, unsigned); tooie_opening_point(rdram, 2, 0, 0); }"
+
+# Observe only the first comparison before the loop. Its zero result skips the
+# loop. A separate backward branch repeats from +0x2BC without visiting +0x2B4.
+[[patches.hook]]
+func = "glintrosyncDll_entrypoint_1"
+before_vram = 0x808002B4
+text = "{ extern void tooie_opening_point(unsigned char*, unsigned, unsigned, unsigned); tooie_opening_point(rdram, ctx->r1 ? 3 : 4, (unsigned)ctx->r2, (unsigned)ctx->r16); }"
+
+[[patches.hook]]
+func = "func_800A76F4"
+before_vram = 0x800A7808
+text = "{ extern void tooie_opening_point(unsigned char*, unsigned, unsigned, unsigned); tooie_opening_point(rdram, 5, 0, 0); }"

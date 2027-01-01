@@ -16,7 +16,7 @@ live workload hit, GPU delivery or visual acceptance.
 | `pop_matrix_group_projection` | `src/gbi/rt64_gbi_extended.cpp` | always (required, see below) |
 | `projection_residual` | `src/render/rt64_projection_processor.cpp` | always |
 | `matrix_trace` | `src/hle/rt64_workload_queue.cpp` | always; its recorder is `src/main/rt64_matrix_trace.cpp` |
-| `present_trace` | `src/hle/rt64_present_queue.cpp` | its code only under `TOOIE_RT64_PRESENT_TRACE` (`-DTOOIE_BASELINE_PRESENT_TRACE=ON`) |
+| `present_trace` | `src/hle/rt64_present_queue.cpp` | successful present count always, timing trace only under `TOOIE_RT64_PRESENT_TRACE` (`-DTOOIE_BASELINE_PRESENT_TRACE=ON`) |
 | `minimum_host_imgui_impl_sdl2_custom_cpp` / `_h` | `src/imgui/imgui_impl_sdl2_custom.{cpp,h}` | always (player SDL2 backend) |
 | `minimum_host_rt64_inspector_cpp` / `_h` | `src/gui/rt64_inspector.{cpp,h}` | always (player Inspector) |
 | `vulkan_present_id` | `plume_vulkan.cpp` (Plume submodule) | always; acquire pacing only with `TOOIE_BASELINE_RT64_VULKAN_ACQUIRE_PACING` |
@@ -105,8 +105,9 @@ preservation. It cannot prove that Greg's Jinjo Village scene or other reported 
 
 ## Presentation patches
 
-- `present_trace` instruments `src/hle/rt64_present_queue.cpp` with a hook on every staged present.
-  - It is wrapped in `#if TOOIE_RT64_PRESENT_TRACE`, so a default build compiles the original present queue.
+- `present_trace` counts successful main swap-chain returns for F3 in all builds.
+  - The UI reads a scalar. A successful return does not establish monitor scanout or GPU duration.
+  - Only the separate timing trace is wrapped in `#if TOOIE_RT64_PRESENT_TRACE`.
   - `-DTOOIE_BASELINE_PRESENT_TRACE=ON` defines it and adds `src/main/pacing_present_probe.cpp`.
   - The trace is not scanout or visual proof.
 - `vulkan_present_id` resets the present ID after a successful swap-chain replacement.
@@ -116,7 +117,15 @@ preservation. It cannot prove that Greg's Jinjo Village scene or other reported 
   - Local player feedback supports smooth output with it, but that is not a guarantee for every GPU, driver or display
     configuration.
 
+## Windows startup
+
+- `adapter_selection` in Plume rejects a failed adapter description or shader query before any further
+  use, preserves the current winner and clears the prior driver's version when switching devices.
+- `loader_startup` measures the path in wide characters and retries truncated names. A required DLL
+  load failure returns RT64's existing `DynamicLibrariesNotFound` result.
+
 ## Live texture packs
 
-The player's texture packs use the runtime mod service and stock RT64 `TextureCache::loadReplacementDirectories`
-(a directory or zip path) from `src/main/devices.cpp`, without any project patch.
+The player's texture packs use the runtime mod service and RT64 `TextureCache::loadReplacementDirectories`
+from `src/main/devices.cpp`. `texture_pack_results` reports the actual database read, hash version when known
+and resolved path count for each source. Selection order, decoding and rendering are unchanged.

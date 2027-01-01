@@ -1,0 +1,18 @@
+[manifest]
+id = "bt_state_sample"
+version = "1.0.0"
+display_name = "Tooie state sample"
+description = "Reports committed player states to the private QA log."
+authors = ["Tooie port contributors"]
+game_id = "bt"
+minimum_recomp_version = "0.1.0"
+dependencies = []
+optional_dependencies = []
+native_libraries = []
+
+[inputs]
+elf_path = "../../build/state-mod/sample.elf"
+mod_filename = "bt_state_sample"
+func_reference_syms_file = "../../config/selected.syms.toml"
+data_reference_syms_files = ["../../config/guest_data.syms.toml"]
+additional_files = []

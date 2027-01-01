@@ -1,6 +1,7 @@
 /* Guest-owned Talon Trot toggle; original hold remains the default.
  * PATCH bodies retain/reconstruct the named originals; port changes are marked @recomp. */
 #include "common.h"
+#include "details_hooks.h"
 #include "overlays/bs/state.h"
 #include "overlays/ba/input.h"
 #include "core2/1E66990.h"
@@ -95,6 +96,19 @@ INLINE void trot_sample(PlayerState* self) {
         }
     }
 }
+/* @recomp BK init and note collection use a weak guest event at the actual change.
+ * N64Recomp turns the direct call into a dispatch. No player pointer escapes. */
+__attribute__((used, section(".recomp_export")))
+s32 bt_mod_api_version(void) {
+    return 1;
+}
+
+__attribute__((noinline, weak, used, section(".recomp_event")))
+void bt_state_committed(s32 previous, s32 current) {
+    (void)previous;
+    (void)current;
+}
+
 /* bs_setState (0x8009E5C8): inherited body except the marked commit seam. */
 PATCH void bs_setState(PlayerState *self, BanjoStateId nextState) {
     if (nextState != BS_STATE_0_INVALID) {
@@ -109,6 +123,8 @@ PATCH void bs_setState(PlayerState *self, BanjoStateId nextState) {
         if (trot_enabled()) {
             trot_commit(self, self->state->previous, self->state->current);
         }
+        /* @recomp Report this commit before init can request another state. */
+        bt_state_committed(self->state->previous, self->state->current);
         if (func_8009CAF8(self, self->state->current) != NULL) {
             func_8009CAF8(self, self->state->current)(self);
         }
@@ -148,6 +164,8 @@ PATCH void func_800F86D8(void) {
             PlayerState* next = func_800F46D8(old);
             /* @recomp Carry toggle ownership before publishing the migrated pointer. */
             tooie_trot_toggle_move((u32)old, (u32)next);
+            /* The same controlled player survives a successful compaction. */
+            tooie_details_move(old, next, (u32)(entry - D_80135490));
             *entry = next;
         }
     }

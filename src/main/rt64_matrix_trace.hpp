@@ -108,8 +108,8 @@ struct TooiePlayerProjection {
 // rowCount may be zero when only scene rows exist for a presentation.
 using TooiePlayerSink = void (*)(const TooiePlayerTransform *rows, size_t rowCount,
     const TooiePlayerProjection *projections, size_t projectionCount) noexcept;
-// Set once by the player (configure_startup) before rendering; read by tooieMatrixTraceFrame.
+// QA selects detail before setup. The launcher can opt in before Play.
 inline std::atomic<TooiePlayerSink> tooiePlayerSink{nullptr};
-// L05 F4 run: accepted F4 markers (minimum_host mark_issue) increment it; the renderer starts its one run on the first.
+// Separate developer control. Exporting a player report never starts a bridge trace.
 inline std::atomic<uint32_t> tooieL05BridgeArm{0};
 }

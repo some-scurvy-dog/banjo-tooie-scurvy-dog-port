@@ -6,14 +6,18 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+// Generated event calls use the runtime's base event index, not a guest absolute address.
+void recomp_trigger_event(uint8_t*, recomp_context*, uint32_t);
 void tooie_get_latched_widescreen_settings(uint8_t*,recomp_context*);
 void tooie_baseline_presentation_settings(uint8_t*,recomp_context*);
 void tooie_baseline_presentation_publish(uint8_t*,recomp_context*);
 void tooie_baseline_quiet_talon_trot(uint8_t*,recomp_context*);
 void tooie_baseline_trot_toggle(uint8_t*,recomp_context*);
 void tooie_baseline_music_volume(uint8_t*,recomp_context*);
-void baseline_npc665_end_checked(uint8_t*,recomp_context*);
 void tooie_baseline_first_person_aim(uint8_t*,recomp_context*);
+void tooie_read_camera_stick(uint8_t*,recomp_context*);
+void tooie_details_requested(uint8_t*,recomp_context*);
+void tooie_details_publish(uint8_t*,recomp_context*);
 void tooie_bridge_required_stop(uint8_t*,recomp_context*);
 // Frame operation: existing runtime OSEx service and synchronous read-only public frame report.
 // The native ABI remains (rdram, ctx); guest arguments are a0 owner key, a1 phase, a2 snapshot pointer.

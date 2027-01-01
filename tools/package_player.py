@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Bind, assemble and verify the Banjo-Tooie: Scurvy Dog Port Windows ZIP; never publishes it.
+"""Check embedded player data or assemble and verify the Windows ZIP. Never publishes.
 
+  check-elf  Check the unstripped Linux player in an explicit --build-dir before
+             staging. Does not build, issue a release receipt or package Linux.
   receipt  After a clean build of this committed checkout, run every gate and
            write the path-free build receipt (default <build>/player-build-receipt.json).
   package  Recompute the receipt, require it to equal the saved one, then write
@@ -195,12 +197,31 @@ def in_build(build: Path, relative: str) -> Path:
     return path
 
 
-def build_selection(build: Path, allow: dict) -> tuple[dict[str, str], dict[str, str]]:
+def player_cache(build: Path) -> dict[str, str]:
     cache = cmake_cache(build)
-    need(Path(cache.get("CMAKE_HOME_DIRECTORY", "")).resolve() == ROOT,
+    need(cache.get("CMAKE_HOME_DIRECTORY") and Path(cache["CMAKE_HOME_DIRECTORY"]).resolve() == ROOT,
          "Build directory was configured from a different source checkout")
-    need(Path(cache.get("CMAKE_CACHEFILE_DIR", "")).resolve() == build, "CMake cache belongs to another build directory")
+    need(cache.get("CMAKE_CACHEFILE_DIR") and Path(cache["CMAKE_CACHEFILE_DIR"]).resolve() == build,
+         "CMake cache belongs to another build directory")
     need(cache.get("CMAKE_GENERATOR") == "Ninja", "Receipt build requires the single-config Ninja generator")
+    return cache
+
+
+def check_elf_player(build: Path) -> dict:
+    # GNU ld's map identifies the original link output. Check it in place,
+    # before copying or stripping, independently of the Windows ZIP allowlist.
+    cache = player_cache(build)
+    need(cache.get("TOOIE_BASELINE", "").upper() in TRUE, "Player build requires TOOIE_BASELINE=ON")
+    return guest_gate.check(
+        in_build(build, "baseline/player-bin/BanjoTooieScurvyDogPort"),
+        in_build(build, "baseline/player-bin/TooieBaseline.map"),
+        in_build(build, "guest/patch/boot.bin"),
+        fmt="elf", build=build,
+    )
+
+
+def build_selection(build: Path, allow: dict) -> tuple[dict[str, str], dict[str, str]]:
+    cache = player_cache(build)
     return cache, selected_options(cache, allow["cmake"])
 
 
@@ -337,8 +358,12 @@ def verify_zip(path: Path, payload: dict[str, str], manifest_bytes: bytes) -> No
 
 
 def run(args: argparse.Namespace) -> None:
+    if args.mode == "check-elf":
+        need(args.build_dir is not None, "check-elf requires --build-dir")
+        print(json.dumps(check_elf_player(args.build_dir.resolve())))
+        return
     allow = load_allowlist()
-    build = args.build_dir.resolve()
+    build = (args.build_dir or ROOT / "build" / "windows-dev").resolve()
     receipt_path = args.receipt if args.receipt else build / RECEIPT_NAME
     current, origins = compute_receipt(build, allow)
     summary = {"status": "PASS", "mode": args.mode, "version": allow["version"],
@@ -383,8 +408,8 @@ def run(args: argparse.Namespace) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("mode", choices=("receipt", "package", "verify"))
-    parser.add_argument("--build-dir", type=Path, default=ROOT / "build" / "windows-dev")
+    parser.add_argument("mode", choices=("receipt", "package", "verify", "check-elf"))
+    parser.add_argument("--build-dir", type=Path, help="Required for check-elf. Windows default: build/windows-dev")
     parser.add_argument("--receipt", type=Path, help="Default: <build-dir>/" + RECEIPT_NAME)
     parser.add_argument("--output-dir", type=Path, default=ROOT / "dist" / "player")
     parser.add_argument("--replace-receipt", action="store_true", help="Only after a fresh clean build")

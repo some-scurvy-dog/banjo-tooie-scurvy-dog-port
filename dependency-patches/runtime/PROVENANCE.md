@@ -34,6 +34,9 @@ and `dp.cpp` and the project's `devices.cpp` include.
 | `recomp-terminal-fence` | `librecomp/src/recomp.cpp` | Terminal fence: stop admission, joins and budgets from the first quit. Keeps the game alive until the drain ends. |
 | `ultra-translation-yield` | `librecomp/src/ultra_translation.cpp` | Standard `osYieldThread` (see below). |
 | `pi-save-persistence` | `librecomp/src/pi.cpp` | Save promotion, generation tracking and the final save drain (see below). |
+| `player_storage` | `librecomp/include/librecomp/game.hpp`, `librecomp/src/{recomp,pi}.cpp` | Keep stored ROMs on failed reads, verify staged writes and use the locked profile's final EEPROM check before starting the saver. |
+| `pack_settings` | `librecomp/include/librecomp/{config,mods}.hpp`, `librecomp/src/{config,mod_manifest,mods,recomp}.cpp` | Own pending settings through rescan and shutdown, preserve old choices after scan failures, expose detected content and validate dependency choices before Play. |
+| `event_mod` | librecomp game.hpp, mods.hpp, mods.cpp and mod_manifest.cpp | Optional single embedded event selection. Check the active content before activation. Before copying, bound the complete placement to 1 MiB including BSS, padding and gaps. Check each function and local R_MIPS_32 word against its own initialized section. |
 
 ## Explicit yield service
 

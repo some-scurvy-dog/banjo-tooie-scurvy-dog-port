@@ -5,7 +5,6 @@ tooie_baseline_presentation_settings = 0x8F000024;
 tooie_baseline_presentation_publish = 0x8F000028;
 tooie_baseline_quiet_talon_trot = 0x8F00002C;
 tooie_baseline_trot_toggle = 0x8F000030;
-baseline_npc665_end_checked = 0x8F000034;
 tooie_baseline_first_person_aim = 0x8F000038;
 tooie_bridge_required_stop = 0x8F00003C;
 tooie_baseline_music_volume = 0x8F000040;
@@ -19,6 +18,10 @@ tooie_observe_frame_boundary_recomp = 0x8F000050;
    header) and unload prefree unpublication (o32 word a0 header), called by patches/overlay_patches.c. */
 tooie_overlay_move_complete_recomp = 0x8F000058;
 tooie_overlay_unload_prefree_recomp = 0x8F000060;
+/* F3 demand and synchronous player-update sample. */
+tooie_details_requested = 0x8F000100;
+tooie_details_publish = 0x8F000104;
+tooie_read_camera_stick = 0x8F000108;
 /* Guest patch image (BK patches/patches.ld form). Code and data are collected by ordinary compiler section names; source
    attributes only add the patch-replacement sections N64Recomp needs. Named state sections (.tooie_*) are ordinary
    initialized data here. The image loads at 0x80801000 through the runtime's patch data copy. .bss is NOLOAD: the
@@ -27,6 +30,8 @@ tooie_overlay_unload_prefree_recomp = 0x8F000060;
 SECTIONS {
     /* Replacements of original functions (N64Recomp strict patch mode; force replacements are the same kind here). */
     .recomp_patch : { *(.recomp_patch) *(.recomp_force_patch) } >patch
+    .recomp_export : { KEEP(*(.recomp_export)) } >patch
+    .recomp_event : { KEEP(*(.recomp_event)) } >patch
     .text : { *(.text .text.*) *(.tooie_*_helpers .baseline_host_helpers .tooie_camera_eligibility) } >patch
     .rodata : { *(.rodata .rodata.*) } >patch
     .data : { *(.data .data.*) *(.tooie_* .baseline_host_state) } >patch

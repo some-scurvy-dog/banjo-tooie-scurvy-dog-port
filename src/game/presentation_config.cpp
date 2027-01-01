@@ -226,6 +226,10 @@ Status reconcile_aspect(RT64::SharedQueueResources& shared, uint32_t word, uint3
     // Both pillarbox and widescreen publication select an explicit aspect target.
     const bool manual_aspect = applied && (guest & BASELINE_PUBLISH_FLAGS_MASK);
     const Aspect wanted = manual_aspect ? Aspect::Manual : Aspect::Original;
+    // Follow the guest's HUD edge positions only after it acknowledges wide
+    // presentation. Pillarboxed movies keep their original side origins.
+    const bool wide = applied && !bars && (guest & BASELINE_PUBLISH_WIDE);
+    const Aspect origins = wide ? Aspect::Expand : Aspect::Original;
     // One atomic ratio load, shared with guest projection. The two owners may
     // apply/defer/coalesce independently; no frame-lag bound is promised.
     const double target = bars ? 4.0 / 3.0 : tooie::widescreen::latched_aspect_ratio();
@@ -235,11 +239,11 @@ Status reconcile_aspect(RT64::SharedQueueResources& shared, uint32_t word, uint3
         return Status::Pending;
     }
     auto& config = shared.userConfig;
-    const bool mode_differs = config.aspectRatio != wanted || config.extAspectRatio != Aspect::Original;
+    const bool mode_differs = config.aspectRatio != wanted || config.extAspectRatio != origins;
     const bool target_differs = wanted == Aspect::Manual && config.aspectTarget != target;
     if (mode_differs || target_differs) {
         config.aspectRatio = wanted;
-        config.extAspectRatio = Aspect::Original;
+        config.extAspectRatio = origins;
         if (wanted == Aspect::Manual) {
             config.aspectTarget = target;
         }
@@ -254,9 +258,6 @@ void configure_startup(RT64::Application& app) {
     const auto& prefs = latched_preferences();
     app.userConfig.resolutionMultiplier = prefs.resolution;
 #if BASELINE_PLAYER
-    // F4 player correspondence rows (rt64_matrix_trace.hpp) feed the issue-evidence rings; inert
-    // unless the selected build includes the matrix-trace hook.
-    RT64::tooiePlayerSink.store(&issue_evidence::record_player, std::memory_order_release);
     app.userConfig.threePointFiltering = prefs.texture_filter == 0;
     app.userConfig.filtering = output_filtering(prefs.output_filter);
     // Player presentation stays independent of the engineering RenderMode and output rate.

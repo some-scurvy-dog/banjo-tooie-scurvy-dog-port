@@ -14,11 +14,17 @@ set(TOOIE_GUEST_DIR "${CMAKE_BINARY_DIR}/guest")
 set(TOOIE_GUEST_PATCH_DIR "${TOOIE_GUEST_DIR}/patch")
 set(TOOIE_GUEST_ORIGINAL_DIR "${TOOIE_GUEST_DIR}/original")
 file(MAKE_DIRECTORY "${TOOIE_GUEST_PATCH_DIR}/obj" "${TOOIE_GUEST_ORIGINAL_DIR}")
-set(_guest_llvm "${TOOIE_DEPS_ROOT}/LLVM-19.1.3-Windows-X64/bin")
-set(_guest_clang "${_guest_llvm}/clang.exe")
-set(_guest_lld "${_guest_llvm}/ld.lld.exe")
-# Built once with the native Windows toolchain, shared by all player build trees.
-set(TOOIE_GUEST_N64RECOMP "${CMAKE_SOURCE_DIR}/build/native-codegen/N64Recomp.exe" CACHE FILEPATH
+if(WIN32)
+    set(_guest_llvm "${TOOIE_DEPS_ROOT}/LLVM-19.1.3-Windows-X64/bin")
+    set(_guest_clang "${_guest_llvm}/clang.exe")
+    set(_guest_lld "${_guest_llvm}/ld.lld.exe")
+else()
+    # Linux uses GCC for the player. Only the guest patch needs MIPS-capable LLVM tools.
+    find_program(_guest_clang NAMES clang-19 clang REQUIRED)
+    find_program(_guest_lld NAMES ld.lld-19 ld.lld REQUIRED)
+endif()
+# Built once with the native toolchain, shared by player build trees on this platform.
+set(TOOIE_GUEST_N64RECOMP "${CMAKE_SOURCE_DIR}/build/native-codegen/N64Recomp${CMAKE_EXECUTABLE_SUFFIX}" CACHE FILEPATH
     "Native corrected N64Recomp executable")
 set(TOOIE_GUEST_ROM "${TOOIE_DEPS_ROOT}/banjo-tooie/decompressed.us.z64" CACHE FILEPATH "Decompressed original ROM")
 foreach(_guest_tool IN ITEMS "${_guest_clang}" "${_guest_lld}" "${TOOIE_GUEST_N64RECOMP}"
@@ -38,7 +44,21 @@ set(TOOIE_GUEST_ORIGINAL_OUT "${TOOIE_GUEST_ORIGINAL_DIR}")
 set(TOOIE_GUEST_PATCH_OUT "${TOOIE_GUEST_PATCH_DIR}")
 set(TOOIE_GUEST_PATCH_ELF "${TOOIE_GUEST_PATCH_OUT}/boot.elf")
 set(TOOIE_GUEST_PATCH_BIN "${TOOIE_GUEST_PATCH_OUT}/boot.bin")
-configure_file("${CMAKE_SOURCE_DIR}/config/tooie_original.toml.in" "${TOOIE_GUEST_DIR}/original.toml" @ONLY)
+option(TOOIE_TEST_OPENING_AUDIO "Observe opening audio in the scripted Windows test player" OFF)
+if(TOOIE_TEST_OPENING_AUDIO)
+    if(NOT WIN32 OR NOT BUILD_TESTING OR NOT CMAKE_BINARY_DIR STREQUAL "${CMAKE_SOURCE_DIR}/build/windows-tests")
+        message(FATAL_ERROR "Opening audio observation requires the windows-tests preset")
+    endif()
+    set(_opening_hooks "${CMAKE_SOURCE_DIR}/tests/opening_audio.toml")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${CMAKE_SOURCE_DIR}/config/tooie_original.toml.in" "${_opening_hooks}")
+    file(READ "${CMAKE_SOURCE_DIR}/config/tooie_original.toml.in" _original_template)
+    file(READ "${_opening_hooks}" _opening_text)
+    file(CONFIGURE OUTPUT "${TOOIE_GUEST_DIR}/original.toml"
+        CONTENT "${_original_template}\n${_opening_text}" @ONLY)
+else()
+    configure_file("${CMAKE_SOURCE_DIR}/config/tooie_original.toml.in" "${TOOIE_GUEST_DIR}/original.toml" @ONLY)
+endif()
 configure_file("${CMAKE_SOURCE_DIR}/config/tooie_patch.toml.in" "${TOOIE_GUEST_DIR}/patch.toml" @ONLY)
 
 # 1. Original translation.

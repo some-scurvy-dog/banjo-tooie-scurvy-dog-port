@@ -20,6 +20,10 @@ extern std::atomic_bool exited;
 #include <exception>
 #include "si_adapter.hpp"
 #include "devices.hpp"
+#ifdef TOOIE_TEST_OPENING_AUDIO
+extern "C" void tooie_opening_point(uint8_t*, unsigned, unsigned, unsigned);
+extern "C" void tooie_opening_sweep();
+#endif
 #include "platform_support.hpp"
 #endif
 #ifdef BASELINE_CORE1_INIT
@@ -53,6 +57,7 @@ namespace {
 #if BASELINE_CAMERA_IDENTITY
 #if TOOIE_BASELINE_HOST
 #include "minimum_host.hpp"
+#include "details_sample.hpp"
 #include "game/presentation_config.hpp"
 #include "minimum_cutscene_thunks.hpp"
 #endif
@@ -63,8 +68,16 @@ namespace {
 extern "C" void tooie_observe_frame_boundary_recomp(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t owner_key = uint32_t(ctx->r4), phase = uint32_t(ctx->r5);
 #ifdef BASELINE_PLAYER
-    if (phase == baseline::issue_evidence::guest::Begin || phase == baseline::issue_evidence::guest::End)
-        baseline::issue_evidence::guest::record_frame(rdram, owner_key, phase, uint32_t(ctx->r6));
+    if (const auto frame = baseline::issue_evidence::guest::read_frame(rdram, owner_key, phase, uint32_t(ctx->r6))) {
+        baseline::issue_evidence::record(*frame);
+#ifdef TOOIE_TEST_OPENING_AUDIO
+        if (phase == baseline::issue_evidence::guest::End &&
+            (frame->valid & baseline::issue_evidence::FrameRecord::Frame))
+            tooie_opening_point(rdram, 0, frame->map, 0);
+#endif
+        if (phase == baseline::issue_evidence::guest::End)
+            baseline::host::details::observe_frame_end(frame->valid, frame->map, frame->control_slot);
+    }
 #else
     (void)rdram; (void)owner_key; (void)phase;
 #endif
@@ -154,6 +167,15 @@ extern "C" int32_t baseline_overlay_hardware_word(uint32_t address) {
 // Conditional hook at 800C2B50 (r19 != 0): the original SFX sweep busy-waits on the main thread; give the scheduler one
 // 1 ms external-message wait and a running-queue check per sweep step, then the original code continues.
 extern "C" void baseline_sfx_sweep_service(uint8_t* rdram, recomp_context*) {
+#ifdef TOOIE_TEST_OPENING_AUDIO
+    tooie_opening_sweep();
+#endif
+    tooie_wait_for_game_event(rdram);
+}
+
+// The game decides whether to keep waiting. Check at most one external
+// event, then let any higher-priority ready thread run before returning.
+extern "C" void tooie_wait_for_game_event(uint8_t* rdram) {
 #ifdef BASELINE_TERMINAL_FENCE
     tooie::lifecycle::poll();
 #endif

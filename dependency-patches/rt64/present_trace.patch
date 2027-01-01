@@ -1,16 +1,17 @@
 --- a/src/hle/rt64_present_queue.cpp
 +++ b/src/hle/rt64_present_queue.cpp
-@@ -3,6 +3,9 @@
+@@ -3,6 +3,10 @@
  //
  
  #include "rt64_present_queue.h"
++#include "details_present.hpp"
 +#if TOOIE_RT64_PRESENT_TRACE
 +#include "pacing_present_probe.hpp"
 +#endif
  
  #include "common/rt64_thread.h"
  #include "rhi/rt64_render_hooks.h"
-@@ -267,14 +270,29 @@
+@@ -267,14 +271,29 @@
          }
          
          for (int32_t i = 0; i < framesToPresent; i++) {
@@ -40,7 +41,7 @@
  
                  // Do not present any more frames after this one after reaching the last available frame if the workload was skipped.
                  if ((frameCounters.available == targetIndex) && frameCounters.skipped) {
-@@ -300,7 +318,16 @@
+@@ -300,7 +319,16 @@
              uint32_t swapChainIndex = 0;
              const bool presentFrame = (i < framesToPresent) && swapChainValid;
              if (presentFrame) {
@@ -57,7 +58,7 @@
              }
  
              if (presentFrame && swapChainValid) {
-@@ -365,7 +392,16 @@
+@@ -365,7 +393,16 @@
                      RenderCommandSemaphore *waitSemaphore = acquiredSemaphore.get();
                      RenderCommandSemaphore *signalSemaphore = drawSemaphores[swapChainIndex].get();
                      ext.presentGraphicsWorker->commandQueue->executeCommandLists(&commandList, 1, &waitSemaphore, 1, &signalSemaphore, 1, ext.presentGraphicsWorker->commandFence.get());
@@ -74,7 +75,7 @@
                  }
              }
  
-@@ -391,16 +427,52 @@
+@@ -391,16 +428,53 @@
              if (presentFrame && swapChainValid) {
                  // Wait until the approximate time the next present should be at the current intended rate.
                  if ((presentTimestamp != Timestamp()) && (targetRate > 0) && (targetRate > viOriginalRate)) {
@@ -109,6 +110,7 @@
 +                if (traceStages) traceStageStart = tooie_rt64_present_trace_clock_ns();
 +#endif
                  swapChainValid = ext.swapChain->present(swapChainIndex, &waitSemaphore, 1);
++                baseline::host::details::note_present(swapChainValid);
 +#if TOOIE_RT64_PRESENT_TRACE
 +                if (traceStages) {
 +                    const auto traceEnd = tooie_rt64_present_trace_clock_ns();

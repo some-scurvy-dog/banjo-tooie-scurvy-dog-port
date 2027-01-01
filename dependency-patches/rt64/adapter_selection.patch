@@ -1,0 +1,48 @@
+--- a/plume_d3d12.cpp
++++ b/plume_d3d12.cpp
+@@ -3649,9 +3649,12 @@
+         HRESULT res;
+         UINT adapterIndex = 0;
+         IDXGIAdapter1 *adapterOption = nullptr;
+-        while (renderInterface->dxgiFactory->EnumAdapters1(adapterIndex++, &adapterOption) != DXGI_ERROR_NOT_FOUND) {
++        while (SUCCEEDED(renderInterface->dxgiFactory->EnumAdapters1(adapterIndex++, &adapterOption))) {
+             DXGI_ADAPTER_DESC1 adapterDesc;
+-            adapterOption->GetDesc1(&adapterDesc);
++            if (FAILED(adapterOption->GetDesc1(&adapterDesc))) {
++                adapterOption->Release();
++                continue;
++            }
+ 
+             // Ignore remote or software adapters.
+             if (adapterDesc.Flags & (DXGI_ADAPTER_FLAG_REMOTE | DXGI_ADAPTER_FLAG_SOFTWARE)) {
+@@ -3677,14 +3680,16 @@
+                 dataShaderModel.HighestShaderModel = supportedShaderModels[i];
+                 res = deviceOption->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &dataShaderModel, sizeof(dataShaderModel));
+                 if (res != E_INVALIDARG) {
+-                    if (FAILED(res)) {
+-                        deviceOption->Release();
+-                        adapterOption->Release();
+-                        continue;
+-                    }
+-
+                     break;
+                 }
++            }
++
++            // An unrecognized model can fall through to the next query. Any
++            // remaining failure rejects this adapter, leaving the winner intact.
++            if (FAILED(res)) {
++                deviceOption->Release();
++                adapterOption->Release();
++                continue;
+             }
+ 
+             // Determine if the device supports sample locations.
+@@ -3773,6 +3778,7 @@
+                 description.dedicatedVideoMemory = adapterDesc.DedicatedVideoMemory;
+                 description.vendor = RenderDeviceVendor(adapterDesc.VendorId);
+ 
++                description.driverVersion = 0;
+                 LARGE_INTEGER adapterVersion = {};
+                 res = adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &adapterVersion);
+                 if (SUCCEEDED(res)) {

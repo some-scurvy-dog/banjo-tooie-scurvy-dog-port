@@ -1,0 +1,28 @@
+--- a/src/render/rt64_texture_cache.cpp
++++ b/src/render/rt64_texture_cache.cpp
+@@ -1521,15 +1521,24 @@
+                             db.resolvePaths(fileSystems[i].get(), uint32_t(i), fileSystemResolvedPaths[i], false, nullptr, &fileSystemStreamSets[i]);
+                             fileSystemHashVersions[i] = db.config.hashVersion;
+                             knownHashVersions.insert(db.config.hashVersion);
++                            fprintf(stderr, "texture-pack source=%d database=ready hash_version=%u resolved_paths=%zu\n",
++                                i, db.config.hashVersion, fileSystemResolvedPaths[i].size());
+ 
+                             if (textureMap.replacementMap.fileSystemIsDirectory) {
+                                 textureMap.replacementMap.directoryDatabase = std::move(db);
+                             }
+                         }
++                        else {
++                            fprintf(stderr, "texture-pack source=%d database=unsupported hash_version=%u resolved_paths=0\n",
++                                i, db.config.hashVersion);
++                        }
+                     }
+                     catch (const nlohmann::detail::exception &e) {
+-                        fprintf(stderr, "JSON parsing error: %s\n", e.what());
++                        fprintf(stderr, "texture-pack source=%d database=invalid resolved_paths=0 (%s)\n", i, e.what());
+                     }
++                }
++                else {
++                    fprintf(stderr, "texture-pack source=%d database=unreadable resolved_paths=0\n", i);
+                 }
+ 
+                 if (fileSystems[i]->load(ReplacementLowMipCacheFilename, mipCacheBytes)) {

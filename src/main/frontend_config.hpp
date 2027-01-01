@@ -8,6 +8,8 @@ namespace tooie::frontend::settings {
 void initialize(const std::filesystem::path& config_root);
 // Explicit callers attempt immediately; periodic callers back off after failed I/O.
 bool flush(bool periodic = false);
+// A blocked, unreadable file alone doesn't imply an unsaved player change.
+bool has_unsaved_changes();
 // Static notice for an unreadable primary (writes blocked) or transient write failure.
 std::string_view recovery_notice();
 #ifdef TOOIE_PERSISTENT_RUNTIME_EXPERIMENT

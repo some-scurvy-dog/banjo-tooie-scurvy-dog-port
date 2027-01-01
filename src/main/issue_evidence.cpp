@@ -2,12 +2,14 @@
 #include "platform_support.hpp"
 #include "../../patches/silo/bk_pipeline.h"
 #include <json/json.hpp>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
 #include <ctime>
 #include <memory>
+#include <map>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -72,8 +74,8 @@ public:
         result.overwritten=written>Capacity ? written-Capacity : 0;
         result.invalid_total=invalid_total;
         result.record_failures=record_failures.load();
-        result.truncated=result.overwritten && end_us>=last_overwritten_us &&
-            end_us-last_overwritten_us<=window_us;
+        result.truncated=result.overwritten && (last_overwritten_us>end_us ||
+            end_us-last_overwritten_us<=window_us);
         for (uint64_t i=result.overwritten; i<written; ++i) {
             const auto& record=events[i%Capacity];
             if (record.time_us<=end_us && end_us-record.time_us<=window_us)
@@ -101,9 +103,12 @@ constexpr size_t player_ring_bytes=sizeof(PlayerTransformRing)+sizeof(PlayerProj
 static_assert(player_ring_bytes<=12*1024*1024+256*1024, "Player rows exceed their bounded witness memory cap");
 PlayerTransformRing player_transforms;
 PlayerProjectionRing player_projections;
+std::atomic<int> last_vsync{-1};
 
 struct Job {
     unsigned marker{}, ordinal{};
+    bool detailed{};
+    int vsync{-1};
     uint64_t trigger_us{};
     std::string utc;
     Snapshot<FrameRecord> frames;
@@ -488,6 +493,193 @@ Json coverage() {
         {"transition_source_draw_semantics","indexed RSP triangles; current raw world pose with selected CPU projection; RSP NDC y=-clip_y/w; no velocity, clipping, raster conversion or opaque coverage"},
         {"player_matrix_encoding","f32_bits_hex_row_major"}};
 }
+// Summary rows are a small, deliberately separate format. They omit input
+// values, guest pointers and matrix contents, even when those are in a ring.
+template<class Record>
+Json history(const Snapshot<Record>& ring) {
+    const auto& events = ring.events;
+    const auto incomplete = std::count_if(events.begin(), events.end(),
+        [](const auto& event) { return invalid(event); });
+    Json result = {
+        {"rows", events.size()}, {"invalid_rows", incomplete}, {"truncated", ring.truncated},
+        {"lifetime", {{"rows", ring.written}, {"overwritten", ring.overwritten},
+            {"invalid", ring.invalid_total}, {"record_failures", ring.record_failures}}},
+        {"first_us", nullptr}, {"last_us", nullptr}, {"span_us", nullptr}
+    };
+    if (!events.empty()) {
+        result["first_us"] = events.front().time_us;
+        result["last_us"] = events.back().time_us;
+        result["span_us"] = events.back().time_us - events.front().time_us;
+    }
+    return result;
+}
+
+template<class Record, class Value>
+Json changes(const std::vector<Record>& events, Value value) {
+    if (events.empty()) return nullptr;
+    size_t count = 0;
+    for (size_t i = 1; i < events.size(); ++i)
+        count += value(events[i]) != value(events[i - 1]);
+    return count;
+}
+
+Json host_summary(const Snapshot<HostRecord>& ring) {
+    const auto& events = ring.events;
+    if (events.empty()) return nullptr;
+    const auto& last = events.back();
+    const auto size = [](const HostRecord& h) { return std::pair(h.width, h.height); };
+    int min_width = last.width, min_height = last.height;
+    int max_width = last.width, max_height = last.height;
+    for (const auto& event : events) {
+        min_width = std::min(min_width, event.width);
+        max_width = std::max(max_width, event.width);
+        min_height = std::min(min_height, event.height);
+        max_height = std::max(max_height, event.height);
+    }
+    return {
+        {"age_us", ring.end_us - last.time_us},
+        {"drawable_pixels", {{"last", size(last)}, {"minimum_width", min_width},
+            {"maximum_width", max_width}, {"minimum_height", min_height},
+            {"maximum_height", max_height}, {"changes", changes(events, size)}}},
+        {"focused", bool(last.flags & 1)}, {"menu_open", bool(last.flags & 2)},
+        {"fullscreen", bool(last.flags & 32)},
+        {"focus_changes", changes(events, [](const auto& h) { return h.flags & 1; })},
+        {"menu_changes", changes(events, [](const auto& h) { return h.flags & 2; })},
+        {"mapped_input_changes", changes(events, [](const auto& h) {
+            return std::array<int64_t,3>{h.buttons, h.stick_x, h.stick_y};
+        })},
+        {"requested", {{"resolution", last.resolution}, {"output_rate", last.output_rate},
+            {"manual_hz", last.manual_hz}, {"wide", last.wide}, {"aspect", last.aspect},
+            {"cutscene_aspect", last.cutscene_aspect}, {"vsync", last.vsync},
+            {"texture_filter", last.texture_filter}, {"output_filter", last.output_filter}}}
+    };
+}
+
+// ParseEnd closes one graphics task on the CPU. Task bytes describe its
+// command list. They do not measure texture uploads or displayed frames.
+Json parse_summary(const Snapshot<GraphicsRecord>& ring) {
+    using G = GraphicsRecord;
+    struct Task {
+        const G* begin{};
+        const G* end{};
+        bool duplicate{};
+    };
+    struct Bin {
+        size_t tasks{};
+        uint64_t bytes{}, elapsed_us{}, max_us{};
+        bool uncertain{};
+    };
+    constexpr uint64_t second = 1000000;
+    std::array<Bin, window_us / second> bins{};
+    const auto bin_of = [&](const G& row) -> Bin& {
+        // Age ranges start at zero. The oldest bin includes exactly 10 s.
+        return bins[std::min<size_t>((ring.end_us - row.time_us) / second, bins.size() - 1)];
+    };
+    std::map<uint32_t, Task> tasks;
+    const G* first = nullptr;
+    const G* last = nullptr;
+    for (const auto& event : ring.events) {
+        if (invalid(event)) {
+            bin_of(event).uncertain = true;
+            continue;
+        }
+        if (!first) first = &event;
+        last = &event;
+        if (event.kind != G::ParseBegin && event.kind != G::ParseEnd) continue;
+        auto& task = tasks[event.task_sequence];
+        auto& slot = event.kind == G::ParseBegin ? task.begin : task.end;
+        if (slot) {
+            task.duplicate = true;
+            bin_of(event).uncertain = true;
+        } else slot = &event;
+    }
+    size_t duplicates = 0, unmatched = 0, reversed = 0, size_mismatch = 0;
+    for (const auto& [sequence, task] : tasks) {
+        if (task.duplicate) ++duplicates;
+        else if (!task.begin || !task.end) ++unmatched;
+        else if (task.begin->sequence >= task.end->sequence || task.begin->time_us > task.end->time_us)
+            ++reversed;
+        else if (task.begin->data_size != task.end->data_size) ++size_mismatch;
+        else {
+            auto& bin = bin_of(*task.end);
+            const auto elapsed = task.end->time_us - task.begin->time_us;
+            ++bin.tasks;
+            bin.bytes += task.end->data_size;
+            bin.elapsed_us += elapsed;
+            bin.max_us = std::max(bin.max_us, elapsed);
+            continue;
+        }
+        if (task.begin) bin_of(*task.begin).uncertain = true;
+        if (task.end) bin_of(*task.end).uncertain = true;
+    }
+    Json entries = Json::array();
+    for (size_t i = 0; i < bins.size(); ++i) {
+        const auto& bin = bins[i];
+        const auto near_us = i * second, far_us = near_us + second;
+        const bool observed = first && ring.end_us - first->time_us >= near_us &&
+            (ring.end_us - last->time_us < far_us || i + 1 == bins.size());
+        // Record failures are cumulative and cannot be placed in a particular
+        // second. Preserve observed pairs, but withhold an unsupported zero.
+        const bool partial = !observed || bin.uncertain || ring.record_failures ||
+            (ring.truncated && i + 1 == bins.size()) ||
+            ring.end_us - first->time_us < far_us ||
+            ring.end_us - last->time_us > near_us;
+        // A bin with no retained evidence cannot establish zero activity.
+        const bool count_known = bin.tasks || !partial;
+        entries.push_back({
+            {"age_from_us", near_us}, {"age_to_us", far_us},
+            {"coverage", !observed ? "unavailable" : partial ? "partial" : "retained"},
+            {"paired_tasks", count_known ? Json(bin.tasks) : Json(nullptr)},
+            {"command_bytes", count_known ? Json(bin.bytes) : Json(nullptr)},
+            {"parse_total_us", count_known ? Json(bin.elapsed_us) : Json(nullptr)},
+            {"parse_max_us", bin.tasks ? Json(bin.max_us) : Json(nullptr)}
+        });
+    }
+    return {{"by_end_time", entries}, {"duplicate_tasks", duplicates}, {"unmatched_tasks", unmatched},
+        {"out_of_order_tasks", reversed}, {"size_mismatch_tasks", size_mismatch}};
+}
+
+Json summary(const Job& job, const std::string& run, const std::string& version,
+             const std::string& hash, const char* hash_error) {
+    Json context = nullptr, renderer = nullptr, publication = nullptr;
+    for (auto it = job.frames.events.rbegin(); it != job.frames.events.rend(); ++it) {
+        // The guest camera accepts views 0..4, including its fifth viewport.
+        if (invalid(*it) || it->view >= 5 || it->map > 0xffff) continue;
+        context = {{"age_us", job.trigger_us - it->time_us}, {"map", it->map}, {"view", it->view},
+            {"phase", it->phase}, {"requested_period", it->requested_period},
+            {"measured_period", it->measured_period}, {"live_period", it->live_period}};
+        break;
+    }
+    for (auto it = job.graphics.events.rbegin(); it != job.graphics.events.rend(); ++it) {
+        if (invalid(*it)) continue;
+        renderer = {{"age_us", job.trigger_us - it->time_us}, {"callback", it->kind},
+            {"resolution", it->resolution}, {"output_rate", it->output_rate},
+            {"manual_hz", it->manual_hz}, {"texture_filter", it->texture_filter},
+            {"output_filter", it->output_filter},
+            {"reported_swap_chain_hz", it->swap_chain_rate ? Json(it->swap_chain_rate) : Json(nullptr)}};
+        break;
+    }
+    if (!job.publications.events.empty()) {
+        const auto& events = job.publications.events;
+        publication = {{"age_us", job.trigger_us - events.back().time_us},
+            {"generation", events.back().generation}, {"flags", events.back().flags},
+            {"flag_changes", changes(events, [](const auto& p) { return p.flags; })}};
+    }
+    return {
+        {"type","issue_summary"}, {"schema",1}, {"version",version}, {"run",run},
+        {"executable_sha256_file_on_disk",hash}, {"executable_hash_error",hash_error},
+        {"marker",job.marker}, {"utc",job.utc}, {"clock","steady_microseconds"},
+        {"trigger_us",job.trigger_us}, {"window_us",window_us},
+        {"history",{{"frame",history(job.frames)},{"host",history(job.hosts)},
+            {"graphics",history(job.graphics)},{"publication",history(job.publications)}}},
+        {"last_valid_context",context}, {"host",host_summary(job.hosts)},
+        {"observed_rt64_config",renderer}, {"guest_publication",publication},
+        {"last_swap_chain_vsync", job.vsync < 0 ? Json(nullptr) :
+            Json{{"enabled", bool(job.vsync & 1)}, {"pending", bool(job.vsync & 2)}}},
+        {"graphics_cpu",parse_summary(job.graphics)}
+    };
+}
+
 struct FileCloser { void operator()(FILE* file) const noexcept { if(file) std::fclose(file); } };
 Completion export_job(const Job& job, const std::filesystem::path& root,
     const std::string& run, const std::string& version, const std::string& hash, const char* hash_error) {
@@ -497,7 +689,7 @@ Completion export_job(const Job& job, const std::filesystem::path& root,
     // Exclusive creation is the only operation; existing files are never opened.
     std::unique_ptr<FILE,FileCloser> file;
     for (unsigned attempt=0; attempt<64; ++attempt) {
-        const auto filename="issue-evidence-"+run+"-"+std::to_string(job.ordinal)+"-"+
+        const auto filename=(job.detailed ? "issue-evidence-" : "issue-summary-")+run+"-"+std::to_string(job.ordinal)+"-"+
             std::to_string(attempt)+".jsonl";
         result.filename=filename; // Allocate the reported basename before creating any file.
         bool created=false;
@@ -512,10 +704,13 @@ Completion export_job(const Job& job, const std::filesystem::path& root,
     }
     if (!file) { result.error="file_create"; return result; }
     // Keep enough of the hard cap for the completion footer, even on a byte failure.
-    BoundedWriter writer(file.get());
+    BoundedWriter writer(file.get(), job.detailed ? report_max_bytes : summary_max_bytes);
     bool ok=false;
     const char* failure="";
     try {
+        if (!job.detailed) {
+            ok=writer.append(summary(job, run, version, hash, hash_error));
+        } else {
         // Schema 5: the draw and bk_draw domains (coverage retired_domains) and the CPU625 and secondary-route
         // frame words are retired; the other row layouts, bits, caps and accounting stayed schema 4's until the
         // player-boundary frame reader was retired without a schema change: from then on schema 5 frame rows carry no
@@ -542,6 +737,7 @@ Completion export_job(const Job& job, const std::filesystem::path& root,
             "flags_declare_absent_fields");
         if (ok) ok=write_domain(writer,"player_projection",job.player_projections,player_projection_capacity,
             "flags_declare_absent_fields");
+        }
         failure=ok ? "" : writer.error;
     } catch(const std::bad_alloc&) { ok=false; failure="allocation"; }
       catch(...) { ok=false; failure="export_failed"; }
@@ -592,6 +788,9 @@ void record(FrameRecord r) noexcept { detail::frames.record(r); }
 void record(HostRecord r) noexcept { detail::hosts.record(r); }
 void record(GraphicsRecord r) noexcept { detail::graphics.record(r); }
 void record(PublicationRecord r) noexcept { detail::publications.record(r); }
+void observe_vsync(bool enabled, bool pending) noexcept {
+    detail::last_vsync.store(int(enabled) | (int(pending) << 1), std::memory_order_relaxed);
+}
 void record_player(const RT64::TooiePlayerTransform* rows, size_t row_count,
     const RT64::TooiePlayerProjection* projections, size_t projection_count) noexcept {
     // One timestamp per presentation: its rows share it exactly (0 lets each ring stamp).
@@ -607,7 +806,42 @@ void record_player(const RT64::TooiePlayerTransform* rows, size_t row_count,
     }
 }
 
-void start(const std::filesystem::path& log_root, const std::string& version) noexcept {
+bool detailed() noexcept {
+    return RT64::tooiePlayerSink.load(std::memory_order_acquire) == &record_player;
+}
+std::optional<std::string> report_folder_url() {
+    // The caller supplies no path. Resolve the held Linux directory descriptor
+    // here because another application's /proc/self would address itself.
+    if (!detail::state.started || detail::state.stopping) return std::nullopt;
+    std::error_code ec;
+    const auto path = std::filesystem::canonical(detail::state.root, ec);
+    if (ec || !std::filesystem::is_directory(path, ec)) return std::nullopt;
+    auto bytes = path.generic_u8string();
+    std::string uri = "file://";
+#ifdef _WIN32
+    if (bytes.starts_with(u8"//")) bytes.erase(0, 2);
+    else uri += '/';
+#endif
+    constexpr char hex[] = "0123456789ABCDEF";
+    for (const auto ch : bytes) {
+        if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+            (ch >= '0' && ch <= '9') || ch == '/' || ch == ':' ||
+            ch == '-' || ch == '_' || ch == '.' || ch == '~') {
+            uri += char(ch);
+        } else {
+            uri += '%';
+            uri += hex[ch >> 4];
+            uri += hex[ch & 15];
+        }
+    }
+    return uri;
+}
+void enable_detail() noexcept {
+    // Only called from the start/Play owner, never during shutdown.
+    if (detail::state.started && !detail::state.stopping)
+        RT64::tooiePlayerSink.store(&record_player, std::memory_order_release);
+}
+void start(const std::filesystem::path& log_root, const std::string& version, bool qa_detail) noexcept {
     const char* failure_code="start_failed";
     try {
         std::lock_guard guard(detail::state.mutex);
@@ -618,6 +852,7 @@ void start(const std::filesystem::path& log_root, const std::string& version) no
             std::chrono::system_clock::now().time_since_epoch()).count();
         detail::state.run=std::to_string(system_us)+"-"+std::to_string(detail::steady_us());
         detail::state.stopping=false;
+        detail::last_vsync.store(-1);
         detail::state.busy=false;
         detail::state.reports=0;
         detail::state.completion.reset();
@@ -625,6 +860,7 @@ void start(const std::filesystem::path& log_root, const std::string& version) no
         try { detail::state.worker=std::thread(detail::worker_main); }
         catch (const std::bad_alloc&) { detail::state.started=false; throw; }
         catch (...) { detail::state.started=false; failure_code="thread_start"; throw; }
+        if (qa_detail) enable_detail();
     } catch (const std::bad_alloc&) {
         try { detail::publish(Completion{0,false,"","allocation",0}); } catch (...) {}
     } catch (...) {
@@ -635,6 +871,7 @@ void start(const std::filesystem::path& log_root, const std::string& version) no
     }
 }
 void stop() noexcept {
+    RT64::tooiePlayerSink.store(nullptr, std::memory_order_release);
     try {
         {
             std::lock_guard guard(detail::state.mutex);
@@ -667,14 +904,21 @@ bool capture(unsigned marker) noexcept {
         auto job=std::make_unique<detail::Job>();
         job->marker=marker;
         job->ordinal=ordinal;
+        job->detailed=detailed();
+        job->vsync=detail::last_vsync.load(std::memory_order_relaxed);
         job->trigger_us=detail::steady_us();
         job->utc=detail::utc_now();
-        job->frames=detail::frames.snapshot();
-        job->hosts=detail::hosts.snapshot();
-        job->graphics=detail::graphics.snapshot();
-        job->publications=detail::publications.snapshot();
-        job->player_transforms=detail::player_transforms.snapshot();
-        job->player_projections=detail::player_projections.snapshot();
+        // Summary rings end at the marker, even when a producer is running.
+        // Detail retains schema 6's original per-domain endpoints.
+        const auto cutoff = job->detailed ? 0 : job->trigger_us;
+        job->frames=detail::frames.snapshot(cutoff);
+        job->hosts=detail::hosts.snapshot(cutoff);
+        job->graphics=detail::graphics.snapshot(cutoff);
+        job->publications=detail::publications.snapshot(cutoff);
+        if (job->detailed) {
+            job->player_transforms=detail::player_transforms.snapshot();
+            job->player_projections=detail::player_projections.snapshot();
+        }
         {
             std::lock_guard guard(detail::state.mutex);
             if (detail::state.stopping) {

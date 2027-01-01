@@ -1,0 +1,41 @@
+--- a/src/common/rt64_dynamic_libraries.cpp
++++ b/src/common/rt64_dynamic_libraries.cpp
+@@ -35,11 +35,22 @@
+             return false;
+         }
+ 
+-        WCHAR modulePath[FILENAME_MAX];
+-        DWORD modulePathSz = GetModuleFileNameW(moduleHandle, modulePath, sizeof(modulePath));
+-        if ((modulePathSz == 0) || (modulePathSz >= sizeof(modulePath))) {
+-            fprintf(stderr, "GetModuleFileNameW failed with error code 0x%lX\n", GetLastError());
+-            return false;
++        std::wstring modulePath(MAX_PATH, L'\0');
++        for (;;) {
++            const DWORD length = GetModuleFileNameW(moduleHandle, modulePath.data(), DWORD(modulePath.size()));
++            if (length == 0) {
++                fprintf(stderr, "GetModuleFileNameW failed with error code 0x%lX\n", GetLastError());
++                return false;
++            }
++            if (length < modulePath.size()) {
++                modulePath.resize(length);
++                break;
++            }
++            if (modulePath.size() >= 32768) {
++                fprintf(stderr, "Module path is too long.\n");
++                return false;
++            }
++            modulePath.resize(modulePath.size() * 2);
+         }
+ 
+         // Extract the directory from the module path.
+--- a/src/hle/rt64_application.cpp
++++ b/src/hle/rt64_application.cpp
+@@ -90,7 +90,7 @@
+ #   ifdef _WIN64
+         if (!DynamicLibraries::load()) {
+             fprintf(stderr, "Failed to load dynamic libraries. Make sure the dependencies are next to the Plugin's DLL.\n");
+-            return SetupResult::Success;
++            return SetupResult::DynamicLibrariesNotFound;
+         }
+ #   endif
+ 

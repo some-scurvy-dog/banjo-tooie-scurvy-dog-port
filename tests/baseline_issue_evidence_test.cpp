@@ -29,6 +29,115 @@ static std::vector<Json> read_report(const std::filesystem::path& path) {
     require(!rows.empty(), "report has rows");
     return rows;
 }
+static void check_summary() {
+    using namespace evidence;
+    using namespace evidence::detail;
+    using G = GraphicsRecord;
+    Job job{};
+    job.trigger_us = 12'000'000;
+    const auto empty = summary(job, "run", "version", "", "hash_failed");
+    require(empty["executable_hash_error"] == "hash_failed" &&
+        empty["last_valid_context"].is_null() && empty["observed_rt64_config"].is_null() &&
+        empty["last_swap_chain_vsync"].is_null() && empty["host"].is_null() &&
+        empty["history"]["frame"]["span_us"].is_null() &&
+        empty["graphics_cpu"]["by_end_time"][0]["command_bytes"].is_null(),
+        "Empty observation invented game state, coverage or work");
+
+    Ring<G, 32> graphics;
+    auto emit = [&](uint64_t when, uint32_t id, G::Kind kind, uint32_t bytes = 8) {
+        G g{};
+        g.kind = kind;
+        g.task_sequence = id;
+        g.data_size = bytes;
+        g.data_ptr = 0x80123456;
+        g.resolution = 4;
+        graphics.record(g, when);
+    };
+    emit(8'000'100, 1, G::ParseEnd);                  // no begin
+    emit(8'000'200, 2, G::ParseEnd);
+    emit(8'000'300, 2, G::ParseBegin);                // reversed
+    emit(8'000'400, 3, G::ParseBegin);
+    emit(8'000'500, 3, G::ParseEnd, 16);              // different size
+    emit(8'000'600, 4, G::ParseBegin);
+    emit(8'000'700, 4, G::ParseEnd);
+    emit(8'000'800, 4, G::ParseEnd);                  // duplicate after a plausible pair
+    emit(10'999'990, 5, G::ParseBegin, 64);
+    emit(11'000'010, 5, G::ParseEnd, 64);             // crosses a second boundary
+    emit(11'500'000, 6, G::ParseBegin, 32);
+    emit(11'500'002, 6, G::ParseEnd, 32);
+    emit(12'000'001, 7, G::ParseBegin, 128);          // after the marker
+    job.graphics = graphics.snapshot(job.trigger_us);
+    Ring<FrameRecord,4> frames;
+    FrameRecord frame{};
+    frame.valid = FrameRecord::Layout | FrameRecord::Frame;
+    frame.map = 10;
+    frame.view = 1;
+    frames.record(frame, 11'500'000);
+    frames.record(frame, 11'600'000);
+    frame.view = 4;
+    frames.record(frame, 11'700'000);
+    frame.view = 5;
+    frames.record(frame, 11'750'000);
+    frame.valid = FrameRecord::Frame;
+    frame.view = 2;
+    frame.map = 11;
+    frames.record(frame, 11'800'000);
+    job.frames = frames.snapshot(job.trigger_us);
+    Ring<HostRecord,8> hosts;
+    HostRecord host{};
+    host.width = 960;
+    host.height = 540;
+    host.resolution = 2;
+    hosts.record(host, 11'600'000);
+    host.width = 1600;
+    host.height = 900;
+    host.buttons = 1;
+    host.flags = 3;
+    hosts.record(host, 11'800'000);
+    job.hosts = hosts.snapshot(job.trigger_us);
+    const auto report = summary(job, "run", "version", "hash", "");
+    const auto& cpu = report.at("graphics_cpu");
+    const auto& bins = cpu.at("by_end_time");
+    require(cpu.at("duplicate_tasks") == 1 && cpu.at("unmatched_tasks") == 1 &&
+        cpu.at("size_mismatch_tasks") == 1 && cpu.at("out_of_order_tasks") == 1 &&
+        bins.size() == 10 && bins[0]["coverage"] == "partial" &&
+        bins[0]["paired_tasks"] == 2 && bins[0]["command_bytes"] == 96 &&
+        bins[0]["parse_total_us"] == 22 && bins[0]["parse_max_us"] == 20 &&
+        bins[1]["command_bytes"] == 0 && bins[3]["command_bytes"].is_null() &&
+        bins[9]["coverage"] == "unavailable", "Graphics counted malformed tasks or the wrong interval");
+    job.graphics.record_failures = 1;
+    const auto incomplete = parse_summary(job.graphics).at("by_end_time");
+    require(incomplete[0]["command_bytes"] == 96 && incomplete[1]["coverage"] == "partial" &&
+        incomplete[1]["paired_tasks"].is_null() && incomplete[1]["command_bytes"].is_null(),
+        "An unlocated graphics recording loss left a supposedly complete empty second");
+    Ring<G, 2> tied;
+    G callback{};
+    callback.kind = G::ScreenBegin;
+    tied.record(callback, job.trigger_us - window_us);
+    tied.record(callback, job.trigger_us - window_us);
+    tied.record(callback, job.trigger_us);
+    const auto oldest = parse_summary(tied.snapshot(job.trigger_us)).at("by_end_time")[9];
+    require(oldest["coverage"] == "partial" && oldest["command_bytes"].is_null(),
+        "Lost row tied with the oldest inclusive timestamp went unreported");
+    const auto& coverage = report.at("history").at("frame");
+    require(report["last_valid_context"]["map"] == 10 &&
+        report["last_valid_context"]["view"] == 4 &&
+        report["last_valid_context"]["age_us"] == 300'000 &&
+        coverage["truncated"] == true && coverage["invalid_rows"] == 1 &&
+        coverage["span_us"] == 200'000 && coverage["lifetime"]["overwritten"] == 1 &&
+        report["host"]["focus_changes"] == 1 && report["host"]["menu_changes"] == 1 &&
+        report["host"]["mapped_input_changes"] == 1 &&
+        report["host"]["drawable_pixels"]["minimum_width"] == 960 &&
+        report["host"]["drawable_pixels"]["maximum_height"] == 900 &&
+        report["host"]["drawable_pixels"]["changes"] == 1 &&
+        report["host"]["requested"]["resolution"] == 2 &&
+        report["observed_rt64_config"]["resolution"] == 4, "Lost history, settings or frame validity");
+    const auto text = report.dump();
+    require(text.find("data_ptr") == std::string::npos &&
+        text.find(std::to_string(0x80123456u)) == std::string::npos &&
+        text.find("buttons") == std::string::npos, "Summary leaked an address or raw button state");
+}
+
 int main(int argc, char** argv) {
     using namespace evidence;
     using namespace evidence::detail;
@@ -179,12 +288,15 @@ int main(int argc, char** argv) {
 
         require(!capture(1), "capture requires start");
         require(completion().error=="not_started", "missing start explicit");
+        check_summary();
         const auto temp=std::filesystem::temp_directory_path()/
             ("baseline-issue-evidence-test-"+std::to_string(baseline::issue_evidence::detail::steady_us()));
         std::filesystem::create_directory(temp);
         // No application profile is used. A sentinel is evidence that unrelated bytes survive.
         { std::ofstream file(temp/"profile-sentinel"); file<<"unchanged"; }
-        start(temp,"test-1.2.3");
+        start(temp,"test-1.2.3",true);
+        require(detailed() && RT64::tooiePlayerSink.load() == &record_player,
+            "QA did not install the selected renderer callback");
         FrameRecord f{}; f.epoch=123456; f.map=42;
         f.valid=3;
         f.bridge_next_block=29;
@@ -351,10 +463,12 @@ int main(int argc, char** argv) {
         require(!capture(200),"run limit enforced");
         require(completion().error=="report_limit","limit is explicit");
         stop();
+        require(!detailed() && !report_folder_url(), "Stopped run retained detail or a folder request");
 
         // One synthetic full-capacity capture, never a gameplay performance claim.
         // Maximum-width numeric payloads also exercise the actual serialized byte cap.
         start(temp,"test-saturated");
+        require(!detailed() && !RT64::tooiePlayerSink.load(), "Ordinary Play armed renderer inspection");
         constexpr auto maximum=std::numeric_limits<uint32_t>::max();
         constexpr auto minimum=std::numeric_limits<int32_t>::min();
         FrameRecord full_frame{};
@@ -417,6 +531,27 @@ int main(int argc, char** argv) {
             std::numeric_limits<uint64_t>::max();
         full_projection.workload_slot=full_projection.previous_slot=full_projection.flags=full_projection.index=
             full_projection.group_id=full_projection.previous_index=maximum;
+        observe_vsync(true, false);
+        const auto summary_begin=baseline::issue_evidence::detail::steady_us();
+        require(capture(200), "Ordinary capture failed");
+        const auto summary_end=baseline::issue_evidence::detail::steady_us();
+        require(!capture(201), "Ordinary capture was queued twice");
+        const auto saved=completion();
+        require(saved.success && saved.bytes <= summary_max_bytes &&
+            saved.bytes == std::filesystem::file_size(temp/saved.filename) &&
+            saved.filename.starts_with("issue-summary-"), "Ordinary file size or identity");
+        const auto small_rows = read_report(temp/saved.filename);
+        require(small_rows.size() == 2 && small_rows[0]["type"] == "issue_summary" &&
+            small_rows[0]["schema"] == 1 && small_rows[0]["history"].size() == 4 &&
+            small_rows[0]["last_swap_chain_vsync"]["enabled"] == true &&
+            small_rows[0]["last_swap_chain_vsync"]["pending"] == false &&
+            small_rows[1]["type"] == "completion" && small_rows[1]["complete"] == true,
+            "Ordinary summary shape or completion");
+        std::cout<<"synthetic_summary_caller_us="<<(summary_end-summary_begin)
+            <<" synthetic_summary_bytes="<<saved.bytes<<'\n';
+        enable_detail();
+        require(detailed(), "Pre-Play request did not enable details");
+        const auto player_enqueue_begin=baseline::issue_evidence::detail::steady_us();
         for (size_t i=0;i<player_transform_capacity;++i) record_player(&full_player,1,nullptr,0);
         for (size_t i=0;i<player_projection_capacity;++i) record_player(nullptr,0,&full_projection,1);
         const auto enqueue_end=baseline::issue_evidence::detail::steady_us();
@@ -460,7 +595,8 @@ int main(int argc, char** argv) {
         } else {
             require(saturated_footer.at("error")=="byte_cap","saturated cap failure cannot claim successful truncation");
         }
-        std::cout<<"synthetic_not_gameplay=1 ring_enqueue_us="<<(enqueue_end-enqueue_begin)
+        std::cout<<"synthetic_not_gameplay=1 ring_enqueue_us="<<
+            ((summary_begin-enqueue_begin)+(enqueue_end-player_enqueue_begin))
             <<" capture_snapshot_enqueue_us="<<(snapshot_end-enqueue_end)
             <<" worker_export_drain_stop_us="<<(drain_end-snapshot_end)
             <<" worker_time_includes_startup_hash_wait=1 saturated_report_bytes="<<drained->bytes
@@ -497,7 +633,7 @@ int main(int argc, char** argv) {
         require(original_text=="original","collision bytes preserved"); original.close();
         const auto collision=temp/"issue-evidence-collision-1-0.jsonl";
         {std::ofstream file(collision); file<<"old-report";}
-        Job colliding_job{}; colliding_job.marker=300; colliding_job.ordinal=1;
+        Job colliding_job{}; colliding_job.marker=300; colliding_job.ordinal=1; colliding_job.detailed=true;
         const auto claimed=export_job(colliding_job,temp,"collision","test","","");
         require(claimed.success && claimed.filename=="issue-evidence-collision-1-1.jsonl",
             "restart collision claims another unique name");
@@ -526,9 +662,18 @@ int main(int argc, char** argv) {
         std::ifstream sentinel(temp/"profile-sentinel"); sentinel>>original_text;
         require(original_text=="unchanged","unrelated profile sentinel preserved"); sentinel.close();
         // Non-directory log root is a fixed-code export failure, without leaking the path.
-        start(occupied,"test"); require(capture(201),"worker handles bad root asynchronously");
+        start(occupied,"test");
+        require(!report_folder_url(), "A file was offered as a report directory");
+        require(capture(201),"worker handles bad root asynchronously");
         const auto failed=completion();
         require(!failed.success && failed.error=="file_create" && failed.filename.empty(),"file failure explicit/private");
+        stop();
+        const auto folder = temp / std::filesystem::path(u8"reports #100% \u00e9");
+        std::filesystem::create_directory(folder);
+        start(folder,"test");
+        const auto uri = report_folder_url();
+        require(uri && uri->starts_with("file://") && uri->ends_with("reports%20%23100%25%20%C3%A9"),
+            "Report folder escaped its local path, lost Unicode or introduced a URI fragment");
         stop();
         // Every removal names a test-created file; no recursive deletion or application profile.
         for (const auto& entry:std::filesystem::directory_iterator(temp)) std::filesystem::remove(entry.path());

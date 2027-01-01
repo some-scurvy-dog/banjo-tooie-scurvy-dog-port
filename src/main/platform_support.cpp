@@ -105,6 +105,25 @@ struct Hasher {
 }
 
 namespace tooie::platform {
+void relaunch(const std::filesystem::path& profile, const std::string& identity) {
+    const auto executable=executable_path();
+#ifdef _WIN32
+    // Both filenames are absolute and the profile has no trailing separator.
+    const std::wstring token(identity.begin(), identity.end());
+    std::wstring command = L"\"" + executable.native() + L"\" --return-profile \"" +
+        profile.native() + L"\" " + token;
+    STARTUPINFOW startup{}; startup.cb=sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(executable.c_str(),command.data(),nullptr,nullptr,FALSE,0,
+            nullptr,nullptr,&startup,&process))
+        throw std::system_error(GetLastError(),std::system_category(),"Could not return to launcher");
+    CloseHandle(process.hThread); CloseHandle(process.hProcess);
+#else
+    execl(executable.c_str(), executable.c_str(), "--return-profile",
+        profile.c_str(), identity.c_str(), static_cast<char*>(nullptr));
+    throw std::system_error(errno,std::generic_category(),"Could not return to launcher");
+#endif
+}
 std::string digest(std::span<const uint8_t> bytes,bool sha256) {
 #ifdef _WIN32
     // Windows 10+ one-shot hash on the immutable pseudo-handle; no provider is opened or closed.

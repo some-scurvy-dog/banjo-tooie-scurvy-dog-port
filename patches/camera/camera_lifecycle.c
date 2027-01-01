@@ -1,5 +1,6 @@
 /* First actual lifecycle slice: original operations plus resident identity metadata. */
 #include "camera_internal_02.h"
+#include "camera_sample.h"
 void* heap_alloc(s32);
 u32 heap_free(void*);
 void* defrag(void*);
@@ -267,3 +268,91 @@ CAM_PATCH u32 func_8010FD08(void* wrapper) {
     w->flag_19 = 0;
     return result;
 }
+
+/* Read at the controlled player's update. Never redirect the camera, run
+ * an extra mode update or retain a pointer across a defrag. */
+extern struct CameraWrapperPrefix* func_800A4C88(void* player);
+extern void _ncbastring_entrypoint_3(void*);
+extern void _ncbapivot_entrypoint_3(void*);
+struct CameraModeRow {
+    u32 start, update, finish;
+    s16 gate, subtype;
+};
+extern const struct CameraModeRow D_801247A0[];
+_Static_assert(sizeof(struct CameraModeRow) == 16, "camera dispatch stride");
+
+struct CameraSampleChild {
+    u8 unused[0x14];
+    f32* distance;
+    u8 unused18[0x48];
+    f32* angular;
+    struct CameraWrapperPrefix* wrapper;
+    s32 owner, mode;
+    u8 enabled, first, skip, unused73;
+    f32 eye[3], angles[3];
+};
+_Static_assert(__builtin_offsetof(struct CameraSampleChild, angular) == 0x60 &&
+               __builtin_offsetof(struct CameraSampleChild, mode) == 0x6C &&
+               __builtin_offsetof(struct CameraSampleChild, eye) == 0x74 &&
+               __builtin_offsetof(struct CameraSampleChild, angles) == 0x80,
+               "80110424 and 80110588 camera child fields");
+
+CAM_INLINE int camera_sample_span(const void* pointer, u32 length) {
+    u32 address = (u32)pointer;
+    return address >= 0x80000000u && address <= 0x81000000u - length && !(address & 3u);
+}
+
+void tooie_camera_sample(void* player, TooieCameraSample* out) {
+    volatile u8* bytes = (volatile u8*)out;
+    for (u32 i = 0; i < sizeof(*out); ++i) bytes[i] = 0;
+    out->mode = -1;
+    out->stick_available = tooie_camera_stick(&out->stick_x, &out->stick_y);
+    if (!camera_sample_span(player, 0x188)) return;
+    u32 slot = *(u32*)((u8*)player + 0x184);
+    if (slot >= 8) return;
+    u8* controls = *(u8**)((u8*)player + 0x38);
+    if (camera_sample_span(controls, 0x3C)) {
+        out->zoom = controls[2]; /* 800A4190's C-down selector */
+        out->flags |= TOOIE_CAMERA_ZOOM;
+        if (controls[4]) out->flags |= TOOIE_CAMERA_FORCED_ZOOM;
+        if (!*(s32*)(controls + 0x20) || controls[0x39]) out->flags |= TOOIE_CAMERA_TWO_ROWS;
+    }
+    struct CameraWrapperPrefix* wrapper = func_800A4C88(player);
+    if (!camera_sample_span(wrapper, sizeof(*wrapper))) return;
+    out->flags |= TOOIE_CAMERA_WRAPPER;
+    if (wrapper->mode != 2) return; /* Other modes retain an inactive child. */
+    out->flags |= TOOIE_CAMERA_MODE2;
+    /* Same child as 800A4CA8 -> 80110014. Check both constructor links. */
+    struct CameraSampleChild* child = (struct CameraSampleChild*)wrapper->mode2_child;
+    if (!camera_sample_span(child, sizeof(*child)) || child->wrapper != wrapper ||
+        child->owner != wrapper->owner) return;
+    out->flags |= TOOIE_CAMERA_LINKED;
+    out->mode = child->mode;
+    u32 update = 0;
+    if (tooie_camera_row_exists(child->mode)) {
+        const struct CameraModeRow* row = &D_801247A0[child->mode];
+        out->flags |= TOOIE_CAMERA_ROW;
+        out->gate = row->gate;
+        update = row->update;
+    }
+    out->flags |= tooie_camera_update_flags(child->enabled, child->first, child->skip,
+        update != 0, update == (u32)_ncbastring_entrypoint_3);
+    if (update == (u32)_ncbapivot_entrypoint_3) out->flags |= TOOIE_CAMERA_PIVOT;
+    for (u32 i = 0; i < 3; ++i) {
+        out->eye[i] = child->eye[i];
+        out->angles[i] = child->angles[i];
+    }
+    /* 80112D90's angle operands, and the current clamp pair in 80115358. */
+    if (camera_sample_span(child->angular, 0x18)) {
+        out->desired_yaw = child->angular[4];
+        out->yaw_operand = child->angular[5];
+        out->flags |= TOOIE_CAMERA_YAW;
+    }
+    if (camera_sample_span(child->distance, 0x14)) {
+        out->distance_low = child->distance[3];
+        out->distance_high = child->distance[4];
+        out->flags |= TOOIE_CAMERA_DISTANCE;
+    }
+}
+
+#include "ordinary_stick.inc"
